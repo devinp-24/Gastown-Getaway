@@ -1,0 +1,84 @@
+# Gastown Getaway
+
+A free-roam arcade city racer set in Vancouver, inspired by **Midtown Madness** (1999).
+Built with Godot 4.8, runs on macOS (Intel and Apple Silicon) and Windows.
+
+**Status:** Milestone 1 is done (driving, three cars, a placeholder city). Next up is real
+downtown Vancouver. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
+
+![Milestone 1 screenshot](docs/screenshot.png)
+
+> Fan project. It isn't affiliated with Microsoft or Rockstar, and it contains no assets
+> from the original game.
+
+## Open it
+
+1. Download **Godot 4.8** (the standard version, not .NET) from https://godotengine.org/download.
+2. Open Godot, click **Import**, and choose this folder's `project.godot`.
+3. Press **F5**, or the ▶ button in the top right, to play.
+
+The first time you open it, Godot spends a few seconds importing the project.
+
+## Controls
+
+| Action | Keyboard | Gamepad |
+|---|---|---|
+| Accelerate | W / Up | A or Right trigger |
+| Brake / reverse | S / Down | X or Left trigger |
+| Steer | A, D / Left, Right | Left stick or D-pad |
+| Handbrake (slide) | Space | B |
+| Horn | H | Left stick click |
+| Reset car upright | R | Y |
+| Change camera | C | Back / View |
+| Change car | Tab or 1-3 | Right bumper |
+| Show / hide help | F1 | |
+| Pause (Q to quit) | Esc | Start / Menu |
+
+## Share it with friends (Mac + Windows)
+
+You make the builds once from your Mac. Friends don't need Godot installed.
+
+1. In Godot: **Editor → Manage Export Templates → Download and Install**. This is a one-time
+   download of about 1 GB.
+2. **Project → Export**. Two presets are already set up:
+   - **Windows**: a single `Gastown Getaway Windows.exe` file. Send it as is.
+   - **macOS**: `Gastown Getaway Mac.zip`, containing `Gastown Getaway.app`. It runs on Intel and Apple Silicon Macs.
+3. Click **Export All**. The files go into `build/`.
+
+The builds aren't signed with a paid Apple or Microsoft certificate, so the first launch shows
+a warning:
+- **Windows** ("Windows protected your PC"): click **More info → Run anyway**.
+- **Mac** ("can't be opened" / "not verified"): open **System Settings → Privacy & Security**,
+  scroll down and click **Open Anyway**.
+
+## Project layout
+
+```
+cars/            one .tres file per car (all handling numbers live here)
+docs/DESIGN.md   Midtown Madness feature checklist and roadmap
+scenes/          main.tscn (the game), car.tscn
+scripts/
+  main.gd          wires everything together, car switching, pause, test hooks
+  car.gd           arcade sphere-car physics and the box-built car model
+  car_stats.gd     the CarStats resource type
+  city.gd          placeholder grid city generator (replaced by Vancouver in Milestone 2)
+  chase_camera.gd  near, far and hood cameras
+  hud.gd           speedometer, minimap, help, pause screen
+  engine_audio.gd  synthesised engine and horn
+  game_input.gd    keyboard and gamepad bindings
+```
+
+## Automated checks
+
+Run from this folder with Godot on your PATH. On a Mac, the binary is at
+`/Applications/Godot.app/Contents/MacOS/Godot`.
+
+```
+godot --headless --path . -- --autotest
+```
+
+This drives a scripted route (throttle, turning, braking, reverse, crashing into a wall,
+every car, a ramp jump) and prints `AUTOTEST PASSED` or the problems it found.
+
+`-- --screenshot=shot.png [--view=0|1|2] [--car=0|1|2]` saves a gameplay screenshot.
+This one needs a window, so leave out `--headless`.

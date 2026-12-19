@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="CarStats" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/car_stats.gd" id="1_stats"]
+
+[resource]
+script = ExtResource("1_stats")
+display_name = "Metro Bus"
+description = "Twelve metres of city bus. Slow, heavy, and it wins every argument."
+top_speed_mph = 62.0
+acceleration = 4.5
+brake_strength = 14.0
+reverse_speed_mph = 12.0
+steer_rate = 1.35
+grip = 8.0
+handbrake_grip = 3.0
+ball_radius = 1.1
+mass = 12000.0
+body_size = Vector3(2.55, 2.6, 12.0)
+cabin_size = Vector3(0, 0, 0)
+cabin_offset_z = 0.0
+glass_band = true
+ground_clearance = 0.35
+wheel_radius = 0.52
+wheel_width = 0.32
+wheelbase = 7.0
+body_color = Color(0.8, 0.8, 0.78, 1)
+trim_color = Color(0.1, 0.25, 0.6, 1)
+camera_scale = 2.3
+engine_pitch = 0.55
+gears = 4

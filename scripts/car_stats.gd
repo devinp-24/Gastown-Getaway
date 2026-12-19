@@ -1,0 +1,51 @@
+class_name CarStats
+extends Resource
+## Everything that makes one car feel different from another.
+## Each car is a .tres file in res://cars/ - duplicate one to add a new car.
+
+@export_group("Identity")
+@export var display_name := "Car"
+@export_multiline var description := ""
+
+@export_group("Performance")
+## Top speed on flat ground.
+@export var top_speed_mph := 110.0
+## Forward acceleration at low speed, in m/s^2.
+@export var acceleration := 10.0
+## Braking deceleration, in m/s^2.
+@export var brake_strength := 22.0
+@export var reverse_speed_mph := 25.0
+
+@export_group("Handling")
+## Yaw rate at full lock, in radians per second.
+@export var steer_rate := 2.2
+## How hard sideways sliding is cancelled (higher = less drift).
+@export var grip := 6.0
+## Grip while the handbrake is held - low values make big slides.
+@export var handbrake_grip := 1.0
+
+@export_group("Physics body")
+@export var ball_radius := 0.6
+@export var mass := 1200.0
+
+@export_group("Look")
+@export var body_size := Vector3(1.8, 0.7, 4.2)
+## Set y to 0 for cars without a separate cabin (e.g. the bus).
+@export var cabin_size := Vector3(1.6, 0.6, 2.0)
+@export var cabin_offset_z := 0.2
+## Draws a band of windows along the body (bus-style) instead of a cabin.
+@export var glass_band := false
+@export var ground_clearance := 0.3
+@export var wheel_radius := 0.36
+@export var wheel_width := 0.26
+## Distance between the front and rear axles.
+@export var wheelbase := 2.6
+@export var body_color := Color(0.8, 0.1, 0.1)
+@export var trim_color := Color(0.12, 0.12, 0.14)
+
+@export_group("Feel")
+## Multiplies the chase camera distance. Big vehicles need more.
+@export var camera_scale := 1.0
+## Engine sound pitch. Lower is a bigger engine.
+@export var engine_pitch := 1.0
+@export var gears := 5

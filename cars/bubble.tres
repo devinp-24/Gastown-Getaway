@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="CarStats" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/car_stats.gd" id="1_stats"]
+
+[resource]
+script = ExtResource("1_stats")
+display_name = "Bubble"
+description = "Cheerful little compact. Slow, but nimble and easy to throw around."
+top_speed_mph = 98.0
+acceleration = 9.0
+brake_strength = 22.0
+reverse_speed_mph = 22.0
+steer_rate = 2.6
+grip = 6.5
+handbrake_grip = 1.0
+ball_radius = 0.55
+mass = 1100.0
+body_size = Vector3(1.75, 0.72, 4.05)
+cabin_size = Vector3(1.55, 0.62, 2.0)
+cabin_offset_z = 0.15
+ground_clearance = 0.28
+wheel_radius = 0.34
+wheel_width = 0.24
+wheelbase = 2.5
+body_color = Color(0.96, 0.78, 0.12, 1)
+camera_scale = 1.0
+engine_pitch = 1.25
+gears = 5
