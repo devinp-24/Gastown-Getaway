@@ -45,7 +45,9 @@ func _follow(delta: float, instant: bool) -> void:
 	var target: Vector3 = m.origin + UP * float(v["look"]) * scale_k
 	var desired: Vector3 = m.origin - fwd * v["dist"] * scale_k + UP * v["height"] * scale_k
 	# Pull in if a building is between the car and the camera.
-	var query := PhysicsRayQueryParameters3D.create(target, desired)
+	# Only the city itself (layer 1) pulls the camera in; trees and the car don't,
+	# or the camera would jump every time a trunk passed between it and the car.
+	var query := PhysicsRayQueryParameters3D.create(target, desired, 1)
 	query.exclude = [car.ball.get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if not hit.is_empty():

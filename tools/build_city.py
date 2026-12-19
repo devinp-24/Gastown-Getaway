@@ -25,6 +25,7 @@ import pygltflib
 from shapely import STRtree
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.geometry.polygon import orient
+from shapely import affinity
 from shapely.ops import linemerge, polygonize, unary_union
 
 CHUNK = 400.0
@@ -33,6 +34,8 @@ SEAWALL_DEPTH = 3.5
 BRIDGE_SLOPE = 0.075
 BRIDGE_CAP_WATER = 16.0
 BRIDGE_CAP_LAND = 8.0
+DECK_LIFT = 0.04      # keeps bridge decks off the plane of the street they start from
+MARK_HEIGHT = 0.05    # lane lines float this far above the asphalt
 random.seed(1999)
 
 ROAD_WIDTH = {
@@ -50,16 +53,16 @@ LANDMARK_BUILDINGS = {
     "Science World": {"key": "science_world", "replace": True},
     "BC Place": {"key": "bc_place", "replace": True},
     "Rogers Arena": {"key": "arena", "replace": True},
-    "Canada Place": {"key": "canada_place", "replace": False, "material": "white", "roof": "white"},
-    "Harbour Centre": {"key": "harbour_centre", "replace": False, "material": "tower_concrete"},
-    "VPL: Central Library": {"key": "library", "replace": False, "material": "colosseum"},
-    "Marine Building": {"key": "marine_building", "replace": False, "material": "deco"},
-    "Fairmont Hotel Vancouver": {"key": "hotel_vancouver", "replace": False, "material": "deco",
+    "Canada Place": {"key": "canada_place", "replace": False, "material": "office_white", "roof": "white"},
+    "Harbour Centre": {"key": "harbour_centre", "replace": False, "material": "grid_concrete"},
+    "VPL: Central Library": {"key": "library", "replace": False, "material": "arches_sand"},
+    "Marine Building": {"key": "marine_building", "replace": False, "material": "office_deco"},
+    "Fairmont Hotel Vancouver": {"key": "hotel_vancouver", "replace": False, "material": "office_deco",
                                   "roof": "copper"},
-    "Waterfront Station": {"key": "waterfront_station", "replace": False, "material": "heritage"},
+    "Waterfront Station": {"key": "waterfront_station", "replace": False, "material": "brick_heritage"},
     "Vancouver Convention Centre West": {"key": "convention_west", "replace": False,
-                                         "material": "glass_green", "roof": "grass"},
-    "Sun Tower": {"key": "sun_tower", "replace": False, "material": "heritage", "roof": "copper"},
+                                         "material": "curtain_green", "roof": "grass"},
+    "Sun Tower": {"key": "sun_tower", "replace": False, "material": "brick_heritage", "roof": "copper"},
     "Vancouver House": {"key": "vancouver_house", "replace": True},
 }
 LANDMARK_POINTS = {
@@ -77,6 +80,32 @@ LANDMARK_AREAS = {
     "Chinatown Millennium Gate": "millennium_gate",
 }
 HERITAGE_PLACES = ("Gastown", "Chinatown", "Japantown", "Downtown Eastside")
+STOREFRONT_HEIGHT = 4.5
+# Streets lined with shops: buildings fronting them get a ground floor of shopfronts.
+SHOP_STREETS = {
+    "Granville Street", "Robson Street", "Davie Street", "Denman Street", "Water Street",
+    "West Hastings Street", "East Hastings Street", "West Pender Street", "East Pender Street",
+    "Main Street", "West Cordova Street", "Carrall Street", "Hamilton Street", "Mainland Street",
+    "Burrard Street", "Seymour Street", "Howe Street", "Hornby Street", "Thurlow Street",
+    "West Broadway", "West 4th Avenue", "Johnston Street", "Cambie Street", "Richards Street",
+    "Abbott Street", "Bute Street", "Jervis Street", "Nelson Street", "Smithe Street",
+    "West Georgia Street", "Alberni Street", "Keefer Street", "Columbia Street",
+}
+# Granville Street's entertainment strip runs from Davie (south) to Robson (north).
+GRANVILLE_STRIP = (49.2768, 49.2832)
+# Famous venues on and around the strip: OSM name -> (style, sign text).
+# Sign names are affectionate parodies, GTA-style, so the game stays free to share.
+VENUES = {
+    "The Roxy Cabaret": ("marquee", "THE ROXIE"),
+    "Commodore": ("blade", "ADMIRAL"),
+    "Orpheum": ("blade_tall", "ORPHEON"),
+    "Vogue Theatre": ("blade_tall", "ROGUE"),
+    "Celebrities": ("marquee", "CELEBS"),
+    "Studio Lounge & Nightclub": ("blade", "STUDIO"),
+    "Club Mumbai": ("blade", "CLUB"),
+    "Scotiabank Theatre Vancouver": ("marquee", "CINEMA 9"),
+}
+SENAKW = (-123.1430, 49.2738)
 
 
 # --- projection ---------------------------------------------------------------
@@ -131,7 +160,7 @@ class Mesh:
         self.tri(layer, mat, a, c, d, n, (u[0], u[2], u[3]), chunk)
 
 
-def quad_auto(mesh, layer, mat, a, b, c, d, n, uv=None):
+def quad_auto(mesh, layer, mat, a, b, c, d, n, uv=None, chunk=None):
     """Quad that faces along n, whatever order the corners were given in."""
     ab = np.subtract(b, a)
     ac = np.subtract(c, a)
@@ -139,7 +168,7 @@ def quad_auto(mesh, layer, mat, a, b, c, d, n, uv=None):
         a, b, c, d = d, c, b, a
         if uv:
             uv = (uv[3], uv[2], uv[1], uv[0])
-    mesh.quad(layer, mat, a, b, c, d, n, uv)
+    mesh.quad(layer, mat, a, b, c, d, n, uv, chunk)
 
 
 def flat_polygon(mesh, layer, mat, poly, h=0.0, chunk=None):
@@ -305,14 +334,20 @@ def build(raw_path, out_dir):
         name = h["tags"].get("name", "")
         w = 4.0 if "seawall" in name.lower() else 2.6
         path_polys.append(LineString(P.pts(h["coords"])).buffer(w / 2, quad_segs=2))
-    PTH = unary_union(path_polys).intersection(land).difference(R).buffer(0)
+    PTH = unary_union(path_polys).intersection(land).difference(R).difference(cobble).buffer(0)
 
     print("surfaces...")
     beach = area_union(raw, P, "beach").intersection(land).difference(R).difference(cobble).difference(PTH).buffer(0)
-    wood = area_union(raw, P, "wood").intersection(land).difference(R).difference(PTH).difference(beach).buffer(0)
-    green = area_union(raw, P, "green").intersection(land).difference(R).difference(PTH)
+    wood = area_union(raw, P, "wood").intersection(land).difference(R).difference(cobble).difference(PTH)
+    wood = wood.difference(beach).buffer(0)
+    green = area_union(raw, P, "green").intersection(land).difference(R).difference(cobble).difference(PTH)
     green = green.difference(beach).difference(wood).buffer(0)
     base = land.difference(R).difference(cobble).difference(PTH).difference(beach).difference(wood).difference(green).buffer(0)
+    # Every spot of ground must be drawn exactly once: overlapping surfaces flicker.
+    parts_area = sum(g.area for g in (R, cobble, PTH, beach, wood, green, base))
+    overlap = parts_area - land.area
+    print(f"  ground surfaces: {parts_area:.0f} m2 for {land.area:.0f} m2 of land (overlap {overlap:.1f} m2)")
+    assert abs(overlap) < 50.0, "ground surfaces overlap - this would flicker"
 
     def chunked_flat(geom, mat):
         # Split big polygons on the chunk grid so frustum culling works.
@@ -326,6 +361,17 @@ def build(raw_path, out_dir):
                     cell = box(cx * CHUNK, cy * CHUNK, (cx + 1) * CHUNK, (cy + 1) * CHUNK)
                     for piece in polygons(poly.intersection(cell)):
                         flat_polygon(mesh, "ground", mat, piece)
+
+    print("ground collision...")
+    # One continuous collision surface for all land: separate pieces leave seams
+    # that kick the car into the air. Split into cells only to keep triangles small.
+    for poly in polygons(land):
+        x0, y0, x1, y1 = poly.bounds
+        for cx in range(int(math.floor(x0 / CHUNK)), int(math.floor(x1 / CHUNK)) + 1):
+            for cy in range(int(math.floor(y0 / CHUNK)), int(math.floor(y1 / CHUNK)) + 1):
+                cell = box(cx * CHUNK, cy * CHUNK, (cx + 1) * CHUNK, (cy + 1) * CHUNK)
+                for piece in polygons(poly.intersection(cell)):
+                    flat_polygon(mesh, "world", "collision", piece.simplify(0.05), 0.0, chunk=(0, 0))
 
     for geom, mat in ((R, "asphalt"), (cobble, "cobble"), (PTH, "path"), (beach, "sand"), (wood, "forest"),
                       (green, "grass"), (base, "pavement")):
@@ -381,7 +427,12 @@ def build(raw_path, out_dir):
     print("buildings...")
     places = [(n, k, *P.xy(lon, lat)) for n, k, lon, lat in raw["places"]]
     heritage_pts = [(x, y) for n, k, x, y in places if n in HERITAGE_PLACES]
-    build_buildings(mesh, P, raw, land, heritage_pts, info)
+    shop_zone = unary_union([LineString(P.pts(h["coords"])).buffer(road_width(h["tags"]) / 2 + 9.0)
+                             for h in drivable if h["tags"].get("name") in SHOP_STREETS
+                             and len(h["coords"]) >= 2]).buffer(0)
+    build_buildings(mesh, P, raw, land, heritage_pts, info, shop_zone)
+    build_strip(P, raw, drivable, info)
+    build_lamps(P, drivable, land, info)
 
     print("landmarks, trees, names...")
     for t, lon, lat in raw["pois"]:
@@ -399,6 +450,8 @@ def build(raw_path, out_dir):
     for n, k, x, y in places:
         if P.box.contains(Point(x, y)):
             info["places"].append({"name": n, "kind": k, "pos": [x, -y]})
+    sx, sy = P.xy(*SENAKW)
+    info["places"].append({"name": "Senakw", "kind": "park", "pos": [sx, -sy], "radius": 170.0})
     # Parks and beaches you'd call by name, with how far their name reaches.
     for ar in raw["areas"]:
         name = ar["tags"].get("name")
@@ -458,7 +511,7 @@ def solid(mesh, line, mat):
             strip(mesh, part, mat, 0.12)
 
 
-def strip(mesh, line, mat, width, h=0.025):
+def strip(mesh, line, mat, width, h=MARK_HEIGHT):
     pts = list(line.coords)
     for (x0, y0), (x1, y1) in zip(pts[:-1], pts[1:]):
         dx, dy = x1 - x0, y1 - y0
@@ -539,7 +592,7 @@ def build_bridges(mesh, P, bridges, drivable, land, R, info):
             if nd < dist.get(m, 1e18):
                 dist[m] = nd
                 heapq.heappush(pq, (nd, m))
-    height = {n: min(comp[n][1], BRIDGE_SLOPE * dist.get(n, 1e9)) for n in adj}
+    height = {n: min(comp[n][1], BRIDGE_SLOPE * dist.get(n, 1e9)) + DECK_LIFT for n in adj}
 
     thick = 1.1
     done_nodes = set()
@@ -564,6 +617,7 @@ def build_bridges(mesh, P, bridges, drivable, land, R, info):
             left = (nx / (w / 2), 0.0, -ny / (w / 2))
             right = (-left[0], 0.0, -left[2])
             quad_auto(mesh, "bridge", "asphalt", tr0, tr1, tl1, tl0, (0.0, 1.0, 0.0))
+            quad_auto(mesh, "world", "collision", tr0, tr1, tl1, tl0, (0.0, 1.0, 0.0), chunk=(0, 0))
             quad_auto(mesh, "bridge", "bridge_concrete", tl0, tl1, bl1, bl0, left)
             quad_auto(mesh, "bridge", "bridge_concrete", tr0, tr1, br1, br0, right)
             quad_auto(mesh, "bridge", "bridge_concrete", bl0, bl1, br1, br0, (0.0, -1.0, 0.0))
@@ -576,8 +630,9 @@ def build_bridges(mesh, P, bridges, drivable, land, R, info):
                         k = side * (1.0 - inset / (w / 2))
                         p0 = (x0 + nx * k, y0 + ny * k)
                         p1 = (x1 + nx * k, y1 + ny * k)
-                        quad_auto(mesh, "bridge", "railing", g3(*p0, h0), g3(*p1, h1),
-                                  g3(*p1, h1 + 1.1), g3(*p0, h0 + 1.1), face)
+                        corners = (g3(*p0, h0), g3(*p1, h1), g3(*p1, h1 + 1.1), g3(*p0, h0 + 1.1))
+                        quad_auto(mesh, "bridge", "railing", *corners, face)
+                        quad_auto(mesh, "world", "collision", *corners, face, chunk=(0, 0))
             # Piers every ~45 m, except where they'd stand in a road below.
             n_piers = int(L // 45)
             for k in range(1, n_piers + 1):
@@ -594,7 +649,8 @@ def build_bridges(mesh, P, bridges, drivable, land, R, info):
             # Fill the gap where two deck pieces meet at an angle.
             x, y = pos[nid]
             cap = Point(x, y).buffer(w / 2, quad_segs=4)
-            flat_polygon(mesh, "bridge", "asphalt", cap, height[nid] + 0.01)
+            flat_polygon(mesh, "bridge", "asphalt", cap, height[nid] - 0.03)
+            flat_polygon(mesh, "world", "collision", cap, height[nid] - 0.03, chunk=(0, 0))
     # Burrard Bridge's art-deco towers sit at the middle of the main span.
     for h in bridges:
         if h["tags"].get("name") == "Burrard Street Bridge":
@@ -652,19 +708,28 @@ def default_height(tags, area, downtown):
 
 
 def wall_material(tags, height, cx, cy, heritage_pts, rng):
+    """Facade texture + tint, named "<texture>_<tint>" (see scripts/vancouver.gd)."""
     b = tags.get("building", "yes")
+    pick = rng.choice
     if b in ("house", "detached", "semidetached_house", "terrace", "bungalow"):
-        return "siding"
+        return pick(["siding_blue", "siding_yellow", "siding_grey", "siding_green", "siding_white"])
     if b in ("industrial", "warehouse", "service", "garage", "garages", "shed"):
         return "metal"
-    if height >= 40:
-        return rng.choice(["glass_teal", "glass_teal", "glass_blue", "glass_green", "tower_concrete"])
     near_heritage = any(math.hypot(cx - x, cy - y) < 520 for x, y in heritage_pts)
     if near_heritage and height < 32:
-        return rng.choice(["brick", "brick", "brick_dark", "heritage"])
-    if height >= 20:
-        return rng.choice(["glass_teal", "tower_concrete", "concrete", "glass_blue"])
-    return rng.choice(["concrete", "stucco", "brick", "sandstone", "stucco"])
+        return pick(["brick_red", "brick_red", "brick_dark", "brick_heritage", "office_sand"])
+    residential = b in ("apartments", "residential", "dormitory")
+    if height >= 40:
+        if residential:
+            return pick(["condo_teal", "condo_teal", "condo_blue", "condo_white"])
+        return pick(["curtain_teal", "curtain_blue", "curtain_dark", "condo_teal", "curtain_teal"])
+    if height >= 18:
+        if residential:
+            return pick(["condo_teal", "grid_concrete", "walkup_cream", "condo_white", "office_white"])
+        return pick(["office_white", "office_sand", "ribbon_grey", "grid_concrete", "curtain_blue"])
+    if residential:
+        return pick(["walkup_cream", "walkup_pink", "walkup_mint", "walkup_grey", "brick_red"])
+    return pick(["office_sand", "walkup_cream", "brick_red", "ribbon_grey", "office_white"])
 
 
 def building_height(tags, area, downtown):
@@ -681,16 +746,27 @@ def building_height(tags, area, downtown):
     return max(h, 2.5), (mh or 0.0)
 
 
-def build_buildings(mesh, P, raw, land, heritage_pts, info):
+def build_buildings(mesh, P, raw, land, heritage_pts, info, shop_zone):
     rng = random.Random(1999)
+    shop_tree = STRtree(polygons(shop_zone)) if not shop_zone.is_empty else None
+    shop_polys = polygons(shop_zone)
+
+    def on_shop_street(poly):
+        if shop_tree is None:
+            return False
+        return any(shop_polys[j].intersects(poly) for j in shop_tree.query(poly))
+
+    senakw_pt = P.xy(*SENAKW)
     downtown_pt = P.xy(-123.1190, 49.2840)
     outlines, parts = [], []
     for ar in raw["areas"]:
         if ar["kind"] not in ("building", "part"):
             continue
         t = ar["tags"]
-        if t.get("building") in ("roof", "carport", "construction") or t.get("building:part") == "roof":
+        if t.get("building") in ("roof", "carport") or t.get("building:part") == "roof":
             continue
+        if t.get("building") == "construction" and not ("height" in t or "building:levels" in t):
+            continue  # unfinished, and we wouldn't know how tall to draw it
         if t.get("location") == "underground":
             continue
         try:
@@ -725,7 +801,29 @@ def build_buildings(mesh, P, raw, land, heritage_pts, info):
             })
 
     count = 0
+    outline_tree = STRtree([p for p, _ in outlines])
+    skip = set()
     for i, (poly, t) in enumerate(outlines):
+        if i in skip:
+            continue
+        for j in outline_tree.query(poly):
+            if j <= i or j in skip:
+                continue
+            other = outlines[j][0]
+            inter = poly.intersection(other).area
+            if inter > 0.8 * min(poly.area, other.area):
+                # Keep the one with more information (a name or a height).
+                tj = outlines[j][1]
+                if ("height" in tj or "building:levels" in tj or "name" in tj) and not (
+                        "height" in t or "building:levels" in t or "name" in t):
+                    skip.add(i)
+                    break
+                skip.add(j)
+    print("  duplicate outlines dropped:", len(skip))
+
+    for i, (poly, t) in enumerate(outlines):
+        if i in skip:
+            continue
         lm = landmark_by_poly.get(i)
         inside_parts = []
         if part_tree is not None:
@@ -738,6 +836,16 @@ def build_buildings(mesh, P, raw, land, heritage_pts, info):
             continue
         c = poly.centroid
         downtown = math.dist((c.x, c.y), downtown_pt) < 900
+        shops = on_shop_street(poly) and t.get("building") not in (
+            "house", "detached", "industrial", "warehouse", "garage", "garages", "shed")
+        name = t.get("name") or ""
+        if name.startswith("Tower ") and math.dist((c.x, c.y), senakw_pt) < 300:
+            # Senakw: the Squamish Nation towers at the south end of the Burrard Bridge.
+            h, _ = building_height(t, poly.area, True)
+            extrude(mesh, poly, 0.0, h, "condo_senakw", "roof", rooftop=True)
+            info["landmarks"].append({"key": "senakw_tower", "name": name, "pos": [c.x, -c.y], "height": h})
+            count += 1
+            continue
         if inside_parts:
             # Detailed 3D-building data exists: draw the parts instead of the outline.
             used_parts.update(inside_parts)
@@ -746,10 +854,19 @@ def build_buildings(mesh, P, raw, land, heritage_pts, info):
             mat = wall_material(t, max(bh, tallest), c.x, c.y, heritage_pts, rng)
             if lm and lm.get("material"):
                 mat = lm["material"]
+            ground_cover = unary_union([parts[j][0] for j in inside_parts
+                                        if building_height(parts[j][1], parts[j][0].area, downtown)[1] < 1.5])
+            if ground_cover.is_empty or ground_cover.area < 0.6 * poly.area:
+                # The 3D parts don't reach the ground (only upper floors were mapped):
+                # draw the building's outline underneath so nothing floats.
+                lowest = min(building_height(parts[j][1], parts[j][0].area, downtown)[1] for j in inside_parts)
+                under = lowest if lowest >= 3.0 else bh
+                extrude(mesh, poly, 0.0, max(under, 3.0), mat, "roof", shops=shops)
+                count += 1
             for j in inside_parts:
                 pp, pt = parts[j]
                 ph, pmin = building_height(pt, pp.area, downtown)
-                extrude(mesh, pp, pmin, ph, mat, (lm or {}).get("roof", "roof"))
+                extrude(mesh, pp, pmin, ph, mat, (lm or {}).get("roof", "roof"), shops=shops and pmin < 0.5)
                 count += 1
             continue
         h, mh = building_height(t, poly.area, downtown)
@@ -758,7 +875,8 @@ def build_buildings(mesh, P, raw, land, heritage_pts, info):
         if lm:
             mat = lm.get("material", mat)
             roof = lm.get("roof", roof)
-        extrude(mesh, poly, mh, h, mat, roof)
+        flat = t.get("roof:shape", "flat") == "flat"
+        extrude(mesh, poly, mh, h, mat, roof, shops=shops and not lm, rooftop=flat and h >= 20 and not lm)
         count += 1
     for j, (pp, pt) in enumerate(parts):
         if j in used_parts:
@@ -772,7 +890,7 @@ def build_buildings(mesh, P, raw, land, heritage_pts, info):
     print("  buildings drawn:", count)
 
 
-def extrude(mesh, poly, base, top, wall_mat, roof_mat):
+def extrude(mesh, poly, base, top, wall_mat, roof_mat, shops=False, rooftop=False):
     if top - base < 0.5:
         return
     for p in polygons(poly):
@@ -780,13 +898,135 @@ def extrude(mesh, poly, base, top, wall_mat, roof_mat):
         c = p.centroid
         chunk = (int(math.floor(c.x / CHUNK)), int(math.floor(-c.y / CHUNK)))
         layer = "bld"
-        walls(mesh, layer, wall_mat, p.exterior, base, top, chunk)
-        for r in p.interiors:
-            walls(mesh, layer, wall_mat, r, base, top, chunk)
+        split = base
+        if shops and base < 0.5 and top > STOREFRONT_HEIGHT + 2.0:
+            # Ground floor of shopfronts, then the building's own facade above.
+            split = STOREFRONT_HEIGHT
+            for ring in [p.exterior] + list(p.interiors):
+                walls(mesh, layer, "storefront", ring, base, split, chunk)
+        for ring in [p.exterior] + list(p.interiors):
+            walls(mesh, layer, wall_mat, ring, split, top, chunk)
         flat_polygon(mesh, layer, roof_mat, p, top, chunk)
-        if base > 0.5:
-            # Underside of an overhang.
-            pass
+        if rooftop and p.area > 250:
+            # Mechanical penthouse on flat roofs: breaks up the skyline.
+            box_poly = affinity.scale(p.minimum_rotated_rectangle, 0.34, 0.34, origin=c)
+            if p.contains(box_poly):
+                box_poly = orient(box_poly, 1.0)
+                walls(mesh, layer, "roof_box", box_poly.exterior, top, top + 4.5, chunk)
+                flat_polygon(mesh, layer, "roof", box_poly, top + 4.5, chunk)
+
+
+# --- Granville strip and street lamps --------------------------------------------------
+
+def granville_lines(P, drivable):
+    lo, hi = GRANVILLE_STRIP
+    lines = []
+    for h in drivable:
+        if h["tags"].get("name") != "Granville Street":
+            continue
+        pts = [P.xy(lon, lat) for lon, lat in h["coords"] if lo <= lat <= hi]
+        if len(pts) >= 2:
+            lines.append(LineString(pts))
+    return lines
+
+
+def facade_point(line, pt, setback):
+    """Point on the building line beside a street, facing it, nearest to `pt`."""
+    d = line.project(pt)
+    on = line.interpolate(d)
+    a, b = line.interpolate(max(0.0, d - 2)), line.interpolate(min(line.length, d + 2))
+    tx, ty = b.x - a.x, b.y - a.y
+    L = math.hypot(tx, ty) or 1.0
+    tx, ty = tx / L, ty / L
+    nx, ny = -ty, tx
+    if (pt.x - on.x) * nx + (pt.y - on.y) * ny < 0:
+        nx, ny = -nx, -ny
+    return (on.x + nx * setback, on.y + ny * setback), (tx, ty), (-nx, -ny)
+
+
+def build_strip(P, raw, drivable, info):
+    """Neon signs and venue fronts on the Granville strip."""
+    lines = granville_lines(P, drivable)
+    if not lines:
+        return
+    strip = unary_union(lines)
+    all_streets = [LineString(P.pts(h["coords"])) for h in drivable if len(h["coords"]) >= 2]
+    street_tree = STRtree(all_streets)
+    found = set()
+    for t, lon, lat in raw["pois"]:
+        name = t.get("name")
+        if name in VENUES and name not in found:
+            found.add(name)
+            add_venue(P, info, name, Point(P.xy(lon, lat)), all_streets, street_tree)
+    for ar in raw["areas"]:
+        name = ar["tags"].get("name")
+        if name in VENUES and name not in found:
+            found.add(name)
+            poly = Polygon(P.pts(ar["polys"][0][0])).buffer(0)
+            add_venue(P, info, name, poly.representative_point(), all_streets, street_tree)
+    # Generic neon blade signs every ~20 m down both sides of the strip.
+    rng = random.Random(7)
+    words = ["BAR", "HOTEL", "PIZZA", "LIQUOR", "TATTOO", "LOUNGE", "DINER", "CAFE", "PUB",
+             "COCKTAILS", "LIVE", "KARAOKE", "SUSHI", "SHOES", "PAWN", "DONAIR", "NOODLES", "BILLIARDS"]
+    for line in lines:
+        d = 8.0
+        while d < line.length - 8:
+            for side in (1, -1):
+                p = line.interpolate(d + rng.uniform(-4, 4))
+                q = line.interpolate(min(line.length, d + 3))
+                tx, ty = q.x - p.x, q.y - p.y
+                L = math.hypot(tx, ty) or 1.0
+                tx, ty = tx / L, ty / L
+                nx, ny = -ty * side, tx * side
+                fx, fy = p.x + nx * 11.0, p.y + ny * 11.0
+                info["landmarks"].append({
+                    "key": "neon", "name": "Granville neon", "pos": [fx, -fy],
+                    "along": [tx, -ty], "out": [-nx, ny], "text": rng.choice(words),
+                    "colour": rng.randrange(6), "height": rng.uniform(4.5, 9.0)})
+            d += rng.uniform(16, 26)
+    info["landmarks"].append({"key": "strip_banner", "name": "Granville Strip",
+                              "pos": list(_mid(lines))})
+
+
+def _mid(lines):
+    longest = max(lines, key=lambda l: l.length)
+    m = longest.interpolate(0.5, normalized=True)
+    return (m.x, -m.y)
+
+
+def add_venue(P, info, name, pt, streets, tree):
+    line = streets[tree.nearest(pt)]
+    style, text = VENUES[name]
+    (fx, fy), (tx, ty), (ox, oy) = facade_point(line, pt, 11.0)
+    info["landmarks"].append({"key": "venue", "name": name, "pos": [fx, -fy], "along": [tx, -ty],
+                              "out": [ox, -oy], "style": style, "text": text})
+
+
+def build_lamps(P, drivable, land, info):
+    """Street lamps along the main roads, both sides, every ~32 m."""
+    lamps = []
+    for h in drivable:
+        if h["tags"].get("highway") not in ("primary", "secondary", "tertiary", "trunk"):
+            continue
+        line = LineString(P.pts(h["coords"]))
+        w = road_width(h["tags"]) / 2 + 1.2
+        d = 10.0
+        while d < line.length - 5:
+            p = line.interpolate(d)
+            q = line.interpolate(min(line.length, d + 2))
+            tx, ty = q.x - p.x, q.y - p.y
+            L = math.hypot(tx, ty) or 1.0
+            for side in (1, -1):
+                nx, ny = -ty / L * side, tx / L * side
+                x, y = p.x + nx * w, p.y + ny * w
+                if P.box.contains(Point(x, y)):
+                    # yaw so the lamp arm reaches over the road
+                    lamps.append([round(x, 1), round(-y, 1), round(math.atan2(-nx, ny), 2)])
+            d += 32.0
+    land_tree = STRtree(polygons(land))
+    pl = polygons(land)
+    info["lamps"] = [l for l in lamps if any(pl[j].contains(Point(l[0], -l[1])) for j in land_tree.query(Point(l[0], -l[1])))]
+    print("  street lamps:", len(info["lamps"]))
 
 
 # --- trees, names, spawn ------------------------------------------------------------
@@ -876,6 +1116,7 @@ MAT_COLORS = {
     "forest": (0.2, 0.3, 0.14), "grass": (0.3, 0.5, 0.22), "pavement": (0.5, 0.5, 0.48),
     "seawall": (0.45, 0.44, 0.42), "concrete": (0.6, 0.6, 0.58), "bridge_concrete": (0.6, 0.6, 0.58), "railing": (0.4, 0.42, 0.44),
     "roof": (0.3, 0.3, 0.32), "white": (0.92, 0.92, 0.9), "copper": (0.35, 0.6, 0.5),
+    "roof_box": (0.55, 0.55, 0.55), "storefront": (0.35, 0.33, 0.32),
     "line_yellow": (0.95, 0.75, 0.1), "line_white": (0.9, 0.9, 0.9),
 }
 
@@ -938,10 +1179,13 @@ def write_glb(mesh, path):
                                         pygltflib.ARRAY_BUFFER)),
                 indices=accessor(inv, pygltflib.UNSIGNED_INT, "SCALAR", pygltflib.ELEMENT_ARRAY_BUFFER),
                 material=mat_index(mat)))
-        gltf.meshes.append(pygltflib.Mesh(name=f"{layer}_{chunk[0]}_{chunk[1]}", primitives=prims))
-        suffix = "-col" if layer in ("ground", "bld", "bridge") else ""
-        gltf.nodes.append(pygltflib.Node(name=f"{layer}_{chunk[0]}_{chunk[1]}{suffix}",
-                                         mesh=len(gltf.meshes) - 1))
+        if layer == "world":
+            name = "world_collision-colonly"
+        else:
+            suffix = "-col" if layer == "bld" else ""
+            name = f"{layer}_{chunk[0]}_{chunk[1]}{suffix}"
+        gltf.meshes.append(pygltflib.Mesh(name=name.split("-")[0], primitives=prims))
+        gltf.nodes.append(pygltflib.Node(name=name, mesh=len(gltf.meshes) - 1))
         gltf.scenes[0].nodes.append(len(gltf.nodes) - 1)
     gltf.buffers.append(pygltflib.Buffer(byteLength=len(blob)))
     gltf.set_binary_blob(bytes(blob))

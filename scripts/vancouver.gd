@@ -12,8 +12,20 @@ const CITY_DATA := "res://map/vancouver.json"
 const FLOOR := 3.2
 const BAY := 3.6
 const WATER_LEVEL := -1.4
+const STOREFRONT_HEIGHT := 4.5
+## Facade tints, by the last word of a material name like "condo_teal".
+const TINTS := {
+	"teal": Color(0.62, 0.88, 0.88), "blue": Color(0.66, 0.76, 0.98), "white": Color(1, 1, 1),
+	"green": Color(0.66, 0.92, 0.76), "sand": Color(0.86, 0.76, 0.62), "grey": Color(0.78, 0.78, 0.78),
+	"concrete": Color(0.8, 0.79, 0.76), "cream": Color(0.96, 0.9, 0.78), "pink": Color(0.96, 0.8, 0.8),
+	"mint": Color(0.78, 0.93, 0.84), "red": Color(1, 1, 1), "heritage": Color(0.86, 0.72, 0.62),
+	"dark": Color(0.72, 0.64, 0.62), "yellow": Color(1.0, 0.9, 0.62), "deco": Color(0.84, 0.76, 0.64),
+	"senakw": Color(0.97, 0.97, 1.0),
+}
 const STREET_CELL := 40.0
 const TREE_CHUNK := 400.0
+## Collision layer for trees: the car hits them, the camera ignores them.
+const TREE_LAYER := 4
 
 ## Where the player starts: Water Street in Gastown, facing the Steam Clock.
 var spawn_point := Transform3D.IDENTITY
@@ -21,6 +33,10 @@ var spawn_point := Transform3D.IDENTITY
 var bounds := Rect2()
 
 var _materials := {}
+## Materials whose windows light up at night.
+var _night_materials: Array[StandardMaterial3D] = []
+var _lamp_heads: StandardMaterial3D
+var _night := 0.0
 var _street_names: PackedStringArray = []
 var _segments: Array = []        # [Vector2 a, Vector2 b, name index]
 var _street_grid := {}           # Vector2i -> Array[int] of segment indices
@@ -42,6 +58,7 @@ func _ready() -> void:
 	_build_water_and_edges()
 	_build_mountains()
 	_build_trees()
+	_build_lamps()
 	_index_streets()
 	_index_places()
 	var lm := preload("res://scripts/landmarks.gd").new()
@@ -93,25 +110,23 @@ func road_point_near(pos: Vector3, heading: float) -> Dictionary:
 
 
 func _nearest_segment(p: Vector2, max_dist: float) -> int:
+	# Search grid rings outward from the point; stop once no closer segment can exist.
 	var best := -1
 	var best_d := max_dist
-	var r := int(ceil(max_dist / STREET_CELL))
 	var c := Vector2i(floori(p.x / STREET_CELL), floori(p.y / STREET_CELL))
-	if r > 3:
-		# Far search: brute force (rare - only after falling in the water).
-		for i in _segments.size():
-			var d := p.distance_to(Geometry2D.get_closest_point_to_segment(p, _segments[i][0], _segments[i][1]))
-			if d < best_d:
-				best_d = d
-				best = i
-		return best
-	for dx in range(-r, r + 1):
-		for dy in range(-r, r + 1):
-			for i in _street_grid.get(c + Vector2i(dx, dy), []):
-				var d := p.distance_to(Geometry2D.get_closest_point_to_segment(p, _segments[i][0], _segments[i][1]))
-				if d < best_d:
-					best_d = d
-					best = i
+	var max_r := int(ceil(max_dist / STREET_CELL))
+	for r in range(0, max_r + 1):
+		if best >= 0 and best_d < (r - 1) * STREET_CELL:
+			break
+		for dx in range(-r, r + 1):
+			for dy in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue  # only the ring at distance r
+				for i in _street_grid.get(c + Vector2i(dx, dy), []):
+					var d := p.distance_to(Geometry2D.get_closest_point_to_segment(p, _segments[i][0], _segments[i][1]))
+					if d < best_d:
+						best_d = d
+						best = i
 	return best
 
 
@@ -161,6 +176,8 @@ func _load_city() -> void:
 		for s in mi.mesh.get_surface_count():
 			var m := mi.mesh.surface_get_material(s)
 			var key := m.resource_name if m else ""
+			if not _materials.has(key):
+				_facade(key)
 			if _materials.has(key):
 				mi.set_surface_override_material(s, _materials[key])
 		match layer:
@@ -168,9 +185,11 @@ func _load_city() -> void:
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			"marks":
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				mi.visibility_range_end = 260.0
+				mi.visibility_range_end = 240.0
+				mi.visibility_range_end_margin = 30.0
 			"bld":
-				mi.visibility_range_end = 2200.0
+				mi.visibility_range_end = 3200.0
+				mi.visibility_range_end_margin = 300.0
 			"bridge":
 				pass
 
@@ -207,15 +226,48 @@ func _build_water_and_edges() -> void:
 
 
 ## The North Shore mountains across Burrard Inlet. Far away, low-poly, hazy.
+## Tints the far mountains and the water for the time of day.
+func set_scenery_colours(rock: Color, snow: Color, water: Color) -> void:
+	_materials["mountain_rock"].albedo_color = rock
+	_materials["mountain_snow"].albedo_color = snow
+	_materials["water"].albedo_color = water
+
+
+## Landmarks the city map should label: [display name, position].
+func map_points() -> Array:
+	var names := {
+		"steam_clock": "Steam Clock", "gassy_jack": "Gassy Jack", "canada_place": "Canada Place",
+		"harbour_centre": "Harbour Centre", "waterfront_station": "Waterfront Station",
+		"digital_orca": "Digital Orca", "olympic_cauldron": "Olympic Cauldron",
+		"science_world": "Science World", "bc_place": "BC Place", "arena": "Hockey Arena",
+		"library": "Central Library", "vancouver_house": "Vancouver House",
+		"hotel_vancouver": "Hotel Vancouver", "marine_building": "Marine Building",
+		"art_gallery": "Art Gallery", "millennium_gate": "Chinatown Gate", "totems": "Totem Poles",
+		"lighthouse": "Brockton Lighthouse", "nine_oclock_gun": "Nine O'Clock Gun",
+		"inukshuk": "Inukshuk", "rainbow_crosswalk": "Davie Village", "strip_banner": "Granville Strip",
+		"senakw_tower": "Senakw", "burrard_tower": "Burrard Bridge",
+	}
+	var out: Array = []
+	var seen := {}
+	for lm in _data["landmarks"]:
+		var k: String = lm["key"]
+		if names.has(k) and not seen.has(k):
+			seen[k] = true
+			out.append([names[k], Vector3(lm["pos"][0], 0, lm["pos"][1])])
+	return out
+
+
 func _build_mountains() -> void:
 	var root := Node3D.new()
 	root.name = "NorthShoreMountains"
 	add_child(root)
 	var rock := StandardMaterial3D.new()
+	_materials["mountain_rock"] = rock
 	rock.albedo_color = Color(0.24, 0.32, 0.36)
 	rock.roughness = 1.0
 	rock.disable_fog = true
 	var snow := StandardMaterial3D.new()
+	_materials["mountain_snow"] = snow
 	snow.albedo_color = Color(0.82, 0.86, 0.9)
 	snow.roughness = 1.0
 	snow.disable_fog = true
@@ -284,6 +336,8 @@ func _build_trees() -> void:
 		mm.mesh = conifer if forest else street_tree
 		mm.instance_count = list.size()
 		var body := StaticBody3D.new()
+		body.collision_layer = TREE_LAYER
+		body.collision_mask = 0
 		root.add_child(body)
 		for i in list.size():
 			var t: Array = list[i]
@@ -296,8 +350,60 @@ func _build_trees() -> void:
 		mmi.multimesh = mm
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mmi.visibility_range_end = 900.0 if forest else 450.0
+		mmi.visibility_range_end_margin = 60.0
 		root.add_child(mmi)
 	set_meta("trunk_shape", trunk)  # keep the shape alive
+
+
+func _build_lamps() -> void:
+	var lamps: Array = _data.get("lamps", [])
+	if lamps.is_empty():
+		return
+	var pole := _plain("lamp_pole", Color(0.3, 0.32, 0.34), 0.5)
+	pole.metallic = 0.6
+	_lamp_heads = StandardMaterial3D.new()
+	_lamp_heads.albedo_color = Color(1.0, 0.92, 0.75)
+	_lamp_heads.emission_enabled = true
+	_lamp_heads.emission = Color(1.0, 0.85, 0.6)
+	_lamp_heads.emission_energy_multiplier = 0.2
+	var mesh := ArrayMesh.new()
+	var post := CylinderMesh.new()
+	post.top_radius = 0.07
+	post.bottom_radius = 0.11
+	post.height = 7.0
+	post.radial_segments = 6
+	post.rings = 1
+	_append(mesh, post, Transform3D(Basis.IDENTITY, Vector3(0, 3.5, 0)), pole)
+	var arm := BoxMesh.new()
+	arm.size = Vector3(0.08, 0.08, 1.8)
+	_append(mesh, arm, Transform3D(Basis.IDENTITY, Vector3(0, 6.95, -0.85)), pole)
+	var head := BoxMesh.new()
+	head.size = Vector3(0.35, 0.14, 0.7)
+	_append(mesh, head, Transform3D(Basis.IDENTITY, Vector3(0, 6.85, -1.6)), _lamp_heads)
+	var buckets := {}
+	for l in lamps:
+		var key := Vector2i(floori(l[0] / TREE_CHUNK), floori(l[1] / TREE_CHUNK))
+		if not buckets.has(key):
+			buckets[key] = []
+		buckets[key].append(l)
+	var root := Node3D.new()
+	root.name = "StreetLamps"
+	add_child(root)
+	for key in buckets:
+		var list: Array = buckets[key]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = list.size()
+		for i in list.size():
+			var l: Array = list[i]
+			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, l[2]), Vector3(l[0], 0, l[1])))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 700.0
+		mmi.visibility_range_end_margin = 60.0
+		root.add_child(mmi)
 
 
 func _tree_mesh(conifer: bool) -> ArrayMesh:
@@ -341,32 +447,16 @@ func _append(mesh: ArrayMesh, prim: PrimitiveMesh, xf: Transform3D, mat: Materia
 # --- Materials ------------------------------------------------------------------------
 
 func _make_materials() -> void:
-	var office := _window_texture(false)
-	var curtain := _curtain_texture()
-	var brick := _brick_texture()
-	var house := _window_texture(true)
-
-	_wall("concrete", office, Color(0.72, 0.71, 0.68))
-	_wall("stucco", office, Color(0.86, 0.82, 0.74))
-	_wall("sandstone", office, Color(0.78, 0.68, 0.52))
-	_wall("tower_concrete", office, Color(0.82, 0.82, 0.8))
-	_wall("heritage", brick, Color(0.78, 0.62, 0.5))
-	_wall("brick", brick, Color(1.0, 1.0, 1.0))
-	_wall("brick_dark", brick, Color(0.7, 0.62, 0.6))
-	_wall("deco", office, Color(0.74, 0.66, 0.54))
-	_wall("colosseum", _arch_texture(), Color(0.82, 0.7, 0.56))
-	_wall("siding", house, Color(0.75, 0.8, 0.82))
-	_wall("white", office, Color(0.95, 0.95, 0.93))
-	var glass := {"glass_teal": Color(0.45, 0.72, 0.72), "glass_blue": Color(0.5, 0.62, 0.8),
-			"glass_green": Color(0.5, 0.75, 0.62)}
-	for k in glass:
-		var m := _wall(k, curtain, glass[k])
-		m.metallic = 0.35
-		m.roughness = 0.25
-		m.metallic_specular = 0.8
+	# Building facades are created from textures/ as the map asks for them (_facade).
+	# A few plain ones are shared with the landmark models.
+	_plain("white", Color(0.95, 0.95, 0.93), 0.6)
+	_plain("concrete", Color(0.72, 0.71, 0.68), 0.9)
+	_facade("curtain_teal")
+	_materials["glass_teal"] = _materials["curtain_teal"]
 	var metal := _plain("metal", Color(0.55, 0.57, 0.58), 0.6)
 	metal.metallic = 0.4
 	_plain("roof", Color(0.34, 0.34, 0.36), 0.95)
+	_plain("roof_box", Color(0.6, 0.6, 0.6), 0.9)
 	_plain("copper", Color(0.36, 0.62, 0.52), 0.6)
 	_plain("bridge_concrete", Color(0.62, 0.62, 0.6), 0.9)
 	_plain("railing", Color(0.42, 0.45, 0.47), 0.5)
@@ -374,7 +464,7 @@ func _make_materials() -> void:
 	_plain("line_yellow", Color(0.92, 0.72, 0.1), 0.6)
 	_plain("line_white", Color(0.82, 0.82, 0.8), 0.6)
 	_ground("asphalt", Color(0.22, 0.22, 0.23), 0.05)
-	_ground("pavement", Color(0.34, 0.34, 0.33), 0.25, _slab_texture())
+	_ground("pavement", Color(0.29, 0.29, 0.28), 0.25, _slab_texture())
 	_ground("cobble", Color(1.0, 1.0, 1.0), 0.5, _cobble_texture())
 	_ground("path", Color(0.55, 0.53, 0.48), 0.1)
 	_ground("grass", Color(0.32, 0.5, 0.22), 0.05)
@@ -388,15 +478,48 @@ func _make_materials() -> void:
 	water.metallic_specular = 0.6
 
 
-func _wall(key: String, tex: Texture2D, tint: Color) -> StandardMaterial3D:
+## Builds a facade material from a name like "condo_teal" or "curtain_dark".
+func _facade(key: String) -> void:
+	var tex_name := key
+	var tint := Color(1, 1, 1)
+	if not ResourceLoader.exists("res://textures/%s.png" % key):
+		var cut := key.rfind("_")
+		if cut < 0:
+			return
+		tex_name = key.substr(0, cut)
+		tint = TINTS.get(key.substr(cut + 1), Color(1, 1, 1))
+	if not ResourceLoader.exists("res://textures/%s.png" % tex_name):
+		return
 	var m := StandardMaterial3D.new()
-	m.albedo_texture = tex
+	m.albedo_texture = load("res://textures/%s.png" % tex_name)
 	m.albedo_color = tint
 	m.roughness = 0.85
-	m.uv1_scale = Vector3(1.0 / BAY, 1.0 / FLOOR, 1.0)
+	if tex_name.begins_with("curtain") or tex_name.begins_with("condo"):
+		m.metallic = 0.3
+		m.roughness = 0.3
+	var tall := STOREFRONT_HEIGHT if tex_name == "storefront" else FLOOR * 8.0
+	m.uv1_scale = Vector3(1.0 / (BAY * 8.0), 1.0 / tall, 1.0)
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	m.emission_enabled = true
+	m.emission = Color(1, 1, 1)
+	# Multiply, not add: only the lit windows in the night map should glow.
+	m.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+	m.emission_texture = load("res://textures/%s_night.png" % tex_name)
+	m.emission_energy_multiplier = 0.0
 	_materials[key] = m
-	return m
+	_night_materials.append(m)
+
+
+## 0 = daytime, 1 = full night: windows, shops and street lamps light up.
+func set_night(amount: float) -> void:
+	_night = amount
+	for m in _night_materials:
+		m.emission_energy_multiplier = amount * 1.1
+	if _lamp_heads:
+		_lamp_heads.emission_energy_multiplier = 0.2 + amount * 3.0
+	var lm := get_node_or_null("Landmarks")
+	if lm:
+		lm.set_night(amount)
 
 
 func _plain(key: String, c: Color, rough: float) -> StandardMaterial3D:
@@ -413,64 +536,6 @@ func _ground(key: String, c: Color, uv_scale: float, tex: Texture2D = null) -> S
 	m.uv1_scale = Vector3(uv_scale, uv_scale, 1.0)
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	return m
-
-
-func _window_texture(small: bool) -> ImageTexture:
-	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	img.fill(Color(1, 1, 1))
-	if small:
-		img.fill_rect(Rect2i(18, 18, 28, 26), Color(0.8, 0.8, 0.8))
-		img.fill_rect(Rect2i(20, 20, 24, 22), Color(0.18, 0.22, 0.28))
-	else:
-		img.fill_rect(Rect2i(6, 14, 52, 38), Color(0.8, 0.8, 0.8))
-		img.fill_rect(Rect2i(8, 16, 48, 34), Color(0.17, 0.21, 0.27))
-		img.fill_rect(Rect2i(31, 16, 2, 34), Color(0.55, 0.55, 0.55))
-		img.fill_rect(Rect2i(8, 16, 48, 5), Color(0.3, 0.36, 0.44))
-	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
-
-
-func _curtain_texture() -> ImageTexture:
-	# Floor-to-ceiling glass with a slab edge and mullions: Vancouver's "City of Glass".
-	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0.42, 0.5, 0.56))
-	img.fill_rect(Rect2i(0, 0, 64, 7), Color(0.85, 0.87, 0.88))
-	img.fill_rect(Rect2i(0, 7, 64, 3), Color(0.6, 0.66, 0.7))
-	img.fill_rect(Rect2i(0, 10, 2, 54), Color(0.75, 0.78, 0.8))
-	img.fill_rect(Rect2i(31, 10, 2, 54), Color(0.75, 0.78, 0.8))
-	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
-
-
-func _brick_texture() -> ImageTexture:
-	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 7
-	for y in 64:
-		for x in 64:
-			var row := y / 4
-			var mortar := y % 4 == 0 or (x + (row % 2) * 4) % 8 == 0
-			var v := rng.randf_range(0.9, 1.05)
-			img.set_pixel(x, y, Color(0.7, 0.68, 0.64) if mortar else Color(0.62 * v, 0.3 * v, 0.22 * v))
-	# Tall heritage window with a stone lintel.
-	img.fill_rect(Rect2i(18, 10, 28, 4), Color(0.82, 0.78, 0.7))
-	img.fill_rect(Rect2i(20, 14, 24, 38), Color(0.14, 0.17, 0.22))
-	img.fill_rect(Rect2i(31, 14, 2, 38), Color(0.75, 0.72, 0.66))
-	img.fill_rect(Rect2i(20, 32, 24, 2), Color(0.75, 0.72, 0.66))
-	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
-
-
-func _arch_texture() -> ImageTexture:
-	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	img.fill(Color(1, 1, 1))
-	for y in range(12, 58):
-		for x in range(14, 50):
-			var top := y < 24 and Vector2(x - 32, y - 24).length() > 18
-			if not top:
-				img.set_pixel(x, y, Color(0.2, 0.22, 0.26))
-	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
 
 
 func _slab_texture() -> ImageTexture:

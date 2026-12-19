@@ -8,6 +8,9 @@ extends Node3D
 ##     --at=LANDMARK      ...starting near a landmark (e.g. steam_clock, bc_place)
 ##     --view=N --car=N   ...with this camera view and car
 ##     --aerial           ...seen from high up instead of the chase camera
+##     --time=N           ...at a time of day (0 afternoon, 1 sunset, 2 night, 3 sunrise)
+##     --goto=X,Z[,YAW]   ...on the road nearest this spot
+##     --map              ...with the city map open
 
 const CARS: Array[CarStats] = [
 	preload("res://cars/bubble.tres"),
@@ -17,6 +20,8 @@ const CARS: Array[CarStats] = [
 const MPH := 2.23694
 
 var car_index := 0
+var time_of_day: Node
+var city_map: CanvasLayer
 
 @onready var city: Node3D = $City
 @onready var car: Node3D = $Car
@@ -40,7 +45,22 @@ func _ready() -> void:
 	hud.city = city
 	engine.car = car
 	cam.snap()
+	car.teleported.connect(cam.snap)
 	hud.set_mode_text("CRUISE")
+
+	time_of_day = preload("res://scripts/time_of_day.gd").new()
+	time_of_day.sun = sun
+	time_of_day.env = $WorldEnvironment.environment
+	time_of_day.city = city
+	add_child(time_of_day)
+	time_of_day.apply(0)
+	time_of_day.changed.connect(_on_time_changed)
+
+	city_map = preload("res://scripts/city_map.gd").new()
+	city_map.city = city
+	city_map.car = car
+	add_child(city_map)
+	city_map.travel.connect(_travel_to)
 
 	var args := OS.get_cmdline_user_args()
 	for a in args:
@@ -51,6 +71,8 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if city_map and city_map.is_open():
+		return
 	if event.is_action_pressed("pause"):
 		get_tree().paused = not get_tree().paused
 		hud.show_pause(get_tree().paused)
@@ -63,6 +85,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		var k: int = event.physical_keycode
 		if k >= KEY_1 and k < KEY_1 + CARS.size():
 			select_car(k - KEY_1)
+
+
+func _on_time_changed(preset: String, night: float) -> void:
+	hud.toast(preset)
+	car.set_headlights(night > 0.3)
+
+
+## Jump to the nearest road near a place picked on the city map.
+func _travel_to(pos: Vector3) -> void:
+	var road: Dictionary = city.road_point_near(pos + Vector3(25, 0, 25), car.heading)
+	var to: Vector3 = pos - road["pos"]
+	car._teleport(car._surface_below(road["pos"] + Vector3.UP * 30.0), atan2(-to.x, -to.z))
 
 
 func select_car(i: int) -> void:
@@ -160,8 +194,80 @@ func _autotest() -> void:
 	_log("after reset")
 	_check(car.grounded, "not grounded after reset")
 
+	# Time of day cycles and the city lights come on at night.
+	time_of_day.apply(2)
+	_check(city._night == 1.0, "night mode did not light the city")
+	time_of_day.apply(0)
+	_check(city._night == 0.0, "day mode did not switch the lights off")
+	# City map: opening pauses the game, travelling moves the car to a landmark.
+	city_map.toggle()
+	_check(get_tree().paused, "map did not pause the game")
+	city_map.toggle()
+	_check(not get_tree().paused, "closing the map did not unpause")
+	var sw: Vector3 = city.map_points().filter(func(q): return q[0] == "Science World")[0][1]
+	_travel_to(sw)
+	await get_tree().create_timer(0.5).timeout
+	_log("travelled to Science World")
+	_check(car.ball.global_position.distance_to(sw) < 260.0, "map travel did not reach Science World")
+	_check(car.grounded, "not on the ground after map travel")
+
+	await _bounce_test()
+
 	print("AUTOTEST ", "PASSED" if _ok else "FAILED")
 	get_tree().quit(0 if _ok else 1)
+
+
+## Drive flat out down the longest straight street segments and count bumps:
+## frames where the car is thrown upward on level ground. There should be none.
+func _bounce_test() -> void:
+	var segs: Array = []
+	for s in city._data["streets"]:
+		var pts: Array = s["pts"]
+		for k in pts.size() - 1:
+			var a := Vector2(pts[k][0], pts[k][1])
+			var b := Vector2(pts[k + 1][0], pts[k + 1][1])
+			if a.distance_to(b) > 160.0 and city.bounds.grow(-30.0).has_point(a) and city.bounds.grow(-30.0).has_point(b):
+				segs.append([a.distance_to(b), a, b, s["name"]])
+	segs.sort_custom(func(x, y): return x[0] > y[0])
+	select_car(1)
+	var total_bumps := 0
+	var worst := 0.0
+	var tested := 0
+	for seg in segs:
+		if tested >= 16:
+			break
+		var a: Vector2 = seg[1]
+		var b: Vector2 = seg[2]
+		var d := (b - a).normalized()
+		var start := Vector3(a.x, 0.0, a.y) + Vector3(d.x, 0, d.y) * 5.0
+		car._teleport(car._surface_below(start + Vector3.UP * 3.0), atan2(-d.x, -d.y))
+		if car.ball.global_position.y > 1.5:
+			continue  # a bridge or viaduct: not level ground
+		tested += 1
+		await get_tree().create_timer(0.3).timeout
+		Input.action_press("accelerate")
+		var bumps := 0
+		var max_vy := 0.0
+		var frames := int(minf(seg[0] / 40.0, 5.0) * 60.0)
+		for f in frames:
+			await get_tree().physics_frame
+			var vy: float = car.ball.linear_velocity.y
+			var level: bool = car.ground_normal.y > 0.995 and car.ball.global_position.y < 1.2
+			if level and vy > 0.6:
+				bumps += 1
+				if bumps <= 3:
+					var bp: Vector3 = car.ball.global_position
+					print("    bump at (%.1f, %.2f, %.1f) vy %.2f  chunk-local (%.1f, %.1f)" % [
+						bp.x, bp.y, bp.z, vy, fposmod(bp.x, 400.0), fposmod(bp.z, 400.0)])
+			if level:
+				max_vy = maxf(max_vy, vy)
+		Input.action_release("accelerate")
+		total_bumps += bumps
+		worst = maxf(worst, max_vy)
+		print("  bounce check %-28s %4.0f m  top %5.1f mph  bump frames %d  max up %.2f m/s" % [
+			seg[3], seg[0], absf(car.speed) * MPH, bumps, max_vy])
+	print("bounce test: %d streets, %d bump frames, worst upward kick %.2f m/s" % [tested, total_bumps, worst])
+	_check(total_bumps == 0, "car bounced on level roads (%d frames)" % total_bumps)
 
 
 ## First point of a named street and the heading along it.
@@ -184,6 +290,15 @@ func _screenshot(path: String) -> void:
 			cam.view = int(a.get_slice("=", 1))
 		elif a.begins_with("--car="):
 			select_car(int(a.get_slice("=", 1)))
+		elif a.begins_with("--time="):
+			time_of_day.apply(int(a.get_slice("=", 1)))
+			hud.toast("")
+		elif a.begins_with("--goto="):
+			var xz := a.get_slice("=", 1).split(",")
+			var target := Vector3(float(xz[0]), 0, float(xz[1]))
+			var road: Dictionary = city.road_point_near(target, float(xz[2]) if xz.size() > 2 else 0.0)
+			car._teleport(car._surface_below(road["pos"] + Vector3.UP * 30.0), road["heading"])
+			drive = 0.5
 		elif a.begins_with("--at="):
 			var key := a.get_slice("=", 1)
 			for lm in city._data["landmarks"]:
@@ -209,6 +324,10 @@ func _screenshot(path: String) -> void:
 		cam.look_at(c + car.forward() * 120.0, Vector3.UP)
 		cam.fov = 60.0
 		await get_tree().create_timer(0.3).timeout
+	if "--map" in OS.get_cmdline_user_args():
+		city_map.toggle()
+		await get_tree().create_timer(0.5).timeout
+		await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(path)
 	print("saved ", path)

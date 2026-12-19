@@ -19,6 +19,10 @@ the content rule.
 - Landmark models live in `scripts/landmarks.gd`, one `_key()` function per landmark key in
   the JSON. Add a landmark by matching its OSM name in `build_city.py` first.
 - Coordinates: metres, x = east, z = south (north is -Z), y = up.
+- Facade textures in `textures/` come from `tools/make_textures.py`. Map material names are
+  `<texture>_<tint>` (e.g. `condo_teal`), resolved in `vancouver.gd` `_facade()`.
+- Read "Rendering rules learned the hard way" in `docs/DESIGN.md` before touching ground,
+  bridges or collision: seams cause bounces, overlaps cause flicker.
 
 ## Conventions
 - GDScript with static types (`var x := 1.0`, typed function signatures). Tabs for indents.
@@ -30,7 +34,8 @@ the content rule.
 
 ## Testing
 - `godot --headless --path . --import` must print no script errors.
-- `godot --headless --path . -- --autotest` must end with `AUTOTEST PASSED`. Extend
-  `_autotest()` in `scripts/main.gd` whenever you add gameplay.
+- `godot --headless --path . -- --autotest` must end with `AUTOTEST PASSED` (it includes a
+  bounce test on level roads). Extend `_autotest()` in `scripts/main.gd` whenever you add
+  gameplay.
 - To check visuals: `godot --path . -- --screenshot=/tmp/shot.png --at=steam_clock`
   (add `--aerial` for an overhead view).

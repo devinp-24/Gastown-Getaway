@@ -49,11 +49,19 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
       totems and lighthouse, Nine O'Clock Gun, Chinatown Millennium Gate, Burrard Bridge
       towers, Davie Village rainbow crosswalks, and cobbled Water Street.
 - [x] Street and neighbourhood names on the HUD as you drive.
+- [x] Granville Strip: neon blade signs, an arch, and the famous venues' signs (parody names:
+      THE ROXIE, ADMIRAL BALLROOM, ORPHEON, ROGUE). Real names would be a one-line change
+      in `VENUES` in `tools/build_city.py`, but parody keeps the game free to share.
+- [x] Senakw towers at the south end of the Burrard Bridge, with lit crowns.
+- [x] Facade variety: office, ribbon-window, grid, glass curtain, Vancouver glass-and-balcony
+      condo, Gastown brick, West End walk-ups, Kits houses; shopfronts on shopping streets;
+      rooftop structures on towers.
 - [x] North Shore mountains on the horizon.
 - [ ] More landmarks: Granville Island sign and market, Lions Gate Bridge towers, Granville
       Street neon, Olympic Village, Kits Pool, the Aquarium.
 - [ ] Knock-over street props (lamp posts, mailboxes, newspaper boxes).
-- [ ] Weather: sunny, cloudy, rain, snow. Time of day: sunrise, afternoon, sunset, night.
+- [x] Time of day: sunrise, afternoon, sunset, night (T). Lit windows, shops, lamps and neon at night.
+- [ ] Weather: sunny, cloudy, rain, snow.
 - [ ] Ambient traffic that follows lanes and stops at traffic lights.
 - [ ] Pedestrians on sidewalks who dive out of the way (they never get hit, as in the original).
 - [ ] Police who chase you for speeding or crashing into them.
@@ -61,7 +69,7 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 
 ### Presentation
 - [x] Chase cameras (near and far) and a hood camera.
-- [x] North-up minimap.
+- [x] North-up minimap, plus a full city map (M) with landmarks and fast travel.
 - [x] Speed in MPH. Engine sound with gear changes, and a horn.
 - [ ] Main menu, car select screen with car stats, race results screen.
 - [ ] Radio-style music (original or royalty-free tracks).
@@ -107,6 +115,18 @@ named landmarks for the downtown area out of an OpenStreetMap extract.
   railings over water and piers that avoid the roads below.
 - **Landmarks**: special buildings are matched by OSM name. Some are re-skinned, and some
   are hidden and rebuilt as hand-made models in `scripts/landmarks.gd`.
+
+## Rendering rules learned the hard way
+
+- **One ground collision body.** The ground and bridge decks are a single collision mesh
+  (`world_collision` in the map). Separate pieces leave seams that kick the car into the air.
+- **No overlapping surfaces.** Every square metre of ground is drawn exactly once
+  (`build_city.py` asserts this). Lane lines float 5 cm up, bridge decks 4 cm up.
+- **No mesh LODs on the city.** Godot's automatic LODs simplify adjacent road and sidewalk
+  pieces differently, which made them overlap and flicker at a distance
+  (`map/vancouver.glb.import`: `generate_lods=false`).
+- **Night windows use multiply emission.** Godot's default emission mode adds the colour to
+  the texture, which lights the whole wall.
 
 ## How the handling works (Milestone 1)
 

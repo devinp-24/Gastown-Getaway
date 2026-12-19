@@ -7,6 +7,23 @@ const UP := Vector3.UP
 
 var _m := {}  # shared materials from the city
 var _own := {}
+## Neon signs: [Label3D, base colour] so they can glow brighter at night.
+var _neon_signs: Array = []
+var _night_lights: Array[StandardMaterial3D] = []
+
+const NEON := [Color(1.0, 0.15, 0.35), Color(0.2, 0.9, 1.0), Color(1.0, 0.85, 0.2),
+		Color(0.4, 1.0, 0.35), Color(0.85, 0.3, 1.0), Color(1.0, 0.5, 0.1)]
+
+
+## 0 = day, 1 = night.
+func set_night(amount: float) -> void:
+	for n in _neon_signs:
+		var l: Label3D = n[0]
+		var c: Color = n[1]
+		l.modulate = Color(c.r, c.g, c.b) * (0.75 + amount * 1.6)
+		l.modulate.a = 1.0
+	for m in _night_lights:
+		m.emission_energy_multiplier = 0.4 + amount * 2.5
 
 
 func build(landmarks: Array, materials: Dictionary) -> void:
@@ -407,12 +424,142 @@ func _rainbow_crosswalk(n: Node3D, lm: Dictionary) -> void:
 		holder.rotation.y = -atan2(dir.y, dir.x)
 		n.add_child(holder)
 		for k in colours.size():
-			var stripe := _box(holder, Vector3(8.0 + k * 0.6, 0.035, 0), Vector3(0.6, 0.02, width),
+			var stripe := _box(holder, Vector3(8.0 + k * 0.6, 0.08, 0), Vector3(0.6, 0.02, width),
 					_mat("rainbow_%d" % k, colours[k], 0.6))
 			stripe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
+# --- Granville strip -------------------------------------------------------------------
+
+## A famous venue's sign: a tall vertical "blade" or a marquee over the sidewalk.
+func _venue(n: Node3D, lm: Dictionary) -> void:
+	var out := Vector3(lm["out"][0], 0, lm["out"][1])
+	var along := Vector3(lm["along"][0], 0, lm["along"][1])
+	n.basis = Basis(along, Vector3.UP, along.cross(Vector3.UP))
+	# Local axes: x = along the street, z = out over the sidewalk (towards the road).
+	if (n.basis.z).dot(out) < 0:
+		n.basis = Basis(-along, Vector3.UP, -along.cross(Vector3.UP))
+	var text: String = lm.get("text", "CLUB")
+	var style: String = lm.get("style", "blade")
+	var colour: Color = NEON[absi(hash(text)) % NEON.size()]
+	var dark := _mat("sign_dark", Color(0.08, 0.08, 0.1), 0.5)
+	match style:
+		"marquee":
+			_box(n, Vector3(0, 4.4, 1.6), Vector3(11.0, 2.2, 2.8), dark)
+			_neon_label(n, text, Vector3(0, 4.4, 3.02), 0.0, colour, 120)
+			_bulbs(n, Vector3(0, 4.4, 3.01), 11.0, 2.2)
+			_neon_label(n, text, Vector3(5.52, 4.4, 1.6), PI * 0.5, colour, 70)
+			_neon_label(n, text, Vector3(-5.52, 4.4, 1.6), -PI * 0.5, colour, 70)
+		"blade", "blade_tall":
+			var h := 11.0 if style == "blade_tall" else 7.0
+			var y0 := 5.0
+			_box(n, Vector3(0, y0 + h * 0.5, 1.4), Vector3(0.35, h, 1.6), dark)
+			var vertical := "\n".join(text.split(""))
+			for side in [-1.0, 1.0]:
+				_neon_label(n, vertical, Vector3(side * 0.19, y0 + h * 0.5, 1.4), side * PI * 0.5,
+						colour, 200 if style == "blade_tall" else 150)
+			_bulbs(n, Vector3(0.19, y0 + h * 0.5, 1.4), 1.6, h, true)
+			_bulbs(n, Vector3(-0.19, y0 + h * 0.5, 1.4), 1.6, h, true)
+			# Marquee under the blade.
+			_box(n, Vector3(0, 4.0, 1.6), Vector3(9.0, 1.2, 2.6), dark)
+			_neon_label(n, "TONIGHT", Vector3(0, 4.0, 2.92), 0.0, NEON[(absi(hash(text)) + 2) % NEON.size()], 70)
+
+
+## Smaller generic neon blade signs that line the strip.
+func _neon(n: Node3D, lm: Dictionary) -> void:
+	var out := Vector3(lm["out"][0], 0, lm["out"][1])
+	var along := Vector3(lm["along"][0], 0, lm["along"][1])
+	n.basis = Basis(along, Vector3.UP, along.cross(Vector3.UP))
+	if (n.basis.z).dot(out) < 0:
+		n.basis = Basis(-along, Vector3.UP, -along.cross(Vector3.UP))
+	var text: String = lm.get("text", "BAR")
+	var colour: Color = NEON[int(lm.get("colour", 0)) % NEON.size()]
+	var h := text.length() * 0.62 + 0.4
+	var y: float = lm.get("height", 6.0)
+	_box(n, Vector3(0, y, 0.9), Vector3(0.22, h, 0.9), _mat("sign_dark", Color(0.08, 0.08, 0.1), 0.5))
+	var vertical := "\n".join(text.split(""))
+	for side in [-1.0, 1.0]:
+		_neon_label(n, vertical, Vector3(side * 0.12, y, 0.9), side * PI * 0.5, colour, 64)
+
+
+## An arch over the street announcing the strip.
+func _strip_banner(n: Node3D, lm: Dictionary) -> void:
+	var rd: Array = lm.get("road_dir", [0, 1])
+	var along := Vector3(rd[0], 0, rd[1]).normalized()
+	n.basis = Basis(Vector3.UP.cross(along), Vector3.UP, along)
+	# Local x now runs across the road.
+	var steel := _mat("steel_dark", Color(0.15, 0.15, 0.17), 0.4, 0.6)
+	for x in [-10.0, 10.0]:
+		_box(n, Vector3(x, 4.0, 0), Vector3(0.5, 8.0, 0.5), steel)
+		_solid(n, Vector3(x, 4.0, 0), Vector3(0.6, 8.0, 0.6))
+	_box(n, Vector3(0, 8.4, 0), Vector3(21.0, 1.8, 0.5), steel)
+	for side in [-1.0, 1.0]:
+		var l := _neon_label(n, "GRANVILLE", Vector3(0, 8.4, side * 0.27), 0.0 if side > 0 else PI,
+				Color(1.0, 0.25, 0.6), 130)
+		l.position.z = side * 0.27
+	_bulbs(n, Vector3(0, 8.4, 0.27), 21.0, 1.8)
+	_bulbs(n, Vector3(0, 8.4, -0.27), 21.0, 1.8)
+
+
+# --- Senakw ----------------------------------------------------------------------------
+
+## Senakw's towers come from the map; add a glowing crown and the name sign at the base.
+func _senakw_tower(n: Node3D, lm: Dictionary) -> void:
+	var h: float = lm.get("height", 80.0)
+	var glow := _mat("senakw_crown", Color(0.85, 0.92, 1.0), 0.4)
+	if not _night_lights.has(glow):
+		glow.emission_enabled = true
+		glow.emission = Color(0.75, 0.88, 1.0)
+		glow.emission_energy_multiplier = 0.4
+		_night_lights.append(glow)
+	_cyl(n, Vector3(0, h + 1.5, 0), 6.0, 3.0, glow)
+	if _own.has("senakw_sign"):
+		return
+	_own["senakw_sign"] = true
+	var l := _neon_label(n, "SENAKW", Vector3(0, h + 8.0, 0), 0.0, Color(0.85, 0.95, 1.0), 900)
+	l.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+
+
 # --- Helpers -----------------------------------------------------------------------------
+
+func _neon_label(parent: Node3D, text: String, pos: Vector3, yaw: float, colour: Color,
+		size: int) -> Label3D:
+	var l := Label3D.new()
+	l.text = text
+	l.font_size = size
+	l.pixel_size = 0.01
+	l.outline_size = maxi(6, size / 10)
+	l.outline_modulate = Color(colour.r * 0.3, colour.g * 0.3, colour.b * 0.3, 1.0)
+	l.modulate = colour
+	l.shaded = false
+	l.double_sided = false
+	l.line_spacing = -size * 0.25
+	l.position = pos
+	l.rotation.y = yaw
+	l.visibility_range_end = 600.0
+	parent.add_child(l)
+	_neon_signs.append([l, colour])
+	return l
+
+
+## A frame of bright bulbs around a sign.
+func _bulbs(parent: Node3D, centre: Vector3, w: float, h: float, side_on := false) -> void:
+	var bulb := _mat("bulbs", Color(1.0, 0.95, 0.75), 0.4)
+	if not _night_lights.has(bulb):
+		bulb.emission_enabled = true
+		bulb.emission = Color(1.0, 0.9, 0.6)
+		_night_lights.append(bulb)
+	var t := 0.12
+	if side_on:
+		for y in [-h * 0.5, h * 0.5]:
+			_box(parent, centre + Vector3(0, y, 0), Vector3(t, t, w), bulb)
+		for z in [-w * 0.5, w * 0.5]:
+			_box(parent, centre + Vector3(0, 0, z), Vector3(t, h, t), bulb)
+	else:
+		for y in [-h * 0.5, h * 0.5]:
+			_box(parent, centre + Vector3(0, y, 0), Vector3(w, t, t), bulb)
+		for x in [-w * 0.5, w * 0.5]:
+			_box(parent, centre + Vector3(x, 0, 0), Vector3(t, h, t), bulb)
 
 func _box(parent: Node3D, pos: Vector3, size: Vector3, mat: Material) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()

@@ -12,6 +12,8 @@ extends Node3D
 ## ball alone is much shorter than the car.
 
 signal stats_changed(stats: CarStats)
+## Emitted after the car is moved instantly (spawn, reset), so the camera can follow.
+signal teleported
 
 const MPH := 2.23694
 const UP := Vector3.UP
@@ -31,6 +33,8 @@ var _pitch := 0.0
 var _last_speed := 0.0
 var _wheels: Array = []  # [steer_pivot: Node3D, spin: Node3D, is_front: bool]
 var _body_pivot: Node3D
+var _headlights: Array[SpotLight3D] = []
+var _headlights_on := false
 var _spawn := Transform3D.IDENTITY
 ## Optional: func(pos: Vector3, heading: float) -> {pos, heading} giving the
 ## nearest point on a road. Set by the city so resets land you on a street.
@@ -107,6 +111,14 @@ func _teleport(ground_pos: Vector3, yaw: float) -> void:
 	model.global_transform = Transform3D(Basis(UP, heading), ground_pos)
 	ball.reset_physics_interpolation()
 	model.reset_physics_interpolation()
+	teleported.emit()
+
+
+## Real headlights for night driving.
+func set_headlights(on: bool) -> void:
+	_headlights_on = on
+	for l in _headlights:
+		l.visible = on
 
 
 func forward() -> Vector3:
@@ -220,7 +232,7 @@ func _apply_bumpers() -> void:
 	var half_w := stats.body_size.x * 0.4
 	var fwd := forward()
 	var rgt := right()
-	var center := ball.global_position + UP * 0.1
+	var center := ball.global_position + UP * 0.25
 	var probes := [[0.0, 1.0], [-half_w, 1.0], [half_w, 1.0], [0.0, -1.0]]
 	for p in probes:
 		var dir: Vector3 = fwd * p[1]
@@ -230,11 +242,14 @@ func _apply_bumpers() -> void:
 		var hit := space.intersect_ray(query)
 		if hit.is_empty() or hit.normal.dot(UP) > 0.6:
 			continue  # nothing there, or it's a ramp we can drive up
+		# Stop moving into the wall, and ease back out if the nose is inside it.
+		# (Moving the body directly here used to make the car jitter and hop.)
 		var into := ball.linear_velocity.dot(dir)
 		if into > 0.0:
 			ball.linear_velocity -= dir * into * 0.9
 		var depth: float = half_len - from.distance_to(hit.position)
-		ball.global_position -= dir * depth * 0.5
+		if depth > 0.05:
+			ball.linear_velocity -= dir * minf(depth * 3.0, 4.0)
 
 
 func _update_model(delta: float, lateral: float) -> void:
@@ -343,6 +358,22 @@ func _build_model() -> void:
 			_box(spinner, Vector3(side * (s.wheel_width * 0.5 + 0.01), 0, 0),
 					Vector3(0.02, s.wheel_radius * 1.1, s.wheel_radius * 0.35), hub)
 			_wheels.append([steer_pivot, spinner, axle < 0.0])
+
+	# Headlights (two spotlights, only switched on at night).
+	_headlights.clear()
+	for side in [-1.0, 1.0]:
+		var spot := SpotLight3D.new()
+		spot.position = Vector3(side * lx, ly, -s.body_size.z * 0.5 - 0.2)
+		spot.rotation.x = deg_to_rad(-6)
+		spot.light_color = Color(1.0, 0.95, 0.85)
+		spot.light_energy = 4.0
+		spot.spot_range = 45.0
+		spot.spot_angle = 28.0
+		spot.spot_attenuation = 0.8
+		spot.shadow_enabled = false
+		spot.visible = _headlights_on
+		_body_pivot.add_child(spot)
+		_headlights.append(spot)
 
 	# Fake blob shadow keeps the car grounded visually even when far from the sun's shadow range.
 	var blob := MeshInstance3D.new()

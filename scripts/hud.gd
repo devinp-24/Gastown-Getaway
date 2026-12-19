@@ -11,6 +11,8 @@ Horn:  H
 Reset car:  R
 Camera:  C
 Change car:  Tab or 1-3
+City map:  M
+Time of day:  T
 Show/hide help:  F1
 Pause:  Esc
 
