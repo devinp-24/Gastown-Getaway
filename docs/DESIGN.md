@@ -16,7 +16,7 @@ and trademarked material can be owned, so we don't use any of it:
 | Unlocking cars by winning races | Real car brand names or logos (use lookalikes with made-up names) |
 | Weather and time-of-day choices | |
 | Traffic that obeys lights while you don't | |
-| A real city's street layout (OpenStreetMap is open data, credit required) | |
+| A real city's street layout and buildings (OpenStreetMap, credit required) | Company names on buildings (e.g. the stadiums' sponsor names) |
 
 This keeps the game free to share with friends and safe to put on GitHub and in a portfolio.
 
@@ -40,8 +40,19 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
       race. In Circuit or Cruise, the car is restored after a short delay.
 
 ### City and atmosphere
-- [x] Grid city with a tall downtown, parks and jump ramps. *(Placeholder)*
-- [ ] Downtown Vancouver imported from OpenStreetMap (see Milestone 2).
+- [x] Downtown Vancouver imported from OpenStreetMap: about 7,400 buildings (with real
+      heights and 3D shapes where mapped), streets, sidewalks, parks, beaches, the seawall,
+      30,000 trees and drivable bridges (Burrard, Granville, Cambie, the Georgia viaducts).
+- [x] Recognisable landmarks: Steam Clock, Gassy Jack, Harbour Centre, Canada Place sails,
+      Science World, BC Place, Rogers Arena, Vancouver House, Hotel Vancouver, Marine
+      Building, Central Library, Digital Orca, Olympic Cauldron, Inukshuk, Brockton Point
+      totems and lighthouse, Nine O'Clock Gun, Chinatown Millennium Gate, Burrard Bridge
+      towers, Davie Village rainbow crosswalks, and cobbled Water Street.
+- [x] Street and neighbourhood names on the HUD as you drive.
+- [x] North Shore mountains on the horizon.
+- [ ] More landmarks: Granville Island sign and market, Lions Gate Bridge towers, Granville
+      Street neon, Olympic Village, Kits Pool, the Aquarium.
+- [ ] Knock-over street props (lamp posts, mailboxes, newspaper boxes).
 - [ ] Weather: sunny, cloudy, rain, snow. Time of day: sunrise, afternoon, sunset, night.
 - [ ] Ambient traffic that follows lanes and stops at traffic lights.
 - [ ] Pedestrians on sidewalks who dive out of the way (they never get hit, as in the original).
@@ -59,13 +70,13 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 
 1. **Drive around a city block** ✅
    Arcade car physics, placeholder grid city, cameras, HUD, minimap, engine sound, 3 cars.
-2. **Real Vancouver.** Import the downtown peninsula from OpenStreetMap: Gastown, Coal
+2. **Real Vancouver** ✅ Import the downtown peninsula from OpenStreetMap: Gastown, Coal
    Harbour, the West End, Yaletown and Stanley Park, with water on three sides as the natural
    edge of the map. The Burrard, Granville and Cambie bridges and the Lions Gate causeway are
    stretch goals. Pipeline: export the area from openstreetmap.org → build it in Blender with
    the free Blosm add-on (or a custom importer script) → export glTF → load it in Godot with
    collision. Landmarks get simple original models (Gastown Steam Clock, Canada Place sails,
-   Harbour Centre tower).
+   Science World's dome and more).
 3. **Blitz mode.** Checkpoint gates, timer, mission data files, results screen, unlocks.
 4. **Traffic.** Lane graph built from the street data, AI cars, traffic lights.
 5. **Checkpoint and Circuit races.** AI opponents racing to checkpoints, barriers for circuits.
@@ -73,6 +84,29 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 7. **Weather and time of day.**
 8. **Menus, the full car roster, sound and music.**
 9. **Cops & Robbers online.** Godot's high-level multiplayer API; host on one PC, friends join.
+
+## How the map is made (Milestone 2)
+
+`tools/osm_extract.py` pulls roads, buildings, the coastline, parks, trees, place names and
+named landmarks for the downtown area out of an OpenStreetMap extract.
+`tools/build_city.py` turns that into `map/vancouver.glb` and `map/vancouver.json`:
+
+- **Land and water**: the coastline is split into land and water faces (OSM keeps land on
+  the left of coastline ways), and lakes are cut out. The water itself is one big plane in
+  Godot, lower than the land, with a seawall face around every shore.
+- **Ground**: streets are buffered to a width based on road type and lanes, then parks,
+  beaches, forest and paths are cut so that no two surfaces overlap. Overlaps would
+  flicker at a distance.
+- **Buildings**: footprints are extruded using `height`, `building:levels` or a sensible
+  default for the type. Where mappers drew 3D parts (`building:part`), the parts are used
+  instead, which is how Harbour Centre gets its lookout and the Hotel Vancouver its
+  stepped shape. Glass towers, Gastown brick and so on are picked by height and
+  neighbourhood.
+- **Bridges**: OSM bridges are flat, so deck height is made up: it climbs at 7.5% from
+  wherever the bridge meets a street, up to 16 m over water or 8 m over land, with
+  railings over water and piers that avoid the roads below.
+- **Landmarks**: special buildings are matched by OSM name. Some are re-skinned, and some
+  are hidden and rebuilt as hand-made models in `scripts/landmarks.gd`.
 
 ## How the handling works (Milestone 1)
 

@@ -1,0 +1,5 @@
+osmium>=4.0
+shapely>=2.0
+mapbox_earcut>=1.0
+numpy>=1.24
+pygltflib>=1.16

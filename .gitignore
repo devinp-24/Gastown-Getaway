@@ -2,3 +2,5 @@
 build/
 *.tmp
 .DS_Store
+*.osm.pbf
+__pycache__/

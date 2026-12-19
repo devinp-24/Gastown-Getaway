@@ -1,7 +1,7 @@
 [gd_scene load_steps=11 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
-[ext_resource type="Script" path="res://scripts/city.gd" id="2_city"]
+[ext_resource type="Script" path="res://scripts/vancouver.gd" id="2_city"]
 [ext_resource type="PackedScene" path="res://scenes/car.tscn" id="3_car"]
 [ext_resource type="Script" path="res://scripts/chase_camera.gd" id="4_cam"]
 [ext_resource type="Script" path="res://scripts/hud.gd" id="5_hud"]
@@ -24,9 +24,10 @@ ambient_light_energy = 0.45
 ambient_light_sky_contribution = 0.7
 tonemap_mode = 2
 tonemap_white = 1.6
+tonemap_exposure = 0.88
 fog_enabled = true
 fog_light_color = Color(0.74, 0.8, 0.88, 1)
-fog_density = 0.0022
+fog_density = 0.0011
 fog_sky_affect = 0.0
 
 [node name="Main" type="Node3D"]
@@ -38,7 +39,7 @@ environment = SubResource("Environment_day")
 [node name="Sun" type="DirectionalLight3D" parent="."]
 light_energy = 0.95
 shadow_enabled = true
-directional_shadow_max_distance = 140.0
+directional_shadow_max_distance = 180.0
 
 [node name="City" type="Node3D" parent="."]
 script = ExtResource("2_city")
@@ -47,7 +48,8 @@ script = ExtResource("2_city")
 
 [node name="ChaseCamera" type="Camera3D" parent="."]
 current = true
-far = 1500.0
+near = 0.3
+far = 16000.0
 script = ExtResource("4_cam")
 
 [node name="HUD" type="CanvasLayer" parent="."]

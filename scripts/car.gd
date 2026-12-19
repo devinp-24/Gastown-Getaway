@@ -32,6 +32,9 @@ var _last_speed := 0.0
 var _wheels: Array = []  # [steer_pivot: Node3D, spin: Node3D, is_front: bool]
 var _body_pivot: Node3D
 var _spawn := Transform3D.IDENTITY
+## Optional: func(pos: Vector3, heading: float) -> {pos, heading} giving the
+## nearest point on a road. Set by the city so resets land you on a street.
+var road_finder: Callable
 
 @onready var ball: RigidBody3D = $Ball
 @onready var model: Node3D = $Model
@@ -73,13 +76,25 @@ func respawn() -> void:
 	_teleport(_spawn.origin, atan2(_spawn.basis.z.x, _spawn.basis.z.z))
 
 
-## Puts the car back on its wheels where it is, like Midtown Madness' reset.
+## Puts the car back on its wheels on the nearest road, like Midtown Madness' reset.
 func reset_upright() -> void:
 	var pos := ball.global_position
-	if pos.y < -3.0:
+	if road_finder.is_valid():
+		var d: Dictionary = road_finder.call(pos, heading)
+		var p: Vector3 = d["pos"]
+		_teleport(_surface_below(Vector3(p.x, pos.y + 25.0, p.z)), d["heading"])
+	elif pos.y < -3.0:
 		respawn()
 	else:
 		_teleport(Vector3(pos.x, maxf(pos.y, 0.0) + 1.0, pos.z), heading)
+
+
+## The first solid surface below `from` (a bridge deck, the street...).
+func _surface_below(from: Vector3) -> Vector3:
+	var query := PhysicsRayQueryParameters3D.create(from, from - UP * 200.0)
+	query.exclude = [ball.get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	return hit.position if not hit.is_empty() else Vector3(from.x, 0.0, from.z)
 
 
 func _teleport(ground_pos: Vector3, yaw: float) -> void:
@@ -183,8 +198,8 @@ func _physics_process(delta: float) -> void:
 
 	_apply_bumpers()
 	_update_model(delta, lateral)
-	if ball.global_position.y < -6.0:
-		reset_upright()  # fell in the lake or off the world
+	if ball.global_position.y < -3.5:
+		reset_upright()  # fell in the water: back to the nearest road
 
 
 func _check_ground() -> void:

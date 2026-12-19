@@ -3,13 +3,17 @@
 A free-roam arcade city racer set in Vancouver, inspired by **Midtown Madness** (1999).
 Built with Godot 4.8, runs on macOS (Intel and Apple Silicon) and Windows.
 
-**Status:** Milestone 1 is done (driving, three cars, a placeholder city). Next up is real
-downtown Vancouver. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
+**Status:** Milestone 2 is done: drive around real downtown Vancouver, built from
+OpenStreetMap, with Stanley Park, the bridges and landmarks from the Steam Clock to Science
+World. Next up is Blitz mode. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
 
-![Milestone 1 screenshot](docs/screenshot.png)
+![Gastown Getaway: Science World](docs/screenshot.png)
+![Gastown Getaway: downtown from above](docs/aerial.png)
 
 > Fan project. It isn't affiliated with Microsoft or Rockstar, and it contains no assets
 > from the original game.
+>
+> Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL.
 
 ## Open it
 
@@ -17,7 +21,11 @@ downtown Vancouver. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
 2. Open Godot, click **Import**, and choose this folder's `project.godot`.
 3. Press **F5**, or the ▶ button in the top right, to play.
 
-The first time you open it, Godot spends a few seconds importing the project.
+The first time you open it, Godot takes a minute or so to import the city.
+
+You start on cobbled Water Street in Gastown, facing the Steam Clock. The street you're on
+shows at the bottom of the screen, and the neighbourhood name pops up as you enter it.
+Fall into the water and you're put back on the nearest road.
 
 ## Controls
 
@@ -56,12 +64,15 @@ a warning:
 ```
 cars/            one .tres file per car (all handling numbers live here)
 docs/DESIGN.md   Midtown Madness feature checklist and roadmap
+map/             generated Vancouver city (see map/README.md)
+tools/           OpenStreetMap to Godot map importer (Python)
 scenes/          main.tscn (the game), car.tscn
 scripts/
   main.gd          wires everything together, car switching, pause, test hooks
   car.gd           arcade sphere-car physics and the box-built car model
   car_stats.gd     the CarStats resource type
-  city.gd          placeholder grid city generator (replaced by Vancouver in Milestone 2)
+  vancouver.gd     loads the city, materials, water, mountains, trees, street names
+  landmarks.gd     hand-built landmark models
   chase_camera.gd  near, far and hood cameras
   hud.gd           speedometer, minimap, help, pause screen
   engine_audio.gd  synthesised engine and horn
@@ -77,8 +88,10 @@ Run from this folder with Godot on your PATH. On a Mac, the binary is at
 godot --headless --path . -- --autotest
 ```
 
-This drives a scripted route (throttle, turning, braking, reverse, crashing into a wall,
-every car, a ramp jump) and prints `AUTOTEST PASSED` or the problems it found.
+This drives scripted checks (start in Gastown on Water Street, throttle, brake, reverse,
+every car, up the Burrard Bridge, a swim in False Creek and a reset) and prints
+`AUTOTEST PASSED` or the problems it found.
 
-`-- --screenshot=shot.png [--view=0|1|2] [--car=0|1|2]` saves a gameplay screenshot.
-This one needs a window, so leave out `--headless`.
+`-- --screenshot=shot.png [--at=science_world] [--aerial] [--view=0|1|2] [--car=0|1|2]`
+saves a gameplay screenshot, optionally near a landmark (keys are in
+`map/vancouver.json`). This one needs a window, so leave out `--headless`.
