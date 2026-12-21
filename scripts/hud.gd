@@ -60,6 +60,12 @@ func toast(t: String, seconds := 1.6) -> void:
 	_toast_time = seconds
 
 
+## Shows the controls overlay for a while (it fades out by itself).
+func show_help(seconds: float) -> void:
+	_help.visible = true
+	_help_time = seconds
+
+
 func hide_help() -> void:
 	_help.visible = false
 	_help_time = -1.0

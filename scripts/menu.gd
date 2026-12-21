@@ -1,10 +1,12 @@
+class_name Menu
 extends CanvasLayer
-## Menus: pause, Blitz race select, and race results. Keyboard, mouse and gamepad.
+## In-game menus: pause and race results. Keyboard, mouse and gamepad.
 
 signal resume_pressed
 signal race_chosen(index: int)
 signal restart_pressed
 signal leave_race_pressed
+signal main_menu_pressed
 signal quit_pressed
 
 var races: Array = []
@@ -18,6 +20,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_root = Control.new()
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_root.theme = UiKit.theme()
 	add_child(_root)
 	var dim := ColorRect.new()
 	dim.color = Color(0, 0, 0, 0.62)
@@ -26,10 +29,23 @@ func _ready() -> void:
 	var centre := CenterContainer.new()
 	centre.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_root.add_child(centre)
+	# A dark tilted panel, like the front end's.
+	var card := MarginContainer.new()
+	for side in ["left", "right"]:
+		card.add_theme_constant_override("margin_" + side, 70)
+	card.add_theme_constant_override("margin_top", 26)
+	card.add_theme_constant_override("margin_bottom", 54)
+	centre.add_child(card)
+	var bg := SkewPanel.new()
+	bg.colour = UiKit.NIGHT.lightened(0.08)
+	card.add_child(bg)
+	var inner := MarginContainer.new()
+	inner.add_theme_constant_override("margin_top", 30)
+	card.add_child(inner)
 	_panel = VBoxContainer.new()
-	_panel.add_theme_constant_override("separation", 10)
-	_panel.custom_minimum_size = Vector2(560, 0)
-	centre.add_child(_panel)
+	_panel.add_theme_constant_override("separation", 12)
+	_panel.custom_minimum_size = Vector2(520, 0)
+	inner.add_child(_panel)
 	var credit := Label.new()
 	credit.text = "Map data © OpenStreetMap contributors (ODbL)"
 	credit.add_theme_font_size_override("font_size", 13)
@@ -57,29 +73,8 @@ func open_pause(in_race: bool) -> void:
 	if in_race:
 		_button("Restart race", func(): restart_pressed.emit())
 		_button("Leave race (free roam)", func(): leave_race_pressed.emit())
-	_button("Blitz races", open_race_select.bind(in_race))
+	_button("Main menu", func(): main_menu_pressed.emit())
 	_button("Quit game", func(): quit_pressed.emit())
-	_show()
-
-
-func open_race_select(from_race := false) -> void:
-	_clear("BLITZ")
-	_note("Hit every checkpoint in order before time runs out. Any route you like.")
-	var open := SaveData.unlocked()
-	for i in races.size():
-		var r: Dictionary = races[i]
-		var best := SaveData.best_time(r["id"])
-		var text := "%d.  %s    %.1f km  ·  limit %s" % [i + 1, r["name"], r["route_m"] / 1000.0,
-				clock(float(r["time_limit"]))]
-		if best > 0.0:
-			text += "  ·  best %s" % clock(best)
-		if i >= open:
-			text = "%d.  %s    (win the previous race to unlock)" % [i + 1, r["name"]]
-		var b := _button(text, func(): race_chosen.emit(i))
-		b.disabled = i >= open
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.tooltip_text = r["blurb"]
-	_button("Back", open_pause.bind(from_race))
 	_show()
 
 
@@ -102,8 +97,8 @@ func open_results(info: Dictionary) -> void:
 	if info["success"] and next < races.size():
 		_button("Next race: %s" % races[next]["name"], func(): race_chosen.emit(next))
 	_button("Retry", func(): restart_pressed.emit())
-	_button("Blitz races", open_race_select.bind(true))
 	_button("Free roam", func(): leave_race_pressed.emit())
+	_button("Main menu", func(): main_menu_pressed.emit())
 	_show()
 
 
@@ -125,30 +120,22 @@ func _show() -> void:
 func _clear(title: String) -> void:
 	for c in _panel.get_children():
 		c.queue_free()
-	_title = Label.new()
-	_title.text = title
+	_title = UiKit.title(title.capitalize() if title.length() > 3 else title, 64)
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_title.add_theme_font_size_override("font_size", 44)
-	_title.add_theme_color_override("font_outline_color", Color(0, 0, 0))
-	_title.add_theme_constant_override("outline_size", 8)
 	_panel.add_child(_title)
 
 
 func _note(text: String, size := 18, colour := Color(1, 1, 1)) -> void:
-	var l := Label.new()
-	l.text = text
+	var l := UiKit.label(text, size + 4, colour, UiKit.SEMI)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	l.add_theme_font_size_override("font_size", size)
-	l.add_theme_color_override("font_color", colour)
 	_panel.add_child(l)
 
 
 func _button(text: String, action: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.add_theme_font_size_override("font_size", 19)
-	b.custom_minimum_size = Vector2(0, 40)
+	b.custom_minimum_size = Vector2(0, 48)
 	b.pressed.connect(action)
 	_panel.add_child(b)
 	return b

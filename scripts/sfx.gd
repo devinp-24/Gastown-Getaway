@@ -11,7 +11,17 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_player = AudioStreamPlayer.new()
 	_player.volume_db = -6.0
+	_player.bus = "Effects"
 	add_child(_player)
+
+
+## Menu ticks: moving between items, and choosing one.
+func ui_move() -> void:
+	_play("ui_move", [[1500.0, 0.0, 0.035]], -14.0)
+
+
+func ui_select() -> void:
+	_play("ui_select", [[880.0, 0.0, 0.06], [1320.0, 0.05, 0.09]], -8.0)
 
 
 func beep(high := false) -> void:
@@ -31,7 +41,7 @@ func fail() -> void:
 
 
 ## notes: [frequency, start seconds, length seconds]
-func _play(key: String, notes: Array) -> void:
+func _play(key: String, notes: Array, volume := -6.0) -> void:
 	if not _cache.has(key):
 		var length := 0.0
 		for n in notes:
@@ -54,4 +64,5 @@ func _play(key: String, notes: Array) -> void:
 		wav.data = data
 		_cache[key] = wav
 	_player.stream = _cache[key]
+	_player.volume_db = volume
 	_player.play()

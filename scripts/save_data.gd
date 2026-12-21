@@ -1,6 +1,7 @@
 class_name SaveData
 extends RefCounted
-## Progress between sessions: best Blitz times and how many races are unlocked.
+## Progress between sessions: best Blitz times, how many races are unlocked, and settings
+## (volumes, display, the last choices made in the menus, each car's colour).
 
 static var path := "user://progress.cfg"
 
@@ -42,3 +43,24 @@ static func unlock(count: int) -> void:
 static func reset() -> void:
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+## A saved setting, or `default` if it was never set.
+static func setting(key: String, default: Variant) -> Variant:
+	return _load().get_value("settings", key, default)
+
+
+static func set_setting(key: String, value: Variant) -> void:
+	var cfg := _load()
+	cfg.set_value("settings", key, value)
+	cfg.save(path)
+
+
+## How many races have been won (finished at least once).
+static func wins(race_ids: Array) -> int:
+	var cfg := _load()
+	var n := 0
+	for id in race_ids:
+		if float(cfg.get_value("best", id, 0.0)) > 0.0:
+			n += 1
+	return n

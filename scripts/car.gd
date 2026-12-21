@@ -44,6 +44,10 @@ var _spawn := Transform3D.IDENTITY
 ## Optional: func(pos: Vector3, heading: float) -> {pos, heading} giving the
 ## nearest point on a road. Set by the city so resets land you on a street.
 var road_finder: Callable
+## Paint colour chosen in the menus (alpha 0 = the car's own colour).
+var paint_override := Color(0, 0, 0, 0)
+## For the showroom: a frozen car that only shows its model.
+var display_only := false
 
 @onready var ball: RigidBody3D = $Ball
 @onready var model: Node3D = $Model
@@ -54,6 +58,11 @@ func _ready() -> void:
 	# Ball and model move freely in world space, independent of this node.
 	ball.top_level = true
 	model.top_level = true
+	if display_only:
+		ball.freeze = true
+		ball.collision_layer = 0
+		ball.collision_mask = 0
+		set_physics_process(false)
 
 
 ## Places the car at `at` (on the ground, facing its -Z) using `new_stats`.
@@ -71,6 +80,15 @@ func set_stats(new_stats: CarStats) -> void:
 	ball.mass = stats.mass
 	_build_model()
 	stats_changed.emit(stats)
+
+
+## Repaint the car (alpha 0 = back to its own colour). Keeps position and lights.
+func set_paint(c: Color) -> void:
+	paint_override = c
+	var t := model.global_transform
+	_build_model()
+	model.global_transform = t
+	set_headlights(_headlights_on)
 
 
 ## Swap to a different car in place (keeps position and heading).
@@ -310,7 +328,7 @@ func _build_model() -> void:
 	if s.model:
 		_build_custom_model()
 		return
-	var paint := _mat(s.body_color, 0.35, 0.3)
+	var paint := _mat(paint_override if paint_override.a > 0.0 else s.body_color, 0.35, 0.3)
 	var trim := _mat(s.trim_color, 0.7, 0.0)
 	var glass := _mat(Color(0.08, 0.11, 0.15), 0.08, 0.6)
 	var base_y := s.ground_clearance
@@ -431,7 +449,9 @@ func _build_custom_model() -> void:
 				# Glossy, not metallic: with no reflections to show, metallic paint only
 				# mirrors the sky and turns a white car blue-grey in the shade.
 				var p := (mat.duplicate() as StandardMaterial3D)
-				if s.recolor_paint:
+				if paint_override.a > 0.0:
+					p.albedo_color = paint_override
+				elif s.recolor_paint:
 					p.albedo_color = s.body_color
 				p.metallic = 0.0
 				p.roughness = clampf(p.roughness, 0.3, 0.5)

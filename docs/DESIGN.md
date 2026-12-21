@@ -73,7 +73,8 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 - [x] Chase cameras (near and far) and a hood camera.
 - [x] North-up minimap, plus a full city map (M) with landmarks and fast travel.
 - [x] Speed in MPH. Engine sound with gear changes, and a horn.
-- [ ] Main menu, car select screen with car stats, race results screen.
+- [x] Main menu, car select screen with car stats, race results screen. *(Menus pass,
+      see "The menus" below)*
 - [ ] Radio-style music (original or royalty-free tracks).
 
 ## Milestones
@@ -164,6 +165,25 @@ named landmarks for the downtown area out of an OpenStreetMap extract.
   suited to its size, with a clear sight line (over buildings, landmark models and trees)
   to its middle and both sides, preferring roads that point at it. The car arrives facing
   it. The autotest travels to every one and checks the view (`_travel_test`).
+
+## The menus
+
+A modern take on the original's front end (`scripts/front_end.gd`, look in `scripts/ui/`):
+each screen is a tilted colour panel with a thin offset frame line, a marker-pen title,
+a yellow Vancouver street sign, pill buttons and big arrow buttons with tilted captions
+("Select Race", "Select Vehicle", "Go Drive!"). Behind it, the city itself: a slow fly-by
+of landmarks (`menu_camera.gd`), which also previews the time of day you pick.
+
+- **Title** → **Let's Drive** (main: Drive, Records, Controls, Options, Quit, and a card
+  like the original's driver panel) → **Races** (mode, race or start spot, time of day) →
+  **Vehicles** (showroom, colour, stats) → Go Drive!
+- **Vehicles**: the car turns on a lit turntable in its own little 3D world
+  (`ui/showroom.gd`); drag with the mouse or the right stick to spin it. Twelve paint
+  colours named after Vancouver, saved per car. Stat bars are relative to the roster.
+- Checkpoint and Circuit races are listed as "soon": they need traffic and opponents.
+  Traffic, pedestrian and cop density sliders join the Races screen with traffic.
+- Mouse, keyboard and gamepad everywhere. Esc / B goes back.
+- The autotest walks the whole flow (`_menu_test`).
 
 ## How the handling works (Milestone 1)
 

@@ -13,7 +13,8 @@ extends Node3D
 ##     --cam=X,Y,Z,LX,LY,LZ  free camera at X,Y,Z looking at LX,LY,LZ
 ##     --map              ...with the city map open
 ##     --race=N           ...a few seconds into Blitz race N
-##     --menu=NAME        ...with a menu open (pause, races)
+##     --menu=NAME        ...with a menu open: title, main, races, vehicles, controls,
+##                        options, records (the front end), or pause
 
 const CARS: Array[CarStats] = [
 	preload("res://cars/cascade.tres"),
@@ -29,6 +30,8 @@ var city_map: CanvasLayer
 var blitz: Node3D
 var menu: CanvasLayer
 var sfx: Node
+var front_end: CanvasLayer
+var menu_cam: Camera3D
 
 @onready var city: Node3D = $City
 @onready var car: Node3D = $Car
@@ -41,6 +44,8 @@ var sfx: Node
 func _ready() -> void:
 	# Main keeps running while paused so it can unpause; the world does not.
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	Settings.apply_all()
+	engine.bus = "Engine"
 	for n in [city, car, cam, engine]:
 		n.process_mode = Node.PROCESS_MODE_PAUSABLE
 	sun.rotation_degrees = Vector3(-48.0, -35.0, 0.0)
@@ -87,18 +92,43 @@ func _ready() -> void:
 	menu.race_chosen.connect(_start_race)
 	menu.restart_pressed.connect(func(): _resume(); blitz.restart())
 	menu.leave_race_pressed.connect(func(): _resume(); blitz.stop())
+	menu.main_menu_pressed.connect(open_front_end.bind("main"))
 	menu.quit_pressed.connect(func(): get_tree().quit())
 
+	front_end = preload("res://scripts/front_end.gd").new()
+	front_end.cars = Array(CARS)
+	front_end.races = blitz.races
+	front_end.places = city.map_points()
+	front_end.sfx = sfx
+	add_child(front_end)
+	front_end.go.connect(_on_go)
+	front_end.time_preview.connect(func(i: int): time_of_day.apply(i))
+	front_end.quit_game.connect(func(): get_tree().quit())
+	menu_cam = preload("res://scripts/menu_camera.gd").new()
+	menu_cam.city = city
+	menu_cam.fade = front_end.fade_rect()
+	add_child(menu_cam)
+
 	var args := OS.get_cmdline_user_args()
+	var testing := false
 	for a in args:
 		if a == "--autotest":
+			testing = true
 			_autotest()
 		elif a.begins_with("--screenshot="):
+			testing = true
 			_screenshot(a.get_slice("=", 1))
+	if not testing:
+		# Your last car and colour, then the title screen.
+		var last := clampi(int(SaveData.setting("car", 0)), 0, CARS.size() - 1)
+		car.paint_override = front_end.paint_for(CARS[last])
+		car_index = last
+		car.set_stats(CARS[last])
+		open_front_end.call_deferred("title")
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if city_map and city_map.is_open():
+	if (city_map and city_map.is_open()) or (front_end and front_end.is_open()):
 		return
 	if event.is_action_pressed("pause"):
 		if menu.is_open():
@@ -168,8 +198,54 @@ func select_car(i: int) -> void:
 	if i == car_index or (blitz and blitz.running):
 		return
 	car_index = i
+	car.paint_override = front_end.paint_for(CARS[i]) if front_end else Color(0, 0, 0, 0)
 	car.swap_stats(CARS[i])
+	car.set_headlights(time_of_day.PRESETS[time_of_day.index]["night"] > 0.3)
 	hud.toast(CARS[i].display_name)
+
+
+## The menus, with the city fly-by behind them. The game waits underneath.
+func open_front_end(at := "main") -> void:
+	if blitz.running or blitz.in_race():
+		blitz.stop()
+	menu.close()
+	if city_map.is_open():
+		city_map.toggle()
+	get_tree().paused = true
+	hud.visible = false
+	car.model.visible = false
+	menu_cam.start()
+	front_end.open(at)
+
+
+## "Go Drive!": set up the car, paint, time of day and mode from the menus, and go.
+func _on_go(setup: Dictionary) -> void:
+	front_end.close()
+	menu_cam.stop()
+	cam.make_current()
+	hud.visible = true
+	car.model.visible = true
+	blitz.stop()
+	car_index = int(setup["car"])
+	car.paint_override = setup["paint"]
+	car.swap_stats(CARS[car_index])
+	time_of_day.apply(int(setup["time"]))
+	get_tree().paused = false
+	if setup["mode"] == "blitz":
+		var r: Dictionary = blitz.races[int(setup["race"])]
+		SaveData.set_setting("last_race_name", r["name"])
+		blitz.start(int(setup["race"]))
+	else:
+		hud.set_mode_text("CRUISE")
+		var at := int(setup["start"])
+		if at <= 0:
+			car.respawn()
+		else:
+			var pt: Array = city.map_points()[at - 1]
+			_travel_to(pt[1], pt[2])
+		hud.toast(CARS[car_index].display_name)
+	cam.snap()
+	hud.show_help(12.0)
 
 
 # --- Automated checks ---------------------------------------------------------
@@ -295,6 +371,7 @@ func _autotest() -> void:
 
 	await _bounce_test()
 	await _bridge_test()
+	await _menu_test()
 
 	print("AUTOTEST ", "PASSED" if _ok else "FAILED")
 	get_tree().quit(0 if _ok else 1)
@@ -464,6 +541,80 @@ func _profile_test() -> void:
 			var hit: Vector3 = car._surface_below(Vector3(q.x, 60.0, q.y))
 			line += "  %6.2f" % hit.y
 		print(line)
+
+
+## The front end: title, main menu, races, the vehicle showroom, Go Drive!, pause back
+## to the menus, and a night cruise from a chosen start.
+func _menu_test() -> void:
+	SaveData.path = "user://autotest_menus.cfg"
+	SaveData.reset()
+	open_front_end("title")
+	await get_tree().create_timer(0.5).timeout
+	_check(get_tree().paused and front_end.is_open(), "menus did not open paused")
+	_check(menu_cam.current and menu_cam.is_running(), "menu fly-by camera is not on")
+	_check(not hud.visible, "HUD showing behind the menus")
+	var key := InputEventKey.new()
+	key.physical_keycode = KEY_ENTER
+	key.keycode = KEY_ENTER
+	key.pressed = true
+	Input.parse_input_event(key)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(front_end.screen == "main", "a key on the title did not go to the main menu (at %s)" % front_end.screen)
+	front_end.mode = "blitz"
+	front_end.race = 0
+	front_end.show_screen("races")
+	await get_tree().create_timer(0.3).timeout
+	var next := front_end._layer.find_child("Next", true, false) as ArrowButton
+	_check(next != null and not next.button().disabled, "Select Vehicle is not available for race 1")
+	for which in ["controls", "options", "records"]:
+		front_end.show_screen(which)
+		await get_tree().process_frame
+		_check(front_end.screen == which, "could not open the %s screen" % which)
+	front_end.show_screen("vehicles")
+	await get_tree().create_timer(0.6).timeout
+	var room: Showroom = front_end._showroom
+	_check(room != null and room.car() != null, "showroom has no car")
+	if room and room.car():
+		var a0: float = room.angle
+		await get_tree().create_timer(2.5).timeout
+		_check(room.angle > a0 + 0.2, "showroom car is not turning")
+		var sel: Array[Node] = front_end._layer.find_children("*", "MenuSelector", true, false)
+		(sel[0] as MenuSelector).step(1)  # vehicle: Stallion GT
+		(sel[1] as MenuSelector).step(4)  # colour: English Bay Blue
+		await get_tree().process_frame
+		_check(room.car().stats == CARS[1], "showroom did not switch cars")
+		_check(room.car().paint_override == front_end.PAINTS[4][1], "showroom did not repaint the car")
+	front_end._go()
+	await get_tree().create_timer(0.5).timeout
+	_check(not get_tree().paused and not front_end.is_open(), "Go Drive! did not start the game")
+	_check(cam.current and hud.visible and car.model.visible, "game view not back after Go Drive!")
+	_check(blitz.in_race() and int(blitz.race["index"]) == 0, "Go Drive! did not start Blitz race 1")
+	_check(car.stats == CARS[1] and car.paint_override == front_end.PAINTS[4][1], "the chosen car or colour was not used")
+	_log("menus: started Blitz race 1 in a blue Stallion GT")
+	menu.main_menu_pressed.emit()
+	await get_tree().create_timer(0.3).timeout
+	_check(front_end.is_open() and front_end.screen == "main" and get_tree().paused, "Main menu from pause did not open the menus")
+	_check(not blitz.in_race(), "race still running behind the menus")
+	var sw := -1
+	for i in front_end.places.size():
+		if front_end.places[i][0] == "Science World":
+			sw = i + 1
+	front_end.mode = "cruise"
+	front_end.start = sw
+	front_end.time = 2
+	front_end.car = 0
+	front_end._go()
+	await get_tree().create_timer(0.6).timeout
+	var view: Dictionary = front_end.places[sw - 1][2]
+	var p: Vector3 = car.ball.global_position
+	_check(Vector2(p.x, p.z).distance_to(Vector2(view["pos"][0], view["pos"][1])) < 4.0, "cruise did not start at Science World")
+	_check(time_of_day.index == 2 and car._headlights_on, "cruise did not start at night with headlights on")
+	_check(SaveData.setting("time", 0) == 2, "menu choices were not saved")
+	_log("menus: night cruise from Science World")
+	time_of_day.apply(0)
+	SaveData.reset()
+	SaveData.path = "user://progress.cfg"
 
 
 ## City map travel: every place on the map has a viewpoint, and travelling there puts
@@ -637,12 +788,17 @@ func _screenshot(path: String) -> void:
 		cam.fov = 60.0
 		await get_tree().create_timer(0.3).timeout
 	for a in OS.get_cmdline_user_args():
-		if a == "--menu=races":
+		if a.begins_with("--menu="):
 			SaveData.path = "user://screenshot_progress.cfg"
 			SaveData.unlock(3)
-			get_tree().paused = true
-			menu.open_race_select()
-			await get_tree().create_timer(0.3).timeout
+			var which := a.get_slice("=", 1)
+			if which == "pause":
+				get_tree().paused = true
+				menu.open_pause(blitz.in_race())
+				await get_tree().create_timer(0.4).timeout
+			else:
+				open_front_end(which)
+				await get_tree().create_timer(2.2).timeout
 	if "--map" in OS.get_cmdline_user_args():
 		city_map.toggle()
 		await get_tree().create_timer(0.5).timeout

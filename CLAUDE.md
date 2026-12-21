@@ -33,6 +33,8 @@ the content rule.
 - Input actions are registered in `scripts/game_input.gd`. Add new actions there, with both
   keyboard and gamepad bindings.
 - Placeholder art is built in code (boxes, SurfaceTool). That's fine until a real art pass.
+- Menus use `scripts/ui/ui_kit.gd` (fonts, colours, theme) and the widgets beside it. New
+  screens go in `scripts/front_end.gd` and are built with `_frame()` and `_nav()`.
 - Units: metres and seconds internally; MPH only on the HUD, like the original.
 
 ## Testing
