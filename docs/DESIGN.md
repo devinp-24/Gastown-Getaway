@@ -68,10 +68,10 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 - [ ] Knock-over street props (lamp posts, mailboxes, newspaper boxes).
 - [x] Time of day: sunrise, afternoon, sunset, night (T). Lit windows, shops, lamps and neon at night.
 - [ ] Weather: sunny, cloudy, rain, snow.
-- [ ] Ambient traffic that follows lanes and stops at traffic lights.
-- [ ] Pedestrians on sidewalks who dive out of the way (they never get hit, as in the original).
+- [x] Ambient traffic that follows lanes and stops at traffic lights. *(Milestone 4)*
+- [x] Pedestrians on sidewalks who dive out of the way (they never get hit, as in the original).
 - [ ] Police who chase you for speeding or crashing into them.
-- [ ] Settings for traffic, police and pedestrian density.
+- [x] Settings for traffic and pedestrian density (police density comes with the police).
 
 ### Presentation
 - [x] Chase cameras (near and far) and a hood camera.
@@ -108,7 +108,9 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 
    Time limits assume an average of 13 to 19 m/s, getting harder through the list. Tune
    `pace` and `slack` in `tools/make_races.py` after real playtesting.
-4. **Traffic.** Lane graph built from the street data, AI cars, traffic lights.
+4. **Traffic** ✅ Lane graph built from the street data, AI cars and buses, traffic
+   lights and stop signs, crashes, pedestrians, density settings. See "Traffic and
+   pedestrians" below.
 5. **Checkpoint and Circuit races.** AI opponents racing to checkpoints, barriers for circuits.
 6. **Damage, police, pedestrians.**
 7. **Weather and time of day.**
@@ -184,10 +186,43 @@ of landmarks (`menu_camera.gd`), which also previews the time of day you pick.
 - **Vehicles**: the car turns on a lit turntable in its own little 3D world
   (`ui/showroom.gd`); drag with the mouse or the right stick to spin it. Twelve paint
   colours named after Vancouver, saved per car. Stat bars are relative to the roster.
-- Checkpoint and Circuit races are listed as "soon": they need traffic and opponents.
-  Traffic, pedestrian and cop density sliders join the Races screen with traffic.
+- **Races** also sets Traffic and Pedestrians: None, Light, Normal or Heavy (saved).
+  Cop density joins them with the police.
+- Checkpoint and Circuit races are listed as "soon": they need opponents.
 - Mouse, keyboard and gamepad everywhere. Esc / B goes back.
 - The autotest walks the whole flow (`_menu_test`).
+
+## Traffic and pedestrians (Milestone 4)
+
+- **Road graph.** `tools/build_city.py` writes `map/roads.json` from the same OSM streets as
+  the map: junction nodes `[x, y, z, flags]` (1 = traffic lights, 2 = stop sign) and edges
+  `[from, to, type, oneway, lanes forward, lanes back, width, flat points]`. Signals and
+  stop signs come from OSM nodes (`osm_extract.py` keeps them) and attach to the nearest
+  junction with three or more streets. Never hand-edit it; regenerate.
+- **Traffic** (`scripts/traffic/traffic.gd`, `road_net.gd`). Cars drive on the right in
+  their lane at each street type's speed, turn through junctions on curves, follow the car
+  ahead, give way where paths cross, stop for red lights (two phases per junction, by
+  approach direction) and stop signs, take turns at unsignalled junctions, stop behind you
+  and honk. Buses keep to main roads. More cars downtown, fewer at night.
+- **Crashes.** Traffic cars are frozen kinematic bodies (layer 8). When you hit one it
+  becomes a real physics body and flies off with a share of your momentum, and can knock
+  others. Wrecks clear away when out of sight.
+- **The bubble.** Cars spawn 120 to 250 m away, out of the camera's view, and go beyond
+  310 m. Each kind of car is three MultiMeshes (paint, the rest, a far box past 140 m), so
+  90 cars cost a handful of draw calls; cars past 150 m think every 4th frame. About 1 ms
+  a frame for 45 cars.
+- **Traffic lights** (`traffic_lights.gd`): Vancouver-style yellow heads on mast arms, built
+  only near you as MultiMeshes, lamps showing the real phase.
+- **Pedestrians** (`pedestrians.gd`): walk the sidewalks 30 to 150 m around you (about 60
+  downtown), drawn as one MultiMesh with a shader that swings arms and legs and sets shirt
+  and skin colours. When your path in the next 0.8 s comes within 3.2 m they leap aside,
+  lie there a moment and get up. Nobody is ever hit: anyone within 1.6 m of a moving car
+  leaps clear regardless.
+- **Tests.** `_traffic_test` (cars move, no overlaps, no red lights run, stop and honk
+  behind the player, a crash, refill after travel, frame time) and `_pedestrian_test`
+  (drive down a sidewalk at someone: they must leap, nobody within 1.2 m).
+- **To do later.** Traffic doesn't react to wrecks blocking a lane beyond queueing; no
+  indicators or brake lights yet; pedestrians don't cross streets.
 
 ## How the handling works (Milestone 1)
 

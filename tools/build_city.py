@@ -491,8 +491,12 @@ def build(raw_path, out_dir):
 
     print("map viewpoints...")
     compute_views(info, drivable, P)
+    print("traffic road network...")
+    roads = build_road_graph(raw, drivable, P)
 
     os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "roads.json"), "w") as f:
+        json.dump(roads, f, separators=(",", ":"))
     write_glb(mesh, os.path.join(out_dir, "vancouver.glb"))
     with open(os.path.join(out_dir, "vancouver.json"), "w") as f:
         json.dump(info, f, separators=(",", ":"))
@@ -531,6 +535,127 @@ def strip(mesh, line, mat, width, h=MARK_HEIGHT):
         c = g3(x1 + nx, y1 + ny, h)
         d = g3(x0 + nx, y0 + ny, h)
         mesh.quad("marks", mat, a, b, c, d, (0.0, 1.0, 0.0))
+
+
+# --- traffic road network ------------------------------------------------------------
+
+# Roads traffic drives on (no service lanes, parking aisles, tracks or paths).
+TRAFFIC_ROADS = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified",
+                 "residential", "living_street", "motorway_link", "trunk_link", "primary_link",
+                 "secondary_link", "tertiary_link"}
+
+
+def _lanes(tags, oneway):
+    """Lanes (forward, backward) along the way's node order."""
+    def num(v):
+        try:
+            return max(1, min(3, int(float(str(v).split(";")[0]))))
+        except (TypeError, ValueError):
+            return None
+    total = num(tags.get("lanes"))
+    fwd, bwd = num(tags.get("lanes:forward")), num(tags.get("lanes:backward"))
+    if oneway:
+        n = total or (2 if tags.get("highway") in MAJOR else 1)
+        return (n, 0) if oneway > 0 else (0, n)
+    if fwd and bwd:
+        return fwd, bwd
+    if total and total >= 4:
+        return min(3, total // 2), min(3, total - total // 2)
+    return 1, 1
+
+
+def build_road_graph(raw, drivable, P):
+    """The network traffic drives on, for the game (map/roads.json):
+    nodes: [x, y, z, flags] at junctions and road ends (flags: 1 traffic lights, 2 stop)
+    edges: [from, to, type, oneway (1 / -1 / 0), lanes forward, lanes back, width,
+            flat list of x, y, z points from `from` to `to`]
+    Bridges use their smoothed deck heights; everything else is at ground level."""
+    box = P.box.buffer(-15)
+    bpos, bheight = BRIDGE_DATA.get("pos", {}), BRIDGE_DATA.get("height", {})
+    ways = []
+    for h in drivable:
+        if h["tags"].get("highway") in TRAFFIC_ROADS and h["tags"].get("covered", "no") == "no":
+            ways.append((h, [P.xy(*c) for c in h["coords"]], [0.0] * len(h["nodes"]), h["nodes"]))
+    for h in BRIDGE_DATA.get("ways", []):
+        if h["tags"].get("highway") in TRAFFIC_ROADS:
+            ids = h["nodes"]
+            ways.append((h, [bpos[n] for n in ids], [bheight.get(n, 0.0) for n in ids], ids))
+    # A ground node shared with a bridge takes the bridge's height there.
+    use = defaultdict(int)
+    ends = set()
+    for h, pts, hs, ids in ways:
+        for n in ids:
+            use[n] += 1
+        ends.add(ids[0])
+        ends.add(ids[-1])
+    signals = raw.get("signals", {})
+    node_index, nodes = {}, []
+    junction = lambda n: use[n] > 1 or n in ends or n in signals
+
+    def node_of(n, xy, y):
+        if n not in node_index:
+            node_index[n] = len(nodes)
+            nodes.append([round(xy[0], 1), round(y, 2), round(-xy[1], 1), 0])
+        return node_index[n]
+
+    edges = []
+    for h, pts, hs, ids in ways:
+        t = h["tags"]
+        ow = t.get("oneway", "no")
+        oneway = 1 if ow in ("yes", "1", "true") or t.get("junction") == "roundabout" \
+            or t.get("highway") in ("motorway", "motorway_link") else (-1 if ow == "-1" else 0)
+        lf, lb = _lanes(t, oneway)
+        w = road_width(t)
+        start = 0
+        for k in range(1, len(ids)):
+            if k < len(ids) - 1 and not junction(ids[k]):
+                continue
+            seg = list(range(start, k + 1))
+            start = k
+            if any(not box.contains(Point(pts[i])) for i in seg):
+                continue
+            flat = []
+            for i in seg:
+                y = hs[i] if hs[i] > 0 else bheight.get(ids[i], 0.0)
+                flat += [round(pts[i][0], 1), round(y, 2), round(-pts[i][1], 1)]
+            if len(seg) < 2 or math.dist(pts[seg[0]], pts[seg[-1]]) < 0.5 and len(seg) == 2:
+                continue
+            a = node_of(ids[seg[0]], pts[seg[0]], flat[1])
+            b = node_of(ids[seg[-1]], pts[seg[-1]], flat[-2])
+            if a == b:
+                continue
+            edges.append([a, b, t.get("highway"), oneway, lf, lb, round(w, 1), flat])
+    # Traffic lights: on the junction node itself, or on a node just before it (common on
+    # wide roads): then the nearest junction within 30 m gets them.
+    by_id = {}
+    for h in raw["highways"]:
+        for n, c in zip(h["nodes"], h["coords"]):
+            if n in signals:
+                by_id[n] = P.xy(*c)
+    # Only real junctions (3+ road pieces) get lights or stop signs: a signal tagged on a
+    # plain join or just before a junction goes to the nearest junction within 30 m.
+    degree = defaultdict(int)
+    for e in edges:
+        degree[e[0]] += 1
+        degree[e[1]] += 1
+    real = [i for i in range(len(nodes)) if degree[i] >= 3]
+    jtree = STRtree([Point(nodes[i][0], -nodes[i][2]) for i in real]) if real else None
+    for n, kind in signals.items():
+        flag = 1 if kind == "traffic_signals" else 2
+        if n in node_index and degree[node_index[n]] >= 3:
+            nodes[node_index[n]][3] |= flag
+            continue
+        xy = by_id.get(n)
+        if xy is None and n in node_index:
+            xy = (nodes[node_index[n]][0], -nodes[node_index[n]][2])
+        if xy is not None and jtree is not None:
+            p = Point(xy)
+            j = real[jtree.nearest(p)]
+            if Point(nodes[j][0], -nodes[j][2]).distance(p) < 30.0:
+                nodes[j][3] |= flag
+    lit = sum(1 for n in nodes if n[3] & 1)
+    print(f"  {len(nodes)} junctions ({lit} with traffic lights), {len(edges)} road pieces")
+    return {"nodes": nodes, "edges": edges}
 
 
 # --- map viewpoints ----------------------------------------------------------------
@@ -794,6 +919,7 @@ def build_bridges(mesh, P, bridges, drivable, land, R, info):
             new[n] = 0.5 * height[n] + 0.5 * sum(height[m] for m, _ in nb) / len(nb)
         height.update(new)
     height = {n: v + DECK_LIFT for n, v in height.items()}
+    BRIDGE_DATA.update(pos=pos, height=height, ways=bridges)
 
     if os.environ.get("BRIDGE_DEBUG"):
         dump = [{"name": h["tags"].get("name"), "hw": h["tags"].get("highway"), "w": road_width(h["tags"]),
@@ -1159,6 +1285,8 @@ def build_buildings(mesh, P, raw, land, heritage_pts, info, shop_zone):
     print("  buildings drawn:", count)
 
 
+# Bridge ways (densified), node positions and deck heights, for the traffic road graph.
+BRIDGE_DATA = {}
 # Bridge deck pieces [(x, y, height, dir x, dir y, width)], for map viewpoints.
 BRIDGE_SAMPLES = []
 # Bridge deck footprints [(polygon, lowest deck height)], filled by build_bridges, so

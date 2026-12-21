@@ -14,6 +14,10 @@ var _style: StyleBoxFlat
 var _style_focus: StyleBoxFlat
 
 
+## Narrow selectors (several in a row) leave out the drop-down mark.
+var compact := false
+
+
 func _init(list: Array = [], start := 0) -> void:
 	items = list
 	index = clampi(start, 0, maxi(list.size() - 1, 0))
@@ -60,6 +64,11 @@ func _ready() -> void:
 	drop.custom_minimum_size = Vector2(22, 22)
 	drop.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	inner.add_child(drop)
+	drop.visible = not compact
+	if compact:
+		for st in [_style, _style_focus]:
+			st.content_margin_left = 10
+			st.content_margin_right = 6
 	row.add_child(_arrow(1))
 	focus_entered.connect(func(): _field.add_theme_stylebox_override("panel", _style_focus))
 	focus_exited.connect(func(): _field.add_theme_stylebox_override("panel", _style))

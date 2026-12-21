@@ -57,11 +57,14 @@ class Extract(osmium.SimpleHandler):
         self.trees = []      # (lon, lat)
         self.places = []     # (name, kind, lon, lat)
         self.pois = []       # named points: (tags, lon, lat)
+        self.signals = {}    # node id -> "traffic_signals" | "stop" | "give_way"
 
     def node(self, n):
         if not n.location.valid() or not inside(n.location.lat, n.location.lon, 0.0):
             return
         t = n.tags
+        if t.get("highway") in ("traffic_signals", "stop", "give_way"):
+            self.signals[n.id] = t.get("highway")
         if t.get("natural") == "tree":
             self.trees.append((n.location.lon, n.location.lat))
         if "place" in t and "name" in t:
@@ -132,7 +135,7 @@ def main():
     data = {
         "bbox": (SOUTH, NORTH, WEST, EAST),
         "highways": h.highways, "coast": h.coast, "areas": h.areas,
-        "trees": h.trees, "places": h.places, "pois": h.pois,
+        "trees": h.trees, "places": h.places, "pois": h.pois, "signals": h.signals,
     }
     with open(dst, "wb") as f:
         pickle.dump(data, f)
@@ -140,7 +143,7 @@ def main():
     for a in h.areas:
         kinds[a["kind"]] = kinds.get(a["kind"], 0) + 1
     print(f"highways {len(h.highways)}  coast {len(h.coast)}  trees {len(h.trees)}  "
-          f"places {len(h.places)}  pois {len(h.pois)}  areas {kinds}")
+          f"places {len(h.places)}  pois {len(h.pois)}  signals {len(h.signals)}  areas {kinds}")
 
 
 if __name__ == "__main__":

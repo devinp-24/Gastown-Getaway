@@ -1,4 +1,5 @@
 extends CanvasLayer
+class_name FrontEnd
 ## The game's menus, a modern take on Midtown Madness': title screen, main menu, race
 ## setup (mode, race or start spot, time of day), the vehicle showroom (a rotating 3D
 ## car, paint colours, stats), controls, options and records. Each screen has its own
@@ -12,6 +13,8 @@ signal quit_game
 signal time_preview(index: int)
 
 const TIMES := ["Afternoon", "Sunset", "Night", "Sunrise"]
+## Traffic and pedestrian settings: [label, density].
+const DENSITIES := [["None", 0.0], ["Light", 0.45], ["Normal", 1.0], ["Heavy", 1.4]]
 ## Paint colours, named after Vancouver. The first is each car's own colour.
 const PAINTS := [
 	["Factory", Color(0, 0, 0, 0)],
@@ -43,6 +46,8 @@ var mode := "cruise"
 var race := 0
 var start := 0
 var time := 0
+var traffic := 2  # index into DENSITIES
+var peds := 2
 var car := 0
 var screen := ""
 
@@ -344,14 +349,35 @@ func _fill_race_side(right: VBoxContainer) -> void:
 		desc.text = MODES[0][2]
 		right.add_child(desc)
 		_set_next_enabled(true)
+	# Time of day, traffic and pedestrians side by side.
 	right.add_child(_gap(14))
-	right.add_child(UiKit.heading("Time of Day"))
+	var opts := HBoxContainer.new()
+	opts.add_theme_constant_override("separation", 8)
+	right.add_child(opts)
 	var times: Array = TIMES.map(func(t): return {"text": t})
-	var tsel := MenuSelector.new(times, time)
-	tsel.changed.connect(func(i: int):
-		time = i
-		time_preview.emit(i))
-	right.add_child(tsel)
+	var levels: Array = DENSITIES.map(func(d): return {"text": d[0]})
+	for which in ["Time of Day", "Traffic", "Pedestrians"]:
+		var col := VBoxContainer.new()
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.size_flags_stretch_ratio = 1.1 if which == "Time of Day" else 1.0
+		col.add_child(UiKit.heading(which))
+		var dsel: MenuSelector
+		match which:
+			"Time of Day":
+				dsel = MenuSelector.new(times, time)
+				dsel.changed.connect(func(i: int):
+					time = i
+					time_preview.emit(i))
+			"Traffic":
+				dsel = MenuSelector.new(levels, traffic)
+				dsel.changed.connect(func(i: int): traffic = i)
+			_:
+				dsel = MenuSelector.new(levels, peds)
+				dsel.changed.connect(func(i: int): peds = i)
+		dsel.custom_minimum_size = Vector2(150, 52)
+		dsel.compact = true
+		col.add_child(dsel)
+		opts.add_child(col)
 	# Selectors use left/right for their values, so "up" from the first one goes back
 	# to the mode list (for keyboard and gamepad).
 	var first_sel := right.get_child(1) as Control
@@ -781,6 +807,7 @@ static func _pad_axis(axis: int, dir: float) -> String:
 func _go() -> void:
 	_save_choices()
 	go.emit({"mode": mode, "race": race, "start": start, "time": time, "car": car,
+			"traffic": DENSITIES[traffic][1], "pedestrians": DENSITIES[peds][1],
 			"paint": PAINTS[_paint.get(cars[car].display_name, 0)][1]})
 
 
@@ -799,6 +826,8 @@ func _load_choices() -> void:
 	start = clampi(int(SaveData.setting("start", 0)), 0, places.size())
 	time = clampi(int(SaveData.setting("time", 0)), 0, TIMES.size() - 1)
 	car = clampi(int(SaveData.setting("car", 0)), 0, maxi(cars.size() - 1, 0))
+	traffic = clampi(int(SaveData.setting("traffic_level", 2)), 0, DENSITIES.size() - 1)
+	peds = clampi(int(SaveData.setting("pedestrian_level", 2)), 0, DENSITIES.size() - 1)
 	_paint = SaveData.setting("paints", {})
 
 
@@ -808,4 +837,6 @@ func _save_choices() -> void:
 	SaveData.set_setting("start", start)
 	SaveData.set_setting("time", time)
 	SaveData.set_setting("car", car)
+	SaveData.set_setting("traffic_level", traffic)
+	SaveData.set_setting("pedestrian_level", peds)
 	SaveData.set_setting("paints", _paint)

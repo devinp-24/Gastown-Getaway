@@ -14,6 +14,7 @@ extends Node3D
 ##     --map              ...with the city map open
 ##     --race=N           ...a few seconds into Blitz race N
 ##     --siren            ...with the police car's lights on
+##     --traffic[=N]      ...with traffic and pedestrians (density N, default 1)
 ##     --menu=NAME        ...with a menu open: title, main, races, vehicles, controls,
 ##                        options, records (the front end), or pause
 
@@ -36,6 +37,8 @@ var menu: CanvasLayer
 var sfx: Node
 var front_end: CanvasLayer
 var menu_cam: Camera3D
+var traffic: Traffic
+var people: Pedestrians
 
 @onready var city: Node3D = $City
 @onready var car: Node3D = $Car
@@ -77,6 +80,30 @@ func _ready() -> void:
 	city_map.car = car
 	add_child(city_map)
 	city_map.travel.connect(_travel_to)
+
+	traffic = Traffic.new()
+	traffic.name = "Traffic"
+	traffic.player = car
+	traffic.camera = cam
+	traffic.density = FrontEnd.DENSITIES[clampi(int(SaveData.setting("traffic_level", 2)), 0, 3)][1]
+	traffic.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(traffic)
+	car.on_traffic_hit = traffic.on_player_hit
+	people = Pedestrians.new()
+	people.name = "Pedestrians"
+	people.traffic = traffic
+	people.density = FrontEnd.DENSITIES[clampi(int(SaveData.setting("pedestrian_level", 2)), 0, 3)][1]
+	people.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(people)
+	car.teleported.connect(func():
+		if people.density > 0.0 and traffic.player.ball.global_position.distance_to(_people_centre()) > 120.0:
+			people.reset_around())
+	var lights := preload("res://scripts/traffic/traffic_lights.gd").new()
+	lights.name = "TrafficLights"
+	lights.traffic = traffic
+	lights.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(lights)
+	car.teleported.connect(traffic.on_player_teleported)
 
 	sfx = preload("res://scripts/sfx.gd").new()
 	add_child(sfx)
@@ -179,6 +206,8 @@ func _on_race_finished(race: Dictionary, success: bool, seconds: float) -> void:
 
 func _on_time_changed(preset: String, night: float) -> void:
 	hud.toast(preset)
+	if traffic:
+		traffic.night = night > 0.6
 	car.set_headlights(night > 0.3)
 
 
@@ -208,6 +237,16 @@ func select_car(i: int) -> void:
 	hud.toast(CARS[i].display_name)
 
 
+## Roughly where the pedestrians are (for refilling them after a teleport).
+func _people_centre() -> Vector3:
+	if people.people.is_empty():
+		return Vector3(1e9, 0, 1e9)
+	var c := Vector3.ZERO
+	for p in people.people:
+		c += (p as Pedestrians.Person).pos
+	return c / people.people.size()
+
+
 ## The menus, with the city fly-by behind them. The game waits underneath.
 func open_front_end(at := "main") -> void:
 	if blitz.running or blitz.in_race():
@@ -234,6 +273,8 @@ func _on_go(setup: Dictionary) -> void:
 	car.paint_override = setup["paint"]
 	car.swap_stats(CARS[car_index])
 	time_of_day.apply(int(setup["time"]))
+	traffic.density = float(setup.get("traffic", 1.0))
+	people.density = float(setup.get("pedestrians", 1.0))
 	get_tree().paused = false
 	if setup["mode"] == "blitz":
 		var r: Dictionary = blitz.races[int(setup["race"])]
@@ -249,6 +290,8 @@ func _on_go(setup: Dictionary) -> void:
 			_travel_to(pt[1], pt[2])
 		hud.toast(CARS[car_index].display_name)
 	cam.snap()
+	traffic.reset_around()
+	people.reset_around()
 	hud.show_help(12.0)
 
 
@@ -289,6 +332,10 @@ func _log(label: String) -> void:
 
 
 func _autotest() -> void:
+	traffic.density = 0.0  # tests that need traffic turn it on themselves
+	traffic.reset_around()
+	people.density = 0.0
+	people.reset_around()
 	await get_tree().create_timer(0.6).timeout
 	# --only=bridges (etc.) runs one check, for quick iteration.
 	for a in OS.get_cmdline_user_args():
@@ -382,6 +429,8 @@ func _autotest() -> void:
 	await _bounce_test()
 	await _bridge_test()
 	await _performance_test()
+	await _traffic_test()
+	await _pedestrian_test()
 	await _menu_test()
 
 	print("AUTOTEST ", "PASSED" if _ok else "FAILED")
@@ -600,6 +649,166 @@ func _performance_test() -> void:
 	_log("drag race on %s" % best[3])
 
 
+## Traffic: fills the area, drives, keeps apart, obeys lights, stops for the player and
+## honks, gets knocked flying in a crash, refills after a teleport, and stays cheap.
+func _traffic_test() -> void:
+	var t := traffic
+	select_car(0)
+	var spot: Dictionary = {}
+	for lm in city._data["landmarks"]:
+		if lm["key"] == "hotel_vancouver":
+			spot = lm["view"]
+	# Park the player out of the way, beside the road.
+	_travel_to(Vector3.ZERO, spot)
+	car.controls_enabled = false
+	t.density = 1.0
+	t.reset_around()
+	await get_tree().physics_frame
+	var n := t.active_count()
+	print("  traffic: %d cars around Hotel Vancouver" % n)
+	_check(n >= 15, "too little traffic downtown (%d cars)" % n)
+	var start := {}
+	for c in t.cars:
+		start[c] = (c as Traffic.TrafficCar).pos
+	t.red_runs = 0
+	t.busy_usec = 0
+	t.busy_frames = 0
+	var overlaps := 0
+	for f in 60 * 15:
+		await get_tree().physics_frame
+		if f % 30 == 0:
+			for i in t.cars.size():
+				for j in range(i + 1, t.cars.size()):
+					var a: Traffic.TrafficCar = t.cars[i]
+					var b: Traffic.TrafficCar = t.cars[j]
+					if not a.knocked and not b.knocked and a.pos.distance_to(b.pos) < 2.5:
+						overlaps += 1
+	var moved := 0
+	var counted := 0
+	for c in t.cars:
+		if start.has(c):
+			counted += 1
+			if (c as Traffic.TrafficCar).pos.distance_to(start[c]) > 15.0:
+				moved += 1
+	var ms := float(t.busy_usec) / maxf(t.busy_frames, 1) / 1000.0
+	print("  traffic: %d of %d cars drove more than 15 m in 15 s, %d overlaps, %d red lights run, %.2f ms a frame" % [
+		moved, counted, overlaps, t.red_runs, ms])
+	_check(moved >= counted * 0.5, "traffic is not moving (%d of %d)" % [moved, counted])
+	_check(overlaps <= 2, "traffic cars drive through each other (%d)" % overlaps)
+	_check(t.red_runs == 0, "traffic ran %d red lights" % t.red_runs)
+	_check(ms < 2.5, "traffic costs %.2f ms a frame" % ms)
+
+	# Block a car: it stops behind the player and honks.
+	var victim: Traffic.TrafficCar = null
+	for attempt in 30:
+		for c in t.cars:
+			var tc := c as Traffic.TrafficCar
+			var span := t.net.lane_span(tc.edge, tc.dir)
+			if not tc.turning and not tc.knocked and span.y - tc.s > 42.0 and tc.speed > 3.0 \
+					and tc.pos.distance_to(car.ball.global_position) < 150.0:
+				victim = tc
+				break
+		if victim:
+			break
+		await get_tree().create_timer(0.5).timeout
+	_check(victim != null, "no traffic car on a long enough street to test with")
+	if victim:
+		var ahead := t.net.lane_point(victim.edge, victim.dir, victim.lane, victim.s + 32.0)
+		car._teleport(ahead, atan2(-victim.fwd.x, -victim.fwd.z))
+		t.honks = 0
+		await get_tree().create_timer(7.0).timeout
+		var gap := victim.pos.distance_to(car.ball.global_position)
+		print("  traffic: stopped %.1f m behind the player, honked %d times" % [gap, t.honks])
+		_check(not victim.knocked and gap > 5.0 and victim.speed < 0.5, "traffic did not stop for the player (gap %.1f m)" % gap)
+		_check(t.honks > 0, "traffic did not honk at the player")
+		# Now ram it from behind at 90 km/h.
+		var back := maxf(victim.s - 28.0, 0.0)
+		car._teleport(t.net.lane_point(victim.edge, victim.dir, victim.lane, back), atan2(-victim.fwd.x, -victim.fwd.z))
+		await get_tree().physics_frame
+		car.controls_enabled = true
+		car.ball.linear_velocity = victim.fwd * 25.0
+		Input.action_press("accelerate")
+		var flew := 0.0
+		for f in 120:
+			await get_tree().physics_frame
+			for c in t.cars:  # the target, or whoever was queued behind it
+				var tc := c as Traffic.TrafficCar
+				if tc.knocked:
+					flew = maxf(flew, tc.body.linear_velocity.length())
+		Input.action_release("accelerate")
+		print("  traffic: crash sent a car off at %.1f m/s; player at %.1f mph" % [flew, absf(car.speed) * MPH])
+		_check(flew > 6.0, "hitting a car did not knock it")
+	car.controls_enabled = false
+
+	# Teleport somewhere else: traffic refills there.
+	var sp: Dictionary = {}
+	for lm in city._data["landmarks"]:
+		if lm["key"] == "science_world":
+			sp = lm["view"]
+	_travel_to(Vector3.ZERO, sp)
+	await get_tree().physics_frame
+	var far := 0
+	for c in t.cars:
+		if (c as Traffic.TrafficCar).pos.distance_to(car.ball.global_position) > t.spawn_max + 10.0:
+			far += 1
+	print("  traffic: %d cars around Science World after travelling" % t.active_count())
+	_check(t.active_count() >= 6 and far == 0, "traffic did not move with the player")
+	t.density = 0.0
+	t.reset_around()
+	car.controls_enabled = true
+	_log("traffic checked")
+
+
+## Pedestrians: drive down a sidewalk straight at someone. They must leap clear; the
+## car never gets closer than 1.2 m to anyone.
+func _pedestrian_test() -> void:
+	var spot: Dictionary = {}
+	for lm in city._data["landmarks"]:
+		if lm["key"] == "steam_clock":
+			spot = lm["view"]
+	_travel_to(Vector3.ZERO, spot)
+	people.density = 1.0
+	people.reset_around()
+	await get_tree().physics_frame
+	print("  pedestrians: %d around the Steam Clock" % people.people.size())
+	_check(people.people.size() >= 10, "too few pedestrians in Gastown (%d)" % people.people.size())
+	people.busy_usec = 0
+	people.busy_frames = 0
+	await get_tree().create_timer(2.0).timeout
+	var ms := people.busy_usec / 1000.0 / maxi(people.busy_frames, 1)
+	print("  pedestrians: %.2f ms a frame for %d people" % [ms, people.people.size()])
+	_check(ms < 1.0, "pedestrians take %.2f ms a frame" % ms)
+	var target: Pedestrians.Person = null
+	for pp in people.people:
+		var pe := pp as Pedestrians.Person
+		if traffic.net.e_len[pe.edge] > 70.0 and pe.s > 40.0 and pe.state == 0:
+			target = pe
+			break
+	_check(target != null, "no pedestrian on a long enough sidewalk")
+	if target:
+		var net := traffic.net
+		var t := net.tangent_at(target.edge, target.s, 1)
+		# Steer the car straight down the sidewalk through them at 70 km/h (trees and
+		# lamp posts would stop a real car; this checks the leap itself).
+		var start: Vector3 = target.pos - t * 32.0 + Vector3.UP * 0.6
+		car._teleport(car._surface_below(start + Vector3.UP * 5.0), atan2(-t.x, -t.z))
+		await get_tree().physics_frame
+		people.dives = 0
+		people.closest = INF
+		car.controls_enabled = false
+		for f in 150:
+			car.ball.global_position = start + t * 20.0 * (f / 60.0)
+			car.ball.linear_velocity = t * 20.0
+			await get_tree().physics_frame
+		car.controls_enabled = true
+		print("  pedestrians: %d leaps, closest a car got to anyone: %.1f m" % [people.dives, people.closest])
+		_check(people.dives > 0, "nobody leapt out of the way")
+		_check(people.closest > 1.2, "a car got within %.1f m of a pedestrian" % people.closest)
+	people.density = 0.0
+	people.reset_around()
+	_log("pedestrians checked")
+
+
 ## The front end: title, main menu, races, the vehicle showroom, Go Drive!, pause back
 ## to the menus, and a night cruise from a chosen start.
 func _menu_test() -> void:
@@ -642,9 +851,12 @@ func _menu_test() -> void:
 		await get_tree().process_frame
 		_check(room.car().stats == CARS[1], "showroom did not switch cars")
 		_check(room.car().paint_override == front_end.PAINTS[4][1], "showroom did not repaint the car")
+	front_end.traffic = 0
+	front_end.peds = 0
 	front_end._go()
 	await get_tree().create_timer(0.5).timeout
 	_check(not get_tree().paused and not front_end.is_open(), "Go Drive! did not start the game")
+	_check(traffic.density == 0.0 and traffic.active_count() == 0 and people.people.is_empty(), "traffic set to None but there are cars or people")
 	_check(cam.current and hud.visible and car.model.visible, "game view not back after Go Drive!")
 	_check(blitz.in_race() and int(blitz.race["index"]) == 0, "Go Drive! did not start Blitz race 1")
 	_check(car.stats == CARS[1] and car.paint_override == front_end.PAINTS[4][1], "the chosen car or colour was not used")
@@ -661,8 +873,13 @@ func _menu_test() -> void:
 	front_end.start = sw
 	front_end.time = 2
 	front_end.car = 0
+	front_end.traffic = 1
+	front_end.peds = 3
 	front_end._go()
 	await get_tree().create_timer(0.6).timeout
+	_check(is_equal_approx(traffic.density, 0.45) and is_equal_approx(people.density, 1.4), "the Traffic and Pedestrians settings were not used")
+	_check(traffic.active_count() > 0 and people.people.size() > 0, "no traffic or pedestrians at Science World")
+	_log("menus: light traffic (%d cars), heavy pedestrians (%d)" % [traffic.active_count(), people.people.size()])
 	var view: Dictionary = front_end.places[sw - 1][2]
 	var p: Vector3 = car.ball.global_position
 	_check(Vector2(p.x, p.z).distance_to(Vector2(view["pos"][0], view["pos"][1])) < 4.0, "cruise did not start at Science World")
@@ -790,6 +1007,13 @@ func _screenshot(path: String) -> void:
 	hud.toast("")
 	hud.hide_help()
 	var drive := 2.0
+	# Traffic only with --traffic (=DENSITY), so other screenshots stay comparable.
+	traffic.density = 0.0
+	people.density = 0.0
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--traffic"):
+			traffic.density = float(a.get_slice("=", 1)) if a.contains("=") else 1.0
+			people.density = traffic.density
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--view="):
 			cam.view = int(a.get_slice("=", 1))
@@ -864,6 +1088,23 @@ func _screenshot(path: String) -> void:
 						front_end._showroom.spin = false
 						front_end._showroom.angle = deg_to_rad(float(b.get_slice("=", 1))) + atan2(-0.62, -0.78)
 						await get_tree().create_timer(0.3).timeout
+	if traffic.density > 0.0:
+		traffic.reset_around()
+		people.reset_around()
+		await get_tree().create_timer(3.0).timeout
+		if "--debug-traffic" in OS.get_cmdline_user_args():
+			print("people: ", people.people.size(), " edges ", people._edges.size(), " target ", people._target(), " | traffic ", traffic.active_count(), " target ", traffic._target_count(), " near_len ", traffic._near_len)
+			for pp in people.people.slice(0, 8):
+				print("  person at ", (pp as Pedestrians.Person).pos, " dist ", (pp as Pedestrians.Person).pos.distance_to(car.ball.global_position))
+			if "--look-person" in OS.get_cmdline_user_args() and not people.people.is_empty():
+				var who: Pedestrians.Person = people.people[0]
+				cam.set_physics_process(false)
+				cam.global_position = who.pos + Vector3(3.5, 1.8, 3.5)
+				cam.look_at(who.pos + Vector3.UP, Vector3.UP)
+				await get_tree().create_timer(0.3).timeout
+			for c in traffic.cars:
+				var tc: Traffic.TrafficCar = c
+				print("car kind %d at %s dist %.0f in view %s edge %s" % [tc.kind, tc.pos, tc.pos.distance_to(car.ball.global_position), cam.is_position_in_frustum(tc.pos), traffic.net.e_type[tc.edge]])
 	if "--siren" in OS.get_cmdline_user_args():
 		car.toggle_siren()
 		await get_tree().create_timer(0.25).timeout

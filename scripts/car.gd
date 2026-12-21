@@ -17,6 +17,8 @@ signal teleported
 
 const MPH := 2.23694
 const UP := Vector3.UP
+## Physics layer of traffic cars (scripts/traffic/traffic.gd).
+const TRAFFIC_LAYER := 8
 
 var stats: CarStats
 ## Yaw in radians. 0 = facing -Z (north on the minimap).
@@ -48,6 +50,10 @@ var _flash_t := 0.0
 ## Optional: func(pos: Vector3, heading: float) -> {pos, heading} giving the
 ## nearest point on a road. Set by the city so resets land you on a street.
 var road_finder: Callable
+## Called with (traffic body, our velocity just before the hit) when we run into traffic.
+var on_traffic_hit: Callable
+var prev_velocity := Vector3.ZERO
+var _hit_cooldown := {}
 ## Paint colour chosen in the menus (alpha 0 = the car's own colour).
 var paint_override := Color(0, 0, 0, 0)
 ## For the showroom: a frozen car that only shows its model.
@@ -62,6 +68,11 @@ func _ready() -> void:
 	# Ball and model move freely in world space, independent of this node.
 	ball.top_level = true
 	model.top_level = true
+	if not display_only:
+		ball.collision_mask |= TRAFFIC_LAYER
+		ball.contact_monitor = true
+		ball.max_contacts_reported = 4
+		ball.body_entered.connect(_on_ball_hit)
 	if display_only:
 		ball.freeze = true
 		ball.collision_layer = 0
@@ -123,7 +134,7 @@ func reset_upright() -> void:
 
 ## The first solid surface below `from` (a bridge deck, the street...).
 func _surface_below(from: Vector3) -> Vector3:
-	var query := PhysicsRayQueryParameters3D.create(from, from - UP * 200.0)
+	var query := PhysicsRayQueryParameters3D.create(from, from - UP * 200.0, 1)
 	query.exclude = [ball.get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	return hit.position if not hit.is_empty() else Vector3(from.x, 0.0, from.z)
@@ -194,6 +205,7 @@ func _physics_process(delta: float) -> void:
 	var fwd := forward()
 	var rgt := right()
 	var vel := ball.linear_velocity
+	prev_velocity = vel
 	speed = vel.dot(fwd)
 	var lateral := vel.dot(rgt)
 	var top := top_speed()
@@ -252,7 +264,7 @@ func _physics_process(delta: float) -> void:
 func _check_ground() -> void:
 	var space := get_world_3d().direct_space_state
 	var from := ball.global_position
-	var query := PhysicsRayQueryParameters3D.create(from, from - UP * (stats.ball_radius + 0.35))
+	var query := PhysicsRayQueryParameters3D.create(from, from - UP * (stats.ball_radius + 0.35), 1 | TRAFFIC_LAYER)
 	query.exclude = [ball.get_rid()]
 	var hit := space.intersect_ray(query)
 	grounded = not hit.is_empty()
@@ -277,6 +289,10 @@ func _apply_bumpers() -> void:
 		var hit := space.intersect_ray(query)
 		if hit.is_empty() or hit.normal.dot(UP) > 0.6:
 			continue  # nothing there, or it's a ramp we can drive up
+		var other := hit.collider as CollisionObject3D
+		if other and other.collision_layer & TRAFFIC_LAYER:
+			_report_hit(other)  # traffic: a crash, not a wall
+			continue
 		# Stop moving into the wall, and ease back out if the nose is inside it.
 		# (Moving the body directly here used to make the car jitter and hop.)
 		var into := ball.linear_velocity.dot(dir)
@@ -285,6 +301,22 @@ func _apply_bumpers() -> void:
 		var depth: float = half_len - from.distance_to(hit.position)
 		if depth > 0.05:
 			ball.linear_velocity -= dir * minf(depth * 3.0, 4.0)
+
+
+func _on_ball_hit(body: Node) -> void:
+	var other := body as CollisionObject3D
+	if other and other.collision_layer & TRAFFIC_LAYER:
+		_report_hit(other)
+
+
+## Tells traffic we hit one of its cars (once per car per half second).
+func _report_hit(body: CollisionObject3D) -> void:
+	var now := Time.get_ticks_msec()
+	if now - int(_hit_cooldown.get(body.get_instance_id(), -1000)) < 500:
+		return
+	_hit_cooldown[body.get_instance_id()] = now
+	if on_traffic_hit.is_valid():
+		on_traffic_hit.call(body, prev_velocity)
 
 
 func _update_model(delta: float, lateral: float) -> void:
@@ -648,6 +680,8 @@ static func _has_vertex_colours(mesh: Mesh, surface: int) -> bool:
 ## relative to the surface's main colour (the brightest colour that covers a good part).
 static func _repaint_surface(mesh: ArrayMesh, surface: int, paint: Color) -> void:
 	var arrays := mesh.surface_get_arrays(surface)
+	if arrays[Mesh.ARRAY_COLOR] == null:
+		return  # colours are in the material, not the vertices
 	var cols: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
 	if cols.is_empty():
 		return

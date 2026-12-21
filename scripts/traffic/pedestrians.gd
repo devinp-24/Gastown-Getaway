@@ -1,0 +1,333 @@
+class_name Pedestrians
+extends Node3D
+## People walking the sidewalks near the player. Like the original, they always get out of
+## the way: when a car comes at them they leap aside, lie there a moment, get up and carry
+## on. Nobody is ever hit. Drawn with one MultiMesh and a small shader that swings arms and
+## legs and sets each person's shirt colour and skin tone.
+
+@export var max_people := 60
+@export var spawn_min := 30.0
+@export var spawn_max := 150.0
+@export var despawn_distance := 190.0
+## Spawning closer than this only out of view.
+@export var hidden_within := 70.0
+
+const SIDEWALK := 1.9  # metres beyond the road edge
+const SHADER := """
+shader_type spatial;
+render_mode cull_back;
+varying vec3 shirt;
+varying float skin;
+void vertex() {
+	shirt = INSTANCE_CUSTOM.rgb;
+	float a = INSTANCE_CUSTOM.a;
+	float walking = step(0.5, a);
+	skin = (a - 0.5 * walking) * 2.0;
+	// UV2.x: +1 / -1 legs, +0.6 / -0.6 arms; swing about the hip or shoulder.
+	float swing = UV2.x;
+	if (swing != 0.0) {
+		float phase = MODEL_MATRIX[3].x * 1.3 + MODEL_MATRIX[3].z * 0.7;
+		float ang = sin(TIME * 7.5 + phase) * 0.5 * swing * walking;
+		float pivot = abs(swing) > 0.8 ? 0.82 : 1.38;
+		float y = VERTEX.y - pivot;
+		float z = VERTEX.z;
+		VERTEX.y = pivot + y * cos(ang) - z * sin(ang);
+		VERTEX.z = y * sin(ang) + z * cos(ang);
+	}
+}
+void fragment() {
+	vec3 skin_col = mix(vec3(0.96, 0.78, 0.64), vec3(0.33, 0.2, 0.13), skin);
+	vec3 col = mix(COLOR.rgb, shirt, UV.x);
+	ALBEDO = mix(col, skin_col, UV.y);
+	ROUGHNESS = 0.85;
+}
+"""
+const SHIRTS := [Color(0.85, 0.15, 0.15), Color(0.15, 0.35, 0.8), Color(0.95, 0.85, 0.2),
+	Color(0.15, 0.6, 0.3), Color(0.92, 0.92, 0.9), Color(0.12, 0.12, 0.14), Color(0.9, 0.45, 0.1),
+	Color(0.55, 0.25, 0.65), Color(0.35, 0.65, 0.85), Color(0.6, 0.6, 0.62)]
+
+var traffic: Traffic  # for the road network and the player
+var density := 1.0
+var people: Array = []  # Person
+## For tests: how many times someone had to leap out of the way, and the closest a car
+## ever got to anyone (metres).
+var dives := 0
+var closest := INF
+var busy_usec := 0
+var busy_frames := 0
+
+var _mm: MultiMesh
+var _rng := RandomNumberGenerator.new()
+var _edges: Array = []
+var _tick := 0.0
+var _scan := 0.0
+
+
+class Person:
+	var edge := 0
+	var side := 1.0
+	var s := 0.0
+	var dir := 1.0
+	var speed := 1.3
+	var slot := 0
+	var shirt := Color.WHITE
+	var skin := 0.0
+	var pos := Vector3.ZERO
+	var yaw := 0.0
+	var off := Vector3.ZERO  # pushed off the sidewalk line (after a leap); walks back
+	var state := 0  # 0 walking, 1 leaping, 2 lying, 3 getting up, 4 standing still
+	var timer := 0.0
+	var leap := Vector3.ZERO
+	var leap_from := Vector3.ZERO
+
+
+func _ready() -> void:
+	_rng.seed = 1999
+	_mm = MultiMesh.new()
+	_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_mm.use_custom_data = true
+	_mm.mesh = _person_mesh()
+	_mm.instance_count = roundi(max_people * Traffic.MAX_DENSITY) + 4
+	_mm.visible_instance_count = 0
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = _mm
+	mi.custom_aabb = AABB(Vector3(-8000, -100, -8000), Vector3(16000, 400, 16000))
+	add_child(mi)
+
+
+## A simple person: legs, body, arms and head, 1.75 m tall, facing -Z.
+func _person_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var pants := Color(0.16, 0.18, 0.26)
+	var shoes := Color(0.08, 0.08, 0.08)
+	var hair := Color(0.12, 0.09, 0.06)
+	# [centre, size, colour, uv (x shirt, y skin), swing]
+	var parts := [
+		[Vector3(-0.1, 0.42, 0), Vector3(0.15, 0.8, 0.17), pants, Vector2(0, 0), 1.0],
+		[Vector3(0.1, 0.42, 0), Vector3(0.15, 0.8, 0.17), pants, Vector2(0, 0), -1.0],
+		[Vector3(-0.1, 0.04, -0.03), Vector3(0.15, 0.08, 0.24), shoes, Vector2(0, 0), 1.0],
+		[Vector3(0.1, 0.04, -0.03), Vector3(0.15, 0.08, 0.24), shoes, Vector2(0, 0), -1.0],
+		[Vector3(0, 1.1, 0), Vector3(0.42, 0.6, 0.24), Color.WHITE, Vector2(1, 0), 0.0],
+		[Vector3(-0.27, 1.1, 0), Vector3(0.11, 0.56, 0.13), Color.WHITE, Vector2(1, 0), -0.6],
+		[Vector3(0.27, 1.1, 0), Vector3(0.11, 0.56, 0.13), Color.WHITE, Vector2(1, 0), 0.6],
+		[Vector3(0, 1.55, 0), Vector3(0.22, 0.25, 0.22), Color.WHITE, Vector2(0, 1), 0.0],
+		[Vector3(0, 1.69, 0.01), Vector3(0.24, 0.07, 0.24), hair, Vector2(0, 0), 0.0],
+	]
+	for p in parts:
+		var box := BoxMesh.new()
+		box.size = p[1]
+		var arrays := box.get_mesh_arrays()
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		for i in idx:
+			st.set_color(p[2])
+			st.set_uv(p[3])
+			st.set_uv2(Vector2(p[4], 0))
+			st.set_normal(normals[i])
+			st.add_vertex(verts[i] + p[0])
+	var mesh := st.commit()
+	var mat := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = SHADER
+	mat.shader = sh
+	mesh.surface_set_material(0, mat)
+	return mesh
+
+
+func reset_around() -> void:
+	people.clear()
+	_mm.visible_instance_count = 0
+	_refresh()
+	_fill(true)
+
+
+func _refresh() -> void:
+	_edges.clear()
+	if traffic == null or traffic.player == null:
+		return
+	var net := traffic.net
+	for e in net.edges_near(traffic.player.ball.global_position, spawn_max):
+		var t := net.e_type[e]
+		# Sidewalks along ordinary streets at ground level (not highways or bridges).
+		if t in ["trunk", "motorway"] or t.ends_with("_link") or net.e_len[e] < 20.0:
+			continue
+		if net.e_pts[e][0].y > 0.5 or net.e_pts[e][-1].y > 0.5:
+			continue
+		_edges.append(e)
+
+
+func _target() -> int:
+	return mini(roundi(max_people * density * clampf(_edges.size() / 50.0, 0.2, 1.0)), _mm.instance_count)
+
+
+func _fill(anywhere: bool) -> void:
+	var tries := 0
+	while people.size() < _target() and tries < 200:
+		tries += 1
+		_try_spawn(anywhere)
+
+
+func _try_spawn(anywhere: bool) -> bool:
+	if _edges.is_empty() or people.size() >= _mm.instance_count:
+		return false
+	var net := traffic.net
+	var e: int = _edges[_rng.randi() % _edges.size()]
+	var p := Person.new()
+	p.edge = e
+	p.side = 1.0 if _rng.randf() < 0.5 else -1.0
+	p.s = _rng.randf_range(3.0, net.e_len[e] - 3.0)
+	p.dir = 1.0 if _rng.randf() < 0.5 else -1.0
+	p.speed = _rng.randf_range(1.1, 1.6)
+	p.shirt = SHIRTS[_rng.randi() % SHIRTS.size()]
+	p.skin = _rng.randf()
+	_walk_pose(p)
+	var ppos: Vector3 = traffic.player.ball.global_position
+	var d := p.pos.distance_to(ppos)
+	if d < (12.0 if anywhere else spawn_min) or d > spawn_max:
+		return false
+	var cam := traffic.camera
+	if not anywhere and cam and d < hidden_within and cam.is_position_in_frustum(p.pos):
+		return false
+	p.slot = people.size()
+	people.append(p)
+	return true
+
+
+## Position and facing on the sidewalk line (plus any leftover push from a leap).
+func _walk_pose(p: Person) -> void:
+	var net := traffic.net
+	var c := net.centre_at(p.edge, p.s)
+	var t := net.tangent_at(p.edge, p.s, 1)
+	var right := Vector3(-t.z, 0.0, t.x).normalized()
+	p.pos = c + right * p.side * (net.e_width[p.edge] * 0.5 + SIDEWALK) + p.off
+	p.pos.y = c.y
+	p.yaw = atan2(-t.x * p.dir, -t.z * p.dir)
+
+
+func _process(delta: float) -> void:
+	if traffic == null or traffic.player == null:
+		return
+	var t0 := Time.get_ticks_usec()
+	_scan -= delta
+	_tick -= delta
+	if _scan <= 0.0:
+		_scan = 2.0
+		_refresh()
+	if _tick <= 0.0:
+		_tick = 0.4
+		var ppos: Vector3 = traffic.player.ball.global_position
+		for p in people.duplicate():
+			if (p as Person).pos.distance_to(ppos) > despawn_distance:
+				_remove(p)
+		_fill(false)
+	var car_pos: Vector3 = traffic.player.ball.global_position
+	var car_vel: Vector3 = traffic.player.ball.linear_velocity
+	car_vel.y = 0.0
+	for i in people.size():
+		var p: Person = people[i]
+		p.slot = i
+		_update(p, delta, car_pos, car_vel)
+	_mm.visible_instance_count = people.size()
+	busy_usec += Time.get_ticks_usec() - t0
+	busy_frames += 1
+
+
+func _update(p: Person, delta: float, car_pos: Vector3, car_vel: Vector3) -> void:
+	var net := traffic.net
+	var flat := Vector3(p.pos.x - car_pos.x, 0.0, p.pos.z - car_pos.z)
+	var dist := flat.length()
+	if dist < closest and car_vel.length() > 3.0:
+		closest = dist
+	match p.state:
+		0, 4:
+			if p.state == 4:
+				p.timer -= delta
+				if p.timer <= 0.0:
+					p.state = 0
+			else:
+				p.s += p.dir * p.speed * delta
+				if p.s < 2.0 or p.s > net.e_len[p.edge] - 2.0:
+					p.dir = -p.dir  # turn round at the end of the block
+					p.s = clampf(p.s, 2.0, net.e_len[p.edge] - 2.0)
+				elif _rng.randf() < delta * 0.02:
+					p.state = 4  # stop to look at something
+					p.timer = _rng.randf_range(1.5, 4.0)
+			p.off = p.off.move_toward(Vector3.ZERO, delta * 0.8)
+			_walk_pose(p)
+			if _in_danger(p, car_pos, car_vel, dist):
+				_start_leap(p, car_pos, car_vel)
+		1:
+			p.timer += delta / 0.5
+			var t := minf(p.timer, 1.0)
+			p.pos = p.leap_from + p.leap * t + Vector3.UP * sin(t * PI) * 0.7
+			if t >= 1.0:
+				p.state = 2
+				p.timer = _rng.randf_range(0.8, 1.4)
+				p.off += p.leap
+		2:
+			p.timer -= delta
+			if p.timer <= 0.0:
+				p.state = 3
+				p.timer = 0.0
+		3:
+			p.timer += delta / 0.45
+			if p.timer >= 1.0:
+				p.state = 0
+	# Never let a car through anyone: push them clear (and make them leap) if it's close.
+	if p.state != 1 and dist < 1.6 and car_vel.length() > 1.0:
+		_start_leap(p, car_pos, car_vel)
+	_draw(p)
+
+
+## A car coming at us: where it'll be in the next 0.8 s passes within 3.2 m.
+func _in_danger(p: Person, car_pos: Vector3, car_vel: Vector3, dist: float) -> bool:
+	var v := car_vel.length()
+	if v < 4.0 or dist > v * 0.9 + 6.0:
+		return false
+	for k in 5:
+		var at := car_pos + car_vel * (k * 0.2)
+		if Vector2(at.x - p.pos.x, at.z - p.pos.z).length() < 3.2:
+			return true
+	return false
+
+
+func _start_leap(p: Person, car_pos: Vector3, car_vel: Vector3) -> void:
+	var v := Vector2(car_vel.x, car_vel.z)
+	var n := Vector2(-v.y, v.x).normalized() if v.length() > 0.1 else Vector2(1, 0)
+	var rel := Vector2(p.pos.x - car_pos.x, p.pos.z - car_pos.z)
+	var away := signf(rel.dot(n))
+	if away == 0.0:
+		away = 1.0 if _rng.randf() < 0.5 else -1.0
+	var dir2 := n * away
+	p.leap = Vector3(dir2.x, 0.0, dir2.y) * 3.6
+	p.leap_from = p.pos
+	p.yaw = atan2(-dir2.x, -dir2.y)
+	p.state = 1
+	p.timer = 0.0
+	dives += 1
+
+
+func _draw(p: Person) -> void:
+	var basis := Basis(Vector3.UP, p.yaw)
+	var lean := 0.0
+	match p.state:
+		1:
+			lean = minf(p.timer, 1.0) * 1.35  # diving forward
+		2:
+			lean = 1.45  # lying flat
+		3:
+			lean = (1.0 - p.timer) * 1.45  # getting up
+	if lean > 0.0:
+		basis = basis * Basis(Vector3.RIGHT, -lean)
+	var pos := p.pos
+	if lean > 0.0:
+		pos.y = maxf(pos.y, traffic.net.centre_at(p.edge, p.s).y) + sin(lean) * 0.18
+	_mm.set_instance_transform(p.slot, Transform3D(basis, pos))
+	var walking := 0.5 if p.state == 0 else 0.0
+	_mm.set_instance_custom_data(p.slot, Color(p.shirt.r, p.shirt.g, p.shirt.b, walking + p.skin * 0.49))
+
+
+func _remove(p: Person) -> void:
+	people.erase(p)

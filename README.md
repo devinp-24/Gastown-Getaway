@@ -3,10 +3,13 @@
 A free-roam arcade city racer set in Vancouver, inspired by **Midtown Madness** (1999).
 Built with Godot 4.8, runs on macOS (Intel and Apple Silicon) and Windows.
 
-**Status:** Milestone 3 is done (Blitz races through real downtown Vancouver, built from
-OpenStreetMap), plus the menus (title screen, race setup, a vehicle showroom with a
-rotating car) and six cars: sedan, police car, SUV, supercar, hypercar and city bus.
-Next up is traffic. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
+**Status:** Milestone 4 is done: traffic and buses that keep to their lanes, stop at
+Vancouver's real traffic lights and stop signs, honk and go flying when you hit them, and
+pedestrians who leap out of your way. Before that: Blitz races through real downtown
+Vancouver (built from OpenStreetMap), the menus (title screen, race setup, a vehicle
+showroom with a rotating car) and six cars: sedan, police car, SUV, supercar, hypercar and
+city bus. Next up are Checkpoint and Circuit races. See [docs/DESIGN.md](docs/DESIGN.md)
+for the roadmap.
 
 ![Gastown Getaway: Science World](docs/screenshot.png)
 ![Gastown Getaway: downtown from above](docs/aerial.png)
@@ -95,6 +98,8 @@ scripts/
   time_of_day.gd   afternoon / sunset / night / sunrise
   city_map.gd      full-screen map with fast travel
   blitz.gd         Blitz races: gates, timer, checkpoints
+  traffic/         road graph (road_net.gd), traffic AI (traffic.gd), traffic lights,
+                   pedestrians
   front_end.gd     the menus: title, main, races, vehicles (showroom), controls, options, records
   menu_camera.gd   the slow fly-by of Vancouver behind the menus
   ui/              menu look (ui_kit.gd) and widgets: tilted panel, street sign, selector,
@@ -121,7 +126,8 @@ godot --headless --path . -- --autotest
 This drives scripted checks (start in Gastown on Water Street, throttle, brake, reverse,
 every car, up the Burrard Bridge, a swim in False Creek, a reset, night mode, the city map
 fast travel to every place, a full Blitz race with unlock, save and time-out, all three
-False Creek bridges both ways, and the menus from title to Go Drive!) and a bounce test: flat out down the 16 longest straight streets, failing
+False Creek bridges both ways, traffic (lanes, lights, stopping, honking, a crash), pedestrians leaping clear, and the
+menus from title to Go Drive!) and a bounce test: flat out down the 16 longest straight streets, failing
 if the car is ever kicked into the air on level ground. It prints `AUTOTEST PASSED` or the
 problems it found.
 

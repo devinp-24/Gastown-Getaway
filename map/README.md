@@ -1,6 +1,6 @@
 # Map data
 
-`vancouver.glb` and `vancouver.json` are generated from OpenStreetMap by the scripts in
+`vancouver.glb`, `vancouver.json` and `roads.json` are generated from OpenStreetMap by the scripts in
 `tools/`. Don't edit them by hand: change the scripts and regenerate.
 
 Map data © OpenStreetMap contributors. These files are derived from OpenStreetMap and are
@@ -27,6 +27,8 @@ Then open the project in Godot so it re-imports `vancouver.glb`.
 - **vancouver.json**: trees, landmark positions and footprints, street names (for the HUD
   and for resetting the car onto a road), neighbourhoods, the spawn point and the map
   bounds.
+- **roads.json**: the street graph for traffic: junctions (with traffic lights and stop
+  signs from OSM) and street segments with lane counts, one-way flags and widths.
 
 Coordinates are metres with x = east, y = up and z = south, with (0, 0) fixed at
 latitude 49.289, longitude -123.1265. The area covered is latitude 49.262 to 49.317 and longitude -123.1655 to -123.095:
