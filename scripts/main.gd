@@ -10,6 +10,7 @@ extends Node3D
 ##     --aerial           ...seen from high up instead of the chase camera
 ##     --time=N           ...at a time of day (0 afternoon, 1 sunset, 2 night, 3 sunrise)
 ##     --goto=X,Z[,YAW]   ...on the road nearest this spot
+##     --cam=X,Y,Z,LX,LY,LZ  free camera at X,Y,Z looking at LX,LY,LZ
 ##     --map              ...with the city map open
 ##     --race=N           ...a few seconds into Blitz race N
 ##     --menu=NAME        ...with a menu open (pause, races)
@@ -147,11 +148,20 @@ func _on_time_changed(preset: String, night: float) -> void:
 	car.set_headlights(night > 0.3)
 
 
-## Jump to the nearest road near a place picked on the city map.
-func _travel_to(pos: Vector3) -> void:
+## Jump to a place picked on the city map: its viewpoint (a spot on a proper street, in
+## the open, facing it with a clear view; see compute_views in tools/build_city.py), or
+## failing that the nearest road.
+func _travel_to(pos: Vector3, view := {}) -> void:
+	if not view.is_empty():
+		var spot := Vector3(view["pos"][0], 0.0, view["pos"][1])
+		var from := spot + Vector3.UP * (float(view.get("deck", 0.0)) + 5.0)
+		car._teleport(car._surface_below(from), float(view["heading"]))
+		cam.snap()
+		return
 	var road: Dictionary = city.road_point_near(pos + Vector3(25, 0, 25), car.heading)
 	var to: Vector3 = pos - road["pos"]
 	car._teleport(car._surface_below(road["pos"] + Vector3.UP * 30.0), atan2(-to.x, -to.z))
+	cam.snap()
 
 
 func select_car(i: int) -> void:
@@ -173,6 +183,18 @@ func _check(cond: bool, msg: String) -> void:
 		_ok = false
 
 
+## True if a box (centre, full size) touches no buildings or world geometry.
+func _clear_box(centre: Vector3, size: Vector3) -> bool:
+	var q := PhysicsShapeQueryParameters3D.new()
+	var b := BoxShape3D.new()
+	b.size = size
+	q.shape = b
+	q.transform = Transform3D(Basis(), centre)
+	q.collision_mask = 1
+	q.exclude = [car.ball.get_rid()]
+	return get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty()
+
+
 func _hold(action: String, seconds: float, strength := 1.0) -> void:
 	Input.action_press(action, strength)
 	await get_tree().create_timer(seconds).timeout
@@ -188,6 +210,14 @@ func _log(label: String) -> void:
 
 func _autotest() -> void:
 	await get_tree().create_timer(0.6).timeout
+	# --only=bridges (etc.) runs one check, for quick iteration.
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--only="):
+			var fn := "_%s_test" % a.get_slice("=", 1).trim_suffix("s")
+			await call(fn)
+			print("AUTOTEST ", "PASSED" if _ok else "FAILED")
+			get_tree().quit(0 if _ok else 1)
+			return
 	_log("start")
 	var start: Vector3 = car.ball.global_position
 	_check(car.grounded, "car not on the ground at spawn")
@@ -259,16 +289,12 @@ func _autotest() -> void:
 	_check(get_tree().paused, "map did not pause the game")
 	city_map.toggle()
 	_check(not get_tree().paused, "closing the map did not unpause")
-	var sw: Vector3 = city.map_points().filter(func(q): return q[0] == "Science World")[0][1]
-	_travel_to(sw)
-	await get_tree().create_timer(0.5).timeout
-	_log("travelled to Science World")
-	_check(car.ball.global_position.distance_to(sw) < 260.0, "map travel did not reach Science World")
-	_check(car.grounded, "not on the ground after map travel")
+	await _travel_test()
 
 	await _race_test()
 
 	await _bounce_test()
+	await _bridge_test()
 
 	print("AUTOTEST ", "PASSED" if _ok else "FAILED")
 	get_tree().quit(0 if _ok else 1)
@@ -319,12 +345,22 @@ func _race_test() -> void:
 	blitz.stop()
 	_check(car.controls_enabled and not blitz.in_race(), "leaving the race did not return to free roam")
 
-	# Every race's gates sit on something solid (road or bridge deck).
+	# Every race's start and gates are on an open road: solid underneath, open sky above
+	# (not under or inside a building), and room to drive through.
 	for r in blitz.races.size():
 		blitz.start(r)
-		for g in blitz._gates:
-			var below: Vector3 = car._surface_below(g.position + Vector3.UP * 2.0)
-			_check(absf(below.y - g.position.y) < 1.5, "%s: gate %s floats or is buried" % [blitz.races[r]["name"], g.name])
+		var spots: Array = [[car.ball.global_position - Vector3.UP * car.stats.ball_radius, "start"]]
+		for i in blitz._gates.size():
+			spots.append([blitz._gates[i].position, "checkpoint %d (%s)" % [i + 1, blitz.race["checkpoints"][i]["label"]]])
+		for spot in spots:
+			var p: Vector3 = spot[0]
+			var what := "%s: %s" % [blitz.races[r]["name"], spot[1]]
+			var below: Vector3 = car._surface_below(p + Vector3.UP * 2.0)
+			_check(absf(below.y - p.y) < 1.5, what + " floats or is buried")
+			var sky: Vector3 = car._surface_below(p + Vector3.UP * 190.0)
+			_check(absf(sky.y - p.y) < 1.5, what + " is under or inside something (hit %.1f m up)" % (sky.y - p.y))
+			_check(_clear_box(p + Vector3.UP * 2.6, Vector3(7.0, 3.0, 7.0)),
+					what + " has walls or objects within 3.5 m")
 		blitz.stop()
 	blitz.finished.disconnect(on_finish)
 	SaveData.reset()
@@ -385,6 +421,150 @@ func _bounce_test() -> void:
 	_check(total_bumps == 0, "car bounced on level roads (%d frames)" % total_bumps)
 
 
+## The point `ahead` metres further along a polyline than the point nearest to p.
+func _ahead_on(line: Array, p: Vector2, ahead: float) -> Vector2:
+	var best := INF
+	var best_s := 0.0
+	var run := 0.0
+	for k in line.size() - 1:
+		var a := Vector2(line[k][0], line[k][1])
+		var b := Vector2(line[k + 1][0], line[k + 1][1])
+		var q := Geometry2D.get_closest_point_to_segment(p, a, b)
+		if p.distance_to(q) < best:
+			best = p.distance_to(q)
+			best_s = run + a.distance_to(q)
+		run += a.distance_to(b)
+	var want := minf(best_s + ahead, run)
+	run = 0.0
+	for k in line.size() - 1:
+		var a := Vector2(line[k][0], line[k][1])
+		var b := Vector2(line[k + 1][0], line[k + 1][1])
+		var L := a.distance_to(b)
+		if run + L >= want:
+			return a.lerp(b, (want - run) / maxf(L, 0.01))
+		run += L
+	return Vector2(line[-1][0], line[-1][1])
+
+
+## Debug: deck height profile along a line (--only=profile --line=x0,z0,x1,z1).
+func _profile_test() -> void:
+	var v := PackedFloat64Array()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--line="):
+			v = a.get_slice("=", 1).split_floats(",")
+	var a := Vector2(v[0], v[1])
+	var b := Vector2(v[2], v[3])
+	var n := int(a.distance_to(b) / 0.5)
+	var side := (b - a).normalized().orthogonal()
+	for k in n + 1:
+		var p := a.lerp(b, float(k) / n)
+		var line := "%6.1f %7.1f:" % [p.x, p.y]
+		for off in [-3.0, 0.0, 3.0]:
+			var q: Vector2 = p + side * off
+			var hit: Vector3 = car._surface_below(Vector3(q.x, 60.0, q.y))
+			line += "  %6.2f" % hit.y
+		print(line)
+
+
+## City map travel: every place on the map has a viewpoint, and travelling there puts
+## the car on the road in the open, facing the place, with nothing in the way.
+func _travel_test() -> void:
+	select_car(0)
+	for pt in city.map_points():
+		var what: String = pt[0]
+		var view: Dictionary = pt[2]
+		_check(not view.is_empty(), what + ": no viewpoint for map travel")
+		if view.is_empty():
+			continue
+		_travel_to(pt[1], view)
+		await get_tree().create_timer(0.4).timeout
+		var p: Vector3 = car.ball.global_position - Vector3.UP * car.stats.ball_radius
+		var aim := Vector3(view["aim"][0], view["aim"][1], view["aim"][2])
+		var to := Vector3(aim.x - p.x, 0, aim.z - p.z)
+		_check(car.grounded, what + ": not on the ground after travelling")
+		_check(Vector2(p.x, p.z).distance_to(Vector2(view["pos"][0], view["pos"][1])) < 3.0,
+				what + ": car did not stay at the viewpoint")
+		var sky: Vector3 = car._surface_below(p + Vector3.UP * 190.0)
+		_check(absf(sky.y - p.y) < 1.5, what + ": viewpoint is under something")
+		_check(_clear_box(p + Vector3.UP * 2.6, Vector3(5.0, 3.0, 5.0)), what + ": walls right next to the car")
+		var facing := rad_to_deg(car.forward().angle_to(to.normalized()))
+		_check(facing < 70.0, what + ": car faces %.0f degrees away from it" % facing)
+		var eye := p + Vector3.UP * 3.0
+		var q := PhysicsRayQueryParameters3D.create(eye, aim)
+		q.collision_mask = 1
+		q.exclude = [car.ball.get_rid()]
+		var hit := get_world_3d().direct_space_state.intersect_ray(q)
+		var ok := hit.is_empty() or Vector2(hit.position.x, hit.position.z).distance_to(Vector2(aim.x, aim.z)) < float(view["radius"]) + 12.0
+		_check(ok, what + ": view is blocked%s" % ("" if hit.is_empty() else " at (%.0f, %.0f, %.0f)" % [hit.position.x, hit.position.y, hit.position.z]))
+		print("  travel %-20s %4.0f m away, facing %3.0f deg off%s" % [what, to.length(), facing, "" if ok else "  BLOCKED"])
+	_log("map travel checked")
+
+
+## Drives the False Creek bridges end to end, both ways. The deck should be smooth:
+## no sudden upward jolts and no leaving the ground.
+func _bridge_test() -> void:
+	select_car(1)
+	var jolts_total := 0
+	for street in ["Burrard Street Bridge", "Granville Bridge", "Cambie Street Bridge"]:
+		var pts: Array = []
+		for s in city._data["streets"]:
+			if s["name"] == street:
+				pts = s["pts"]
+				break
+		if pts.size() < 2:
+			_check(false, "no street called " + street)
+			continue
+		for dir in [1, -1]:
+			var ordered := pts.duplicate()
+			if dir < 0:
+				ordered.reverse()
+			var a := Vector2(ordered[0][0], ordered[0][1])
+			var b := Vector2(ordered[1][0], ordered[1][1])
+			var end := Vector2(ordered[-1][0], ordered[-1][1])
+			var d := (b - a).normalized()
+			car._teleport(car._surface_below(Vector3(a.x, 60.0, a.y)), atan2(-d.x, -d.y))
+			await get_tree().create_timer(0.3).timeout
+			var jolts := 0
+			var worst := 0.0
+			var last_vy: float = car.ball.linear_velocity.y
+			Input.action_press("accelerate")
+			var frames := 0
+			while frames < 60 * 40:
+				await get_tree().physics_frame
+				frames += 1
+				var p := Vector2(car.ball.global_position.x, car.ball.global_position.z)
+				if p.distance_to(end) < 20.0:
+					break
+				# Steer at a point 30 m further along the street (pure pursuit).
+				var target := _ahead_on(ordered, p, 30.0)
+				var want := atan2(-(target - p).x, -(target - p).y)
+				var diff := wrapf(want - car.heading, -PI, PI)
+				Input.action_release("steer_left")
+				Input.action_release("steer_right")
+				if absf(diff) > 0.03:
+					Input.action_press("steer_left" if diff > 0.0 else "steer_right", clampf(absf(diff) * 3.0, 0.0, 1.0))
+				var vy: float = car.ball.linear_velocity.y
+				var kick := vy - last_vy
+				last_vy = vy
+				if frames > 20 and car.ball.global_position.y > 2.0 and (kick > 0.75 or not car.grounded):
+					jolts += 1
+					if jolts <= 3:
+						var bp: Vector3 = car.ball.global_position
+						print("    jolt at (%.1f, %.2f, %.1f) kick %.2f m/s grounded %s" % [bp.x, bp.y, bp.z, kick, car.grounded])
+				worst = maxf(worst, kick)
+			Input.action_release("accelerate")
+			Input.action_release("steer_left")
+			Input.action_release("steer_right")
+			var fin: Vector3 = car.ball.global_position
+			var reached := Vector2(fin.x, fin.z).distance_to(end) < 25.0
+			print("  bridge check %-22s %s  %4.0f mph  jolt frames %d  worst kick %.2f m/s%s" % [
+				street, "->" if dir > 0 else "<-", absf(car.speed) * MPH, jolts, worst,
+				"" if reached else "  STOPPED at (%.0f, %.1f, %.0f)" % [fin.x, fin.y, fin.z]])
+			_check(reached, "%s: did not make it across" % street)
+			jolts_total += jolts
+	_check(jolts_total == 0, "bridges are bumpy (%d jolt frames)" % jolts_total)
+
+
 ## First point of a named street and the heading along it.
 func _street_start(street: String) -> Dictionary:
 	for s in city._data["streets"]:
@@ -421,6 +601,10 @@ func _screenshot(path: String) -> void:
 		elif a.begins_with("--at="):
 			var key := a.get_slice("=", 1)
 			for lm in city._data["landmarks"]:
+				if lm["key"] == key and lm.has("view"):
+					_travel_to(Vector3.ZERO, lm["view"])
+					drive = 0.0
+					break
 				if lm["key"] == key:
 					var target := Vector3(lm["pos"][0], 0.0, lm["pos"][1])
 					var dist := 40.0
@@ -435,6 +619,15 @@ func _screenshot(path: String) -> void:
 	await get_tree().create_timer(0.8).timeout
 	await _hold("accelerate", drive)
 	await get_tree().create_timer(0.4).timeout
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--cam="):
+			# --cam=X,Y,Z,LX,LY,LZ: put the camera here, looking at that point.
+			var v := a.get_slice("=", 1).split_floats(",")
+			cam.set_physics_process(false)
+			cam.global_position = Vector3(v[0], v[1], v[2])
+			cam.look_at(Vector3(v[3], v[4], v[5]), Vector3.UP)
+			cam.fov = 60.0
+			await get_tree().create_timer(0.3).timeout
 	if "--aerial" in OS.get_cmdline_user_args():
 		cam.set_physics_process(false)
 		var c: Vector3 = car.model.global_position

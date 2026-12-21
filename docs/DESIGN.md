@@ -144,6 +144,26 @@ named landmarks for the downtown area out of an OpenStreetMap extract.
   (`map/vancouver.glb.import`: `generate_lods=false`).
 - **Night windows use multiply emission.** Godot's default emission mode adds the colour to
   the texture, which lights the whole wall.
+- **Bridge decks are one mitred strip with smooth vertical curves.** Separate rectangles per
+  piece leave hairline wedge gaps on bends that jolt the car; flat "joint patches" on a slope
+  stick up as speed bumps; and a ramp that starts or stops sloping abruptly launches the car.
+  So decks are built every 5 m with shared edge points, heights ease in and out
+  (`deck_height`) and are then smoothed along the bridge, and patches go only at junctions,
+  just below the deck. Buildings under a deck are capped below it (`under_deck_limit`).
+  The autotest drives all three False Creek bridges both ways (`_bridge_test`).
+
+## Blitz checkpoints and map travel spots
+
+- **Checkpoints** (`tools/make_races.py`) only go on proper streets (residential and up) at
+  ground level, with room around them: never service lanes, alleys, ramps, or roads that
+  run under or inside a building (Canada Place's service road did). Among nearby choices
+  it takes the one that doesn't need a long detour. The autotest checks every gate and
+  start for open sky above and nothing solid within 3.5 m.
+- **Map travel viewpoints** (`compute_views` in `tools/build_city.py`): for each place on
+  the city map, a spot on a proper street or bridge deck, out in the open, at a distance
+  suited to its size, with a clear sight line (over buildings, landmark models and trees)
+  to its middle and both sides, preferring roads that point at it. The car arrives facing
+  it. The autotest travels to every one and checks the view (`_travel_test`).
 
 ## How the handling works (Milestone 1)
 

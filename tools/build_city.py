@@ -489,6 +489,9 @@ def build(raw_path, out_dir):
     info["landmarks"].append({"key": "rainbow_crosswalk", "name": "Davie & Bute",
                               **rainbow_crosswalk(P, drivable)})
 
+    print("map viewpoints...")
+    compute_views(info, drivable, P)
+
     os.makedirs(out_dir, exist_ok=True)
     write_glb(mesh, os.path.join(out_dir, "vancouver.glb"))
     with open(os.path.join(out_dir, "vancouver.json"), "w") as f:
@@ -530,10 +533,178 @@ def strip(mesh, line, mat, width, h=MARK_HEIGHT):
         mesh.quad("marks", mat, a, b, c, d, (0.0, 1.0, 0.0))
 
 
+# --- map viewpoints ----------------------------------------------------------------
+
+# Landmarks you can travel to from the city map (scripts/vancouver.gd map_points), with
+# a size for the ones that are only a point in the data: (height, radius) in metres.
+VIEW_SIZES = {
+    "steam_clock": (5.5, 2), "gassy_jack": (4, 2), "digital_orca": (8, 5), "olympic_cauldron": (10, 6),
+    "inukshuk": (7, 3), "lighthouse": (12, 4), "nine_oclock_gun": (3, 3), "totems": (10, 12),
+    "rainbow_crosswalk": (1.0, 8), "strip_banner": (9, 12), "millennium_gate": (12, 8),
+    "art_gallery": (22, 45), "burrard_tower": (31, 10),
+}
+VIEW_KEYS = {"steam_clock", "gassy_jack", "canada_place", "harbour_centre", "waterfront_station",
+             "digital_orca", "olympic_cauldron", "science_world", "bc_place", "arena", "library",
+             "vancouver_house", "hotel_vancouver", "marine_building", "art_gallery", "millennium_gate",
+             "totems", "lighthouse", "nine_oclock_gun", "inukshuk", "rainbow_crosswalk", "strip_banner",
+             "senakw_tower", "burrard_tower"}
+VIEW_ROADS = {"trunk", "primary", "secondary", "tertiary", "residential", "unclassified", "living_street"}
+EYE = 3.0  # metres above the road: about where the chase camera sits
+
+
+def compute_views(info, drivable, P):
+    """For each landmark on the city map, find where map travel should put the car: on a
+    proper street (or bridge deck) in the open, at a distance that suits its size, with a
+    clear line of sight over buildings and trees, facing it. Stored as lm["view"]."""
+    # Obstacles: every extruded building, plus the landmarks the game models itself
+    # (their models fill out to about the footprint's bounding rectangle).
+    obstacles = list(BUILT)
+    for lm in info["landmarks"]:
+        if len(lm.get("footprint", [])) >= 3 and lm.get("height"):
+            rect = Polygon([(q[0], -q[1]) for q in lm["footprint"]]).buffer(0).minimum_rotated_rectangle
+            obstacles.append((rect, 0.0, float(lm["height"])))
+    built_tree = STRtree([b[0] for b in obstacles])
+    deck_tree = STRtree([d for d, _ in DECKS]) if DECKS else None
+    trees = [(t[0], -t[1], t[2], t[3]) for t in info["trees"]]
+    tree_tree = STRtree([Point(t[0], t[1]) for t in trees])
+    lm_polys = [Polygon([(q[0], -q[1]) for q in lm["footprint"]]).buffer(0).minimum_rotated_rectangle.buffer(6.0)
+                for lm in info["landmarks"] if len(lm.get("footprint", [])) >= 3]
+    lm_tree = STRtree(lm_polys) if lm_polys else None
+
+    # Candidate spots: every 6 m along proper streets at ground level, and bridge decks.
+    cands = []  # (x, y, ground height, dir x, dir y)
+    for h in drivable:
+        t = h["tags"]
+        if t.get("highway") not in VIEW_ROADS or t.get("covered", "no") != "no" or t.get("bridge", "no") != "no":
+            continue
+        ls = LineString(P.pts(h["coords"]))
+        half = road_width(t) / 2
+        n = int(ls.length // 6.0)
+        for k in range(n + 1):
+            d = min(ls.length, k * 6.0 + 3.0)
+            a, b = ls.interpolate(max(0.0, d - 2.0)), ls.interpolate(min(ls.length, d + 2.0))
+            L = math.hypot(b.x - a.x, b.y - a.y)
+            if L < 0.5:
+                continue
+            p = ls.interpolate(d)
+            if not P.box.buffer(-40).contains(p):
+                continue
+            room = p.buffer(half + 1.0)
+            if any(obstacles[j][0].intersects(room) for j in built_tree.query(room)):
+                continue
+            if deck_tree is not None and len(deck_tree.query(p, predicate="intersects")):
+                continue  # under a bridge
+            if lm_tree is not None and len(lm_tree.query(p, predicate="intersects")):
+                continue  # inside a landmark we model ourselves
+            cands.append((p.x, p.y, 0.0, (b.x - a.x) / L, (b.y - a.y) / L))
+    for x, y, h, dx, dy, w in BRIDGE_SAMPLES:
+        if h > 4.0 and P.box.buffer(-40).contains(Point(x, y)):
+            cands.append((x, y, h, dx, dy))
+    cand_tree = STRtree([Point(c[0], c[1]) for c in cands])
+    print(f"  {len(cands)} candidate spots")
+
+    def blocked(ex, ey, eh, tx, ty, th, own):
+        line = LineString([(ex, ey), (tx, ty)])
+        L = line.length or 1.0
+        for j in built_tree.query(line):
+            poly, base, top = obstacles[j]
+            if own is not None and poly.intersects(own):
+                continue
+            inter = line.intersection(poly)
+            if inter.is_empty:
+                continue
+            ts = [line.project(Point(c)) / L for g in getattr(inter, "geoms", [inter]) for c in g.coords]
+            h1, h2 = eh + (th - eh) * min(ts), eh + (th - eh) * max(ts)
+            if max(h1, h2) > base and min(h1, h2) < top:
+                return True
+        return False
+
+    def tree_hits(ex, ey, eh, tx, ty, th):
+        line = LineString([(ex, ey), (tx, ty)])
+        L = line.length or 1.0
+        hits = 0
+        for j in tree_tree.query(line.buffer(5.0)):
+            x, y, sc, kind = trees[j]
+            pt = Point(x, y)
+            if line.distance(pt) > 2.4 * sc:
+                continue
+            hl = eh + (th - eh) * line.project(pt) / L
+            if hl < (13.0 if kind else 7.5) * sc:
+                hits += 1
+        return hits
+
+    def best_view(cx, cy, own, foot, lo, hi, D, aims, R):
+        best = None
+        for j in cand_tree.query(Point(cx, cy).buffer(hi)):
+            x, y, gh, dx, dy = cands[j]
+            d = math.dist((x, y), (cx, cy))
+            if d < lo or d > hi or (foot and own.distance(Point(x, y)) < 8.0):
+                continue
+            eh = gh + EYE
+            seen = [not blocked(x, y, eh, cx, cy, a, own) for a in aims]
+            if not any(seen):
+                continue
+            tx, ty = (cx - x) / d, (cy - y) / d
+            # How much of its width shows: its left and right sides, not just a sliver
+            # down a narrow street.
+            side = min(0.6 * R, 60.0)
+            wide = sum(not blocked(x, y, eh, cx - ty * k * side, cy + tx * k * side, aims[0], own)
+                       for k in (-1.0, 1.0))
+            align = abs(tx * dx + ty * dy)
+            th = aims[0] if seen[0] else aims[1]
+            score = ((1.0 - align) * 1.2 + abs(d - D) / D * 0.8 + tree_hits(x, y, eh, cx, cy, th) * 0.25
+                     + (0.0 if all(seen) else 0.3) + (2 - wide) * 0.45 + (0.25 if gh > 0.0 else 0.0))
+            if best is None or score < best[0]:
+                if align > 0.85:
+                    # The road points at it: face along the road, towards it.
+                    fx, fy = (dx, dy) if tx * dx + ty * dy > 0 else (-dx, -dy)
+                else:
+                    fx, fy = tx, ty
+                best = (score, x, y, gh, fx, fy, th)
+        return best
+
+    groups = {}
+    for lm in info["landmarks"]:
+        if lm["key"] in VIEW_KEYS:
+            groups.setdefault(lm["key"], []).append(lm)
+    for key, lms in groups.items():
+        cx = sum(l["pos"][0] for l in lms) / len(lms)
+        cy = -sum(l["pos"][1] for l in lms) / len(lms)
+        foot = [Polygon([(q[0], -q[1]) for q in l["footprint"]]).buffer(0)
+                for l in lms if len(l.get("footprint", [])) >= 3]
+        H0, R0 = VIEW_SIZES.get(key, (20.0, 10.0))
+        H = max([float(l.get("height", 0) or 0) for l in lms] + [0.0]) or H0
+        if key == "burrard_tower":
+            H = H0
+        if foot:
+            own = unary_union(foot).buffer(1.0)
+            R = max(math.dist((cx, cy), c) for f in foot for c in f.exterior.coords)
+        else:
+            own = Point(cx, cy).buffer(max(R0 * 0.7, 4.0))
+            R = max(R0, max(math.dist((cx, cy), (l["pos"][0], -l["pos"][1])) for l in lms) + R0)
+        D = min(max(1.6 * R + 1.2 * H, 30.0), 210.0)
+        aims = [min(0.5 * H, 45.0), min(0.9 * H, 90.0)]
+        best = best_view(cx, cy, own, foot, max(18.0, 0.45 * D), 1.7 * D, D, aims, R)
+        if best is None:
+            # Small things in a plaza or on a beach: look further out.
+            best = best_view(cx, cy, own, foot, 18.0, 220.0, D, aims, R)
+        if best is None:
+            print(f"  ! no clear viewpoint for {key}")
+            continue
+        _, x, y, gh, fx, fy, th = best
+        # Game coordinates: z = -y; heading 0 faces -z, forward = (-sin h, -cos h).
+        view = {"pos": [round(x, 1), round(-y, 1)], "heading": round(math.atan2(-fx, fy), 4),
+                "deck": round(gh, 2), "aim": [round(cx, 1), round(th, 1), round(-cy, 1)], "radius": round(R, 1)}
+        for l in lms:
+            l["view"] = view
+        print(f"  {key:<20} {math.dist((x, y), (cx, cy)):5.0f} m away (ideal {D:3.0f})"
+              f"{'  on a bridge' if gh > 0 else ''}")
+
+
 # --- bridges ----------------------------------------------------------------------
 
-def densify(h, P, pos, step=20.0):
-    """Split long bridge segments so the deck can ramp up and then run flat."""
+def densify(h, P, pos, step=5.0):
+    """Split bridge segments into short pieces so the deck can follow a smooth curve."""
     ids, out = h["nodes"], []
     for a, b in zip(ids[:-1], ids[1:]):
         out.append(a)
@@ -546,6 +717,22 @@ def densify(h, P, pos, step=20.0):
             out.append(nid)
     out.append(ids[-1])
     return dict(h, nodes=out)
+
+
+def deck_height(d, cap):
+    """Deck height d metres (along the road) from where a bridge leaves the ground.
+    Climbs at BRIDGE_SLOPE with smooth vertical curves at the foot and the crest, like a
+    real bridge, so cars aren't thrown up or launched at speed."""
+    if d >= 1e8:
+        return cap
+    foot = 45.0  # metres to ease into the full slope
+    if d < foot:
+        r = BRIDGE_SLOPE * d * d / (2.0 * foot)
+    else:
+        r = BRIDGE_SLOPE * (d - foot / 2.0)
+    k = 6.0  # smooth crest: blend into the flat top over about 2k / slope metres
+    blend = max(k - abs(r - cap), 0.0) / k
+    return min(r, cap) - blend * blend * k / 4.0
 
 
 def build_bridges(mesh, P, bridges, drivable, land, R, info):
@@ -596,14 +783,67 @@ def build_bridges(mesh, P, bridges, drivable, land, R, info):
             if nd < dist.get(m, 1e18):
                 dist[m] = nd
                 heapq.heappush(pq, (nd, m))
-    height = {n: min(comp[n][1], BRIDGE_SLOPE * dist.get(n, 1e9)) + DECK_LIFT for n in adj}
+    height = {n: deck_height(dist.get(n, 1e9), comp[n][1]) for n in adj}
+    # Round off crests where climbs from two ends meet, and any other kinks: relax each
+    # node towards its neighbours (nodes are ~5 m apart). Ends on the ground stay put.
+    free = [n for n in adj if n not in ground_nodes and len(adj[n]) > 0]
+    for _ in range(150):
+        new = {}
+        for n in free:
+            nb = adj[n]
+            new[n] = 0.5 * height[n] + 0.5 * sum(height[m] for m, _ in nb) / len(nb)
+        height.update(new)
+    height = {n: v + DECK_LIFT for n, v in height.items()}
 
+    if os.environ.get("BRIDGE_DEBUG"):
+        dump = [{"name": h["tags"].get("name"), "hw": h["tags"].get("highway"), "w": road_width(h["tags"]),
+                 "pts": [[pos[n][0], -pos[n][1], height[n]] for n in h["nodes"]]} for h in bridges]
+        json.dump(dump, open(os.environ["BRIDGE_DEBUG"], "w"))
     thick = 1.1
+
+    def miter(nid, prev, nxt, w):
+        """Offset from the centreline to the deck's left edge at a node. Both deck pieces
+        meeting here use the same edge points, so the deck is one gap-free strip."""
+        x, y = pos[nid]
+        normals = []
+        for a, b in ((prev, nid), (nid, nxt)):
+            if a is None or b is None:
+                continue
+            (ax, ay), (bx, by) = pos[a], pos[b]
+            L = math.hypot(bx - ax, by - ay)
+            if L > 0.01:
+                normals.append((-(by - ay) / L, (bx - ax) / L))
+        if not normals:
+            return (0.0, w / 2)
+        mx = sum(n[0] for n in normals)
+        my = sum(n[1] for n in normals)
+        L = math.hypot(mx, my) or 1.0
+        mx, my = mx / L, my / L
+        scale = 1.0 / max(0.6, mx * normals[0][0] + my * normals[0][1])
+        return (mx * w / 2 * scale, my * w / 2 * scale)
+
     done_nodes = set()
     for h in bridges:
         ids = h["nodes"]
         w = road_width(h["tags"])
-        for a, b in zip(ids[:-1], ids[1:]):
+        # Edge offsets per node. Where exactly two pieces of the same width meet (even
+        # from two different ways), use both neighbours so their edges match exactly.
+        offs = []
+        for k, nid in enumerate(ids):
+            prev = ids[k - 1] if k > 0 else None
+            nxt = ids[k + 1] if k < len(ids) - 1 else None
+            if len(adj[nid]) == 2:
+                others = [m for m, _ in adj[nid]]
+                if all(width_of.get((nid, m)) == w for m in others):
+                    if prev is None:
+                        prev = next(m for m in others if m != nxt)
+                    elif nxt is None:
+                        nxt = next(m for m in others if m != prev)
+            offs.append(miter(nid, prev, nxt, w))
+        run = 0.0
+        next_pier = 30.0
+        for k in range(len(ids) - 1):
+            a, b = ids[k], ids[k + 1]
             (x0, y0), (x1, y1) = pos[a], pos[b]
             if not (P.box.contains(Point(x0, y0)) or P.box.contains(Point(x1, y1))):
                 continue
@@ -612,16 +852,21 @@ def build_bridges(mesh, P, bridges, drivable, land, R, info):
             L = math.hypot(dx, dy)
             if L < 0.1:
                 continue
-            nx, ny = -dy / L * w / 2, dx / L * w / 2
+            (ox0, oy0), (ox1, oy1) = offs[k], offs[k + 1]
             # Deck: top, both sides, underside.
-            tl0, tr0 = g3(x0 + nx, y0 + ny, h0), g3(x0 - nx, y0 - ny, h0)
-            tl1, tr1 = g3(x1 + nx, y1 + ny, h1), g3(x1 - nx, y1 - ny, h1)
-            bl0, br0 = g3(x0 + nx, y0 + ny, h0 - thick), g3(x0 - nx, y0 - ny, h0 - thick)
-            bl1, br1 = g3(x1 + nx, y1 + ny, h1 - thick), g3(x1 - nx, y1 - ny, h1 - thick)
-            left = (nx / (w / 2), 0.0, -ny / (w / 2))
+            tl0, tr0 = g3(x0 + ox0, y0 + oy0, h0), g3(x0 - ox0, y0 - oy0, h0)
+            tl1, tr1 = g3(x1 + ox1, y1 + oy1, h1), g3(x1 - ox1, y1 - oy1, h1)
+            bl0, br0 = g3(x0 + ox0, y0 + oy0, h0 - thick), g3(x0 - ox0, y0 - oy0, h0 - thick)
+            bl1, br1 = g3(x1 + ox1, y1 + oy1, h1 - thick), g3(x1 - ox1, y1 - oy1, h1 - thick)
+            left = (-dy / L, 0.0, -dx / L)
             right = (-left[0], 0.0, -left[2])
             quad_auto(mesh, "bridge", "asphalt", tr0, tr1, tl1, tl0, (0.0, 1.0, 0.0))
             quad_auto(mesh, "world", "collision", tr0, tr1, tl1, tl0, (0.0, 1.0, 0.0), chunk=(0, 0))
+            if L > 0:
+                BRIDGE_SAMPLES.append(((x0 + x1) / 2, (y0 + y1) / 2, (h0 + h1) / 2, dx / L, dy / L, w))
+            if min(h0, h1) > 2.0:
+                DECKS.append((Polygon([(x0 + ox0, y0 + oy0), (x1 + ox1, y1 + oy1),
+                                       (x1 - ox1, y1 - oy1), (x0 - ox0, y0 - oy0)]).buffer(0), min(h0, h1) - thick))
             quad_auto(mesh, "bridge", "bridge_concrete", tl0, tl1, bl1, bl0, left)
             quad_auto(mesh, "bridge", "bridge_concrete", tr0, tr1, br1, br0, right)
             quad_auto(mesh, "bridge", "bridge_concrete", bl0, bl1, br1, br0, (0.0, -1.0, 0.0))
@@ -631,30 +876,39 @@ def build_bridges(mesh, P, bridges, drivable, land, R, info):
                 # Railings so you don't fly off into False Creek too easily.
                 for side, out in ((1, left), (-1, right)):
                     for inset, face in ((0.0, out), (0.3, (-out[0], 0.0, -out[2]))):
-                        k = side * (1.0 - inset / (w / 2))
-                        p0 = (x0 + nx * k, y0 + ny * k)
-                        p1 = (x1 + nx * k, y1 + ny * k)
+                        f = side * (1.0 - inset / (w / 2))
+                        p0 = (x0 + ox0 * f, y0 + oy0 * f)
+                        p1 = (x1 + ox1 * f, y1 + oy1 * f)
                         corners = (g3(*p0, h0), g3(*p1, h1), g3(*p1, h1 + 1.1), g3(*p0, h0 + 1.1))
                         quad_auto(mesh, "bridge", "railing", *corners, face)
                         quad_auto(mesh, "world", "collision", *corners, face, chunk=(0, 0))
-            # Piers every ~45 m, except where they'd stand in a road below.
-            n_piers = int(L // 45)
-            for k in range(1, n_piers + 1):
-                t = k / (n_piers + 1)
+            # Piers every ~45 m along the bridge, except where they'd stand in a road below.
+            while run + L >= next_pier:
+                t = (next_pier - run) / L
+                next_pier += 45.0
                 px, py = x0 + dx * t, y0 + dy * t
                 ph = h0 + (h1 - h0) * t - thick
                 if ph < 3.0 or R.contains(Point(px, py)):
                     continue
                 pier_box(mesh, px, py, min(w * 0.7, 6.0), 2.0, -SEAWALL_DEPTH, ph, dx / L, dy / L)
+            run += L
         for nid in ids:
-            if nid in done_nodes or len(adj[nid]) < 2:
+            if nid in done_nodes:
                 continue
             done_nodes.add(nid)
-            # Fill the gap where two deck pieces meet at an angle.
+            deg = len(adj[nid])
+            if deg == 2 and all(width_of.get((nid, m)) == w for m, _ in adj[nid]):
+                continue  # the strip is continuous here
+            if deg < 2:
+                continue
+            # Junctions (and width changes): a flat patch just below the sloping deck
+            # fills the gap between the pieces without ever sticking up as a bump.
             x, y = pos[nid]
+            slope = max(abs(height[m] - height[nid]) / max(L, 0.1) for m, L in adj[nid])
             cap = Point(x, y).buffer(w / 2, quad_segs=4)
-            flat_polygon(mesh, "bridge", "asphalt", cap, height[nid] - 0.03)
-            flat_polygon(mesh, "world", "collision", cap, height[nid] - 0.03, chunk=(0, 0))
+            top = height[nid] - 0.03 - slope * w / 2
+            flat_polygon(mesh, "bridge", "asphalt", cap, top)
+            flat_polygon(mesh, "world", "collision", cap, top, chunk=(0, 0))
     # Burrard Bridge's art-deco towers sit at the middle of the main span.
     for h in bridges:
         if h["tags"].get("name") == "Burrard Street Bridge":
@@ -845,9 +1099,20 @@ def build_buildings(mesh, P, raw, land, heritage_pts, info, shop_zone):
         name = t.get("name") or ""
         if name.startswith("Tower ") and math.dist((c.x, c.y), senakw_pt) < 300:
             # Senakw: the Squamish Nation towers at the south end of the Burrard Bridge.
+            # The game models these itself (scripts/landmarks.gd _senakw_tower), with
+            # their faceted glass, orange balconies and trigons, from this footprint.
             h, _ = building_height(t, poly.area, True)
-            extrude(mesh, poly, 0.0, h, "condo_senakw", "roof", rooftop=True)
-            info["landmarks"].append({"key": "senakw_tower", "name": name, "pos": [c.x, -c.y], "height": h})
+            try:
+                levels = int(float(t.get("building:levels", "0")))
+            except ValueError:
+                levels = 0
+            fp = polygons(poly)[0]
+            info["landmarks"].append({
+                "key": "senakw_tower", "name": name, "pos": [c.x, -c.y], "height": h,
+                "levels": levels or round(h / 3.0),
+                "footprint": [[x, -y] for x, y in orient(fp, 1.0).exterior.coords][:-1],
+            })
+            hidden.append(poly)
             count += 1
             continue
         if inside_parts:
@@ -894,9 +1159,44 @@ def build_buildings(mesh, P, raw, land, heritage_pts, info, shop_zone):
     print("  buildings drawn:", count)
 
 
+# Bridge deck pieces [(x, y, height, dir x, dir y, width)], for map viewpoints.
+BRIDGE_SAMPLES = []
+# Bridge deck footprints [(polygon, lowest deck height)], filled by build_bridges, so
+# buildings under a bridge (pump stations, sheds) stop below the deck.
+DECKS = []
+_deck_tree = None
+
+
+def under_deck_limit(poly):
+    """Highest a building under a bridge may reach, or None if it isn't under one."""
+    global _deck_tree
+    if not DECKS:
+        return None
+    if _deck_tree is None:
+        _deck_tree = STRtree([d for d, _ in DECKS])
+    lim = None
+    for j in _deck_tree.query(poly):
+        d, low = DECKS[j]
+        overlap = d.intersection(poly).area
+        if overlap > 0.25 * poly.area or overlap > 40.0:
+            lim = low if lim is None else min(lim, low)
+    return None if lim is None else lim - 1.6
+
+
+# Every extruded building [(polygon, base, top)], for sight lines (compute_views).
+BUILT = []
+
+
 def extrude(mesh, poly, base, top, wall_mat, roof_mat, shops=False, rooftop=False):
+    lim = under_deck_limit(poly)
+    if lim is not None and top > lim:
+        if lim - base < 2.5:
+            return  # no room under the deck: leave it out rather than block the road
+        top = lim
+        rooftop = False
     if top - base < 0.5:
         return
+    BUILT.append((poly, base, top))
     for p in polygons(poly):
         p = orient(p, 1.0)
         c = p.centroid

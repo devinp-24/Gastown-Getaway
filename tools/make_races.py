@@ -1,7 +1,8 @@
 """Builds races/blitz.json: the Blitz races, with every checkpoint snapped onto a real road.
 
 For each race, checkpoints are named by landmark key (from map/vancouver.json) or by
-OpenStreetMap place name. Each one is moved to the nearest drivable road node. Then the
+OpenStreetMap place name. Each one is moved to the nearest node of a proper street at
+ground level with open space around it (see CHECKPOINT_ROADS and CLEARANCE). Then the
 shortest road route between consecutive checkpoints is measured to set a fair time limit.
 
 Usage:  python3 tools/make_races.py build/osm_raw.pkl map/vancouver.json races/blitz.json
@@ -14,7 +15,18 @@ import pickle
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
-from build_city import DRIVABLE_FOR_RACES, Proj  # noqa: E402
+from build_city import DRIVABLE_FOR_RACES, ROAD_WIDTH, Proj  # noqa: E402
+from shapely.geometry import Point, Polygon  # noqa: E402
+from shapely.strtree import STRtree  # noqa: E402
+
+# Checkpoints and starts only go on real streets at ground level: never a service lane,
+# alley, parking aisle or ramp (they run under buildings and between walls).
+CHECKPOINT_ROADS = {"trunk", "primary", "secondary", "tertiary", "residential",
+                    "unclassified", "living_street"}
+# Metres of open space a checkpoint needs beyond the drawn road edge.
+CLEARANCE = 1.5
+# Landmarks that stand on or over the road (metres to keep checkpoints away from them).
+KEEP_OUT = {"millennium_gate": 18.0, "burrard_tower": 12.0, "steam_clock": 6.0}
 
 # Average speed (m/s) a decent driver manages through the city, and extra seconds.
 # Later races ask for more pace.
@@ -93,6 +105,8 @@ def main(raw_path, map_json, out_path):
 
     # Road graph in game coordinates (x, z).
     pos, adj, names, bridge_nodes = {}, {}, {}, set()
+    gate_ok = {}  # node -> half width of the widest proper street through it (ground level)
+    blocked = set()  # nodes on a ramp, bridge, covered or raised road: no gates there
     for h in raw["highways"]:
         t = h["tags"]
         if t.get("highway") not in DRIVABLE_FOR_RACES or t.get("tunnel") == "yes":
@@ -105,6 +119,13 @@ def main(raw_path, map_json, out_path):
                 pos[nid] = (x, -y)
         if t.get("bridge") and t.get("bridge") != "no":
             bridge_nodes.update(ids)
+        raised = (t.get("bridge", "no") != "no" or t.get("covered", "no") != "no"
+                  or t.get("layer", "0") not in ("0", "") or t.get("indoor") == "yes")
+        if raised:
+            blocked.update(ids)
+        elif t["highway"] in CHECKPOINT_ROADS:
+            for nid in ids:
+                gate_ok[nid] = max(gate_ok.get(nid, 0.0), ROAD_WIDTH[t["highway"]] * 0.5)
         for a, b in zip(ids[:-1], ids[1:]):
             if a not in pos or b not in pos:
                 continue
@@ -130,9 +151,40 @@ def main(raw_path, map_json, out_path):
             best = members
     network = set(best)
 
+    # Buildings, to keep checkpoints out of alleys and away from walls.
+    blds = []
+    for ar in raw["areas"]:
+        if ar["kind"] != "building" or ar["tags"].get("building") in ("roof", "carport"):
+            continue
+        for o, _ in ar["polys"]:
+            if len(o) >= 4:
+                pg = Polygon([(x, -y) for x, y in P.pts(o)]).buffer(0)
+                if not pg.is_empty:
+                    blds.append(pg)
+    bld_tree = STRtree(blds)
+
+    keep_out = [(lm["pos"], KEEP_OUT[lm["key"]]) for lm in info["landmarks"] if lm["key"] in KEEP_OUT]
+
+    def roomy(n):
+        half = gate_ok.get(n)
+        if half is None or n in blocked:
+            return False
+        if any(math.dist(pos[n], c) < r for c, r in keep_out):
+            return False
+        p = Point(pos[n])
+        need = half + CLEARANCE
+        return not any(blds[j].distance(p) < need for j in bld_tree.query(p.buffer(need)))
+
+    gate_nodes = {n for n in network if roomy(n)}
+    print(f"  {len(gate_nodes)} of {len(network)} road nodes can hold a checkpoint")
+
     def nearest(x, z, pool=None):
-        pool = pool or network
-        return min((n for n in pool if n in network), key=lambda n: (pos[n][0] - x) ** 2 + (pos[n][1] - z) ** 2)
+        """Candidate checkpoint nodes: every allowed node within 60 m of the closest one.
+        The race picks among them by how sensible they are to drive to (see pick)."""
+        pool = (pool or network) & gate_nodes
+        d = {n: math.dist(pos[n], (x, z)) for n in pool}
+        best = min(d.values())
+        return [n for n in pool if d[n] <= best + 60.0], (x, z)
 
     def landmark(key):
         for lm in info["landmarks"]:
@@ -155,7 +207,7 @@ def main(raw_path, map_json, out_path):
             # Middle of the street (for a bridge: the middle of the span).
             cx = sum(pos[n][0] for n in street) / len(street)
             cz = sum(pos[n][1] for n in street) / len(street)
-            return nearest(cx, cz, street), label
+            return ([min(street, key=lambda n: (pos[n][0] - cx) ** 2 + (pos[n][1] - cz) ** 2)], (cx, cz)), label
         if kind == "poi":
             for t, lon, lat in raw["pois"]:
                 if t.get("name") == key:
@@ -170,6 +222,28 @@ def main(raw_path, map_json, out_path):
                     x, y = P.xy(lon, lat)
                     return nearest(x, -y, pool), label
         raise KeyError(spec)
+
+    def road_dist(a):
+        dist = {a: 0.0}
+        pq = [(0.0, a)]
+        while pq:
+            d, n = heapq.heappop(pq)
+            if d > dist[n]:
+                continue
+            for m, L in adj[n]:
+                nd = d + L
+                if nd < dist.get(m, 1e18):
+                    dist[m] = nd
+                    heapq.heappush(pq, (nd, m))
+        return dist
+
+    def pick(found, prev):
+        """Closest to the place, but not one that needs a long detour to reach."""
+        cands, target = found
+        if prev is None or len(cands) == 1:
+            return min(cands, key=lambda n: math.dist(pos[n], target))
+        dist = road_dist(prev)
+        return min(cands, key=lambda n: math.dist(pos[n], target) + 0.2 * dist.get(n, 1e9))
 
     def route(a, b):
         dist, prev = {a: 0.0}, {}
@@ -202,14 +276,15 @@ def main(raw_path, map_json, out_path):
     for r in RACES:
         if r["start"] == "spawn":
             sx, sz = info["spawn"]["pos"]
-            start = nearest(sx, sz)
+            start = pick(nearest(sx, sz), None)
         else:
-            start, _ = resolve(r["start"])
+            found, _ = resolve(r["start"])
+            start = pick(found, None)
         nodes = [start]
         labels = []
         for spec in r["checkpoints"]:
-            n, label = resolve(spec)
-            nodes.append(n)
+            found, label = resolve(spec)
+            nodes.append(pick(found, nodes[-1]))
             labels.append(label)
         total = 0.0
         cps = []

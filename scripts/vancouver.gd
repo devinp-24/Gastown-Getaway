@@ -253,7 +253,8 @@ func map_points() -> Array:
 		var k: String = lm["key"]
 		if names.has(k) and not seen.has(k):
 			seen[k] = true
-			out.append([names[k], Vector3(lm["pos"][0], 0, lm["pos"][1])])
+			# [name, position, viewpoint for map travel (from tools/build_city.py)]
+			out.append([names[k], Vector3(lm["pos"][0], 0, lm["pos"][1]), lm.get("view", {})])
 	return out
 
 

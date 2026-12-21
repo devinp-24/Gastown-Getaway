@@ -186,6 +186,30 @@ def siding():
     return alb, emi
 
 
+def senakw(name, band_px, lit_ratio):
+    """Senakw's glass: deep blue reflective panels (about 1.2 m wide) with dark mullions,
+    a sky-glow gradient in each floor, and an orange slab edge (band_px tall) per floor."""
+    glass = np.array((0.16, 0.24, 0.42))
+    alb = canvas(glass)
+    emi = canvas((0, 0, 0))
+    orange = np.array((0.80, 0.36, 0.18))
+    grad = np.linspace(1.25, 0.8, CELL)[:, None, None]
+    for fy in range(N):
+        y0 = fy * CELL
+        alb[y0:y0 + CELL] = glass * grad * rng.uniform(0.9, 1.1)
+        for bx in range(N):
+            x0 = bx * CELL
+            for k in range(3):
+                rect(alb, x0 + k * 21, y0, 2, CELL, (0.07, 0.08, 0.11))
+            if rng.random() < lit_ratio:
+                k = int(rng.integers(0, 3))
+                rect(emi, x0 + k * 21 + 2, y0 + band_px, 19, CELL - band_px, lit_color())
+        rect(alb, 0, y0, N * CELL, band_px, orange * rng.uniform(0.92, 1.05))
+        rect(alb, 0, y0 + band_px, N * CELL, 2, (0.07, 0.08, 0.11))
+    noise(alb, 0.01)
+    return alb, emi
+
+
 def main(out):
     os.makedirs(out, exist_ok=True)
     sets = {
@@ -201,6 +225,9 @@ def main(out):
         "storefront": storefront(),
         "arches": arches(),
         "siding": siding(),
+        # Added last so the textures above keep their random patterns.
+        "senakw": senakw("senakw", 5, 0.35),
+        "senakw_band": senakw("senakw_band", 22, 0.3),
     }
     for name, (alb, emi) in sets.items():
         save(alb, os.path.join(out, f"{name}.png"))

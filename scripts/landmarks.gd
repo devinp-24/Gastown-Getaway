@@ -10,6 +10,8 @@ var _own := {}
 ## Neon signs: [Label3D, base colour] so they can glow brighter at night.
 var _neon_signs: Array = []
 var _night_lights: Array[StandardMaterial3D] = []
+## Window glass whose night maps light up after dark.
+var _window_mats: Array[StandardMaterial3D] = []
 
 const NEON := [Color(1.0, 0.15, 0.35), Color(0.2, 0.9, 1.0), Color(1.0, 0.85, 0.2),
 		Color(0.4, 1.0, 0.35), Color(0.85, 0.3, 1.0), Color(1.0, 0.5, 0.1)]
@@ -24,6 +26,8 @@ func set_night(amount: float) -> void:
 		l.modulate.a = 1.0
 	for m in _night_lights:
 		m.emission_energy_multiplier = 0.4 + amount * 2.5
+	for m in _window_mats:
+		m.emission_energy_multiplier = amount * 1.1
 
 
 func build(landmarks: Array, materials: Dictionary) -> void:
@@ -503,21 +507,314 @@ func _strip_banner(n: Node3D, lm: Dictionary) -> void:
 
 # --- Senakw ----------------------------------------------------------------------------
 
-## Senakw's towers come from the map; add a glowing crown and the name sign at the base.
+## Senakw (Phase 1): three faceted glass towers with sloped sides, orange slab edges,
+## clusters of rounded orange (and some grey) balconies, and Y-shaped "trigon" branches.
+## Built from each tower's real footprint, height and floor count.
 func _senakw_tower(n: Node3D, lm: Dictionary) -> void:
-	var h: float = lm.get("height", 80.0)
-	var glow := _mat("senakw_crown", Color(0.85, 0.92, 1.0), 0.4)
-	if not _night_lights.has(glow):
-		glow.emission_enabled = true
-		glow.emission = Color(0.75, 0.88, 1.0)
-		glow.emission_energy_multiplier = 0.4
-		_night_lights.append(glow)
-	_cyl(n, Vector3(0, h + 1.5, 0), 6.0, 3.0, glow)
-	if _own.has("senakw_sign"):
+	var fp: Array = lm.get("footprint", [])
+	if fp.size() < 3:
 		return
-	_own["senakw_sign"] = true
-	var l := _neon_label(n, "SENAKW", Vector3(0, h + 8.0, 0), 0.0, Color(0.85, 0.95, 1.0), 900)
-	l.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	var h: float = lm.get("height", 80.0)
+	var levels := maxi(int(lm.get("levels", roundi(h / 3.0))), 4)
+	var floor_h := h / float(levels)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(str(lm.get("name", "senakw")))
+	var centre := Vector2(lm["pos"][0], lm["pos"][1])
+	var base := PackedVector2Array()
+	for q in fp:
+		base.append(Vector2(q[0], q[1]) - centre)
+	var oct := _chamfer(base, 3.5)
+	var m := oct.size()
+
+	# Three rings (ground, a kink part-way up, roof). Some corners are pulled in at the
+	# bottom and others at the top, so the faces slope and fold like the real towers.
+	var ring_y := [0.0, h * rng.randf_range(0.35, 0.6), h]
+	var rings: Array[PackedVector2Array] = []
+	var start_bottom := rng.randi_range(0, m - 1)
+	var start_top := (start_bottom + m / 2 + rng.randi_range(-1, 1)) % m
+	for r in 3:
+		var ring := PackedVector2Array()
+		for i in m:
+			var pull := 0.0
+			if r == 0 and (i - start_bottom + m) % m < 3:
+				pull = rng.randf_range(0.12, 0.2)
+			elif r == 2 and (i - start_top + m) % m < 4:
+				pull = rng.randf_range(0.14, 0.24)
+			ring.append(oct[i] * (1.0 - pull))
+		rings.append(ring)
+
+	# Glass skin. One long face has the wide orange bands.
+	var plain := SurfaceTool.new()
+	var band := SurfaceTool.new()
+	for st in [plain, band]:
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var band_edge := _longest_edge(oct)
+	var faces := PackedVector3Array()
+	var perim := 0.0
+	for i in m:
+		var j := (i + 1) % m
+		var st: SurfaceTool = band if i == band_edge else plain
+		for r in 2:
+			var y0: float = ring_y[r]
+			var y1: float = ring_y[r + 1]
+			var a0 := Vector3(rings[r][i].x, y0, rings[r][i].y)
+			var b0 := Vector3(rings[r][j].x, y0, rings[r][j].y)
+			var a1 := Vector3(rings[r + 1][i].x, y1, rings[r + 1][i].y)
+			var b1 := Vector3(rings[r + 1][j].x, y1, rings[r + 1][j].y)
+			var out := Vector3(a0.x + b0.x, 0, a0.z + b0.z)
+			var uv := func(p: Vector3, along: float) -> Vector2:
+				return Vector2((perim + along) / (3.6 * 8.0), -p.y / (floor_h * 8.0))
+			var la0 := 0.0
+			var lb0 := Vector2(b0.x - a0.x, b0.z - a0.z).length()
+			var lb1 := Vector2(b1.x - a1.x, b1.z - a1.z).length()
+			_face(st, [a0, b0, b1], [uv.call(a0, la0), uv.call(b0, lb0), uv.call(b1, lb1)], out, faces)
+			_face(st, [a0, b1, a1], [uv.call(a0, la0), uv.call(b1, lb1), uv.call(a1, 0.0)], out, faces)
+		perim += oct[i].distance_to(oct[j])
+	var body := ArrayMesh.new()
+	plain.commit(body)
+	band.commit(body)
+	var mi := MeshInstance3D.new()
+	mi.mesh = body
+	mi.set_surface_override_material(0, _senakw_glass("senakw"))
+	mi.set_surface_override_material(1, _senakw_glass("senakw_band"))
+	n.add_child(mi)
+
+	# Roof, with planting like the real rooftops.
+	var top: PackedVector2Array = rings[2]
+	var roof := SurfaceTool.new()
+	roof.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in m:
+		var a := Vector3(top[i].x, h, top[i].y)
+		var b := Vector3(top[(i + 1) % m].x, h, top[(i + 1) % m].y)
+		_face(roof, [Vector3(0, h, 0), a, b], [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO], UP, faces)
+	var roof_mi := MeshInstance3D.new()
+	roof_mi.mesh = roof.commit()
+	roof_mi.material_override = _mat("senakw_roof", Color(0.32, 0.33, 0.34), 0.9)
+	n.add_child(roof_mi)
+	var green := _mat("senakw_green", Color(0.25, 0.42, 0.2), 0.9)
+	for k in 5:
+		var p := top[rng.randi_range(0, m - 1)] * rng.randf_range(0.2, 0.6)
+		_cyl(n, Vector3(p.x, h + 1.2, p.y), rng.randf_range(1.0, 2.0), 2.4, green).cast_shadow = \
+				GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_box(n, Vector3(0, h + 0.6, 0), Vector3(6.0, 1.2, 6.0), _mat("senakw_roof", Color(0.32, 0.33, 0.34), 0.9))
+
+	# The car crashes into the glass.
+	var solid := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var shape := ConcavePolygonShape3D.new()
+	shape.set_faces(faces)
+	cs.shape = shape
+	solid.add_child(cs)
+	n.add_child(solid)
+
+	# Balconies: meandering clusters up each face, denser round the corners.
+	var xforms: Array[Transform3D] = []
+	var colours: Array[Color] = []
+	var noise := FastNoiseLite.new()
+	noise.seed = rng.randi()
+	noise.frequency = 0.055
+	noise.fractal_octaves = 2
+	for f in range(3, levels - 1):
+		var y := f * floor_h
+		var ring := _ring_at(rings, ring_y, y)
+		var u := 0.0
+		for i in m:
+			var a: Vector2 = ring[i]
+			var b: Vector2 = ring[(i + 1) % m]
+			var length := a.distance_to(b)
+			var corner := length < 7.0
+			var slots := maxi(int(floor((length - 0.6) / 5.0)), 1 if length > 4.4 else 0)
+			for k in slots:
+				var t := (k + 0.5) / float(slots)
+				# Squashed vertically, so clusters run up the face in streams.
+				var v := noise.get_noise_2d(u + t * length, y * 0.45)
+				if v > (-0.2 if corner else 0.08):
+					var p := a.lerp(b, t)
+					xforms.append(_wall_xform(a, b, p, y))
+					colours.append(_balcony_colour(rng))
+			u += length
+
+	# Trigons: Y-shaped branches holding balconies at their tips.
+	var trunk_white := _mat("trigon_white", Color(0.9, 0.9, 0.88), 0.5)
+	var trunk_orange := _mat("trigon_orange", Color(0.82, 0.4, 0.2), 0.55)
+	for k in 8:
+		var f := rng.randi_range(6, levels - 8)
+		var y := f * floor_h
+		var ring := _ring_at(rings, ring_y, y)
+		var i := rng.randi_range(0, m - 1)
+		var a: Vector2 = ring[i]
+		var b: Vector2 = ring[(i + 1) % m]
+		if a.distance_to(b) < 14.0:
+			continue
+		var t := rng.randf_range(0.15, 0.45)
+		var flip := 1.0 if rng.randf() < 0.5 else -1.0
+		var holder := Node3D.new()
+		holder.transform = _wall_xform(a, b, a.lerp(b, t), y)
+		n.add_child(holder)
+		var mat: StandardMaterial3D = trunk_white if rng.randf() < 0.55 else trunk_orange
+		_box(holder, Vector3(flip * 2.5, 0, 0.8), Vector3(5.0, 1.2, 1.6), mat)
+		for side in [-1.0, 1.0]:
+			var arm := _box(holder, Vector3(flip * 8.0, side * 2.25, 0.8), Vector3(7.8, 1.1, 1.6), mat)
+			arm.rotation.z = flip * side * 0.644
+			xforms.append(holder.transform * Transform3D(Basis(), Vector3(flip * 11.2, side * 4.5 - 0.35, 0)))
+			colours.append(_balcony_colour(rng))
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = _balcony_mesh()
+	mm.instance_count = xforms.size()
+	for k in xforms.size():
+		mm.set_instance_transform(k, xforms[k])
+		mm.set_instance_color(k, colours[k])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	n.add_child(mmi)
+
+
+func _senakw_glass(tex: String) -> StandardMaterial3D:
+	if _own.has(tex):
+		return _own[tex]
+	var g := StandardMaterial3D.new()
+	g.albedo_texture = load("res://textures/%s.png" % tex)
+	g.metallic = 0.35
+	g.metallic_specular = 0.7
+	g.roughness = 0.22
+	g.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	g.emission_enabled = true
+	g.emission = Color(1, 1, 1)
+	# Multiply, not add: only the lit windows in the night map glow.
+	g.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+	g.emission_texture = load("res://textures/%s_night.png" % tex)
+	g.emission_energy_multiplier = 0.0
+	_own[tex] = g
+	_window_mats.append(g)
+	return g
+
+
+## A rounded "tub" balcony: slab plus solid railing, 4.2 m wide and 1.8 m deep, its back
+## at z = 0 against the wall. White, so each instance's colour tints it.
+func _balcony_mesh() -> ArrayMesh:
+	if _own.has("balcony_mesh"):
+		return _own["balcony_mesh"]
+	var outline := PackedVector2Array([Vector2(-2.1, 0.0), Vector2(2.1, 0.0)])
+	for c in [[Vector2(1.4, 1.1), 0.0], [Vector2(-1.4, 1.1), PI * 0.5]]:
+		for k in 4:
+			var ang: float = c[1] + k * PI / 6.0
+			outline.append(c[0] + Vector2(cos(ang), sin(ang)) * 0.7)
+	outline.append(Vector2(-2.1, 1.1))
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sink := PackedVector3Array()
+	var mid := Vector3(0, 0, 0.9)
+	var cnt := outline.size()
+	for i in cnt:
+		var a := outline[i]
+		var b := outline[(i + 1) % cnt]
+		for y in [0.0, 0.25]:
+			var nrm := UP if y > 0.0 else -UP
+			_face(st, [mid + Vector3(0, y, 0), Vector3(a.x, y, a.y), Vector3(b.x, y, b.y)],
+					[Vector2.ZERO, Vector2.ZERO, Vector2.ZERO], nrm, sink, Color(1, 1, 1))
+		if i == 0:
+			continue  # the back edge is against the wall
+		var out := Vector3((a.x + b.x) * 0.5, 0, (a.y + b.y) * 0.5 - 0.9)
+		var shade := Color(0.86, 0.86, 0.86)
+		for side in [1.0, -1.0]:
+			var inset := 0.0 if side > 0.0 else 0.08
+			var ai := Vector3(a.x, 0, a.y) - out.normalized() * inset
+			var bi := Vector3(b.x, 0, b.y) - out.normalized() * inset
+			var lo := 0.0 if side > 0.0 else 0.25
+			_face(st, [ai + UP * lo, bi + UP * lo, bi + UP * 1.2], [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO],
+					out * side, sink, shade)
+			_face(st, [ai + UP * lo, bi + UP * 1.2, ai + UP * 1.2], [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO],
+					out * side, sink, shade)
+	var mesh := st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 0.6
+	mesh.surface_set_material(0, mat)
+	_own["balcony_mesh"] = mesh
+	return mesh
+
+
+func _balcony_colour(rng: RandomNumberGenerator) -> Color:
+	if rng.randf() < 0.16:
+		var g := rng.randf_range(0.66, 0.76)
+		return Color(g, g, g * 0.98)
+	return Color(0.84, 0.4, 0.2) * rng.randf_range(0.9, 1.08)
+
+
+## A transform on a facade: x along the wall (a to b), z out from the building.
+func _wall_xform(a: Vector2, b: Vector2, p: Vector2, y: float) -> Transform3D:
+	var along := Vector3(b.x - a.x, 0, b.y - a.y).normalized()
+	var out := Vector3(-along.z, 0, along.x)
+	if out.dot(Vector3(p.x, 0, p.y)) < 0.0:
+		out = -out
+	var x := UP.cross(out)
+	return Transform3D(Basis(x, UP, out), Vector3(p.x, y, p.y) + out * 0.05)
+
+
+## The tower's outline at height y (between the stored rings).
+func _ring_at(rings: Array[PackedVector2Array], ys: Array, y: float) -> PackedVector2Array:
+	var r := 0 if y < ys[1] else 1
+	var t: float = clampf((y - ys[r]) / (ys[r + 1] - ys[r]), 0.0, 1.0)
+	var out := PackedVector2Array()
+	for i in rings[r].size():
+		out.append(rings[r][i].lerp(rings[r + 1][i], t))
+	return out
+
+
+## Cuts each corner of a polygon, turning a box footprint into an eight-sided one.
+func _chamfer(poly: PackedVector2Array, cut: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var cnt := poly.size()
+	for i in cnt:
+		var v := poly[i]
+		var prev := poly[(i - 1 + cnt) % cnt]
+		var next := poly[(i + 1) % cnt]
+		var c := minf(cut, minf(v.distance_to(prev), v.distance_to(next)) * 0.25)
+		out.append(v + (prev - v).normalized() * c)
+		out.append(v + (next - v).normalized() * c)
+	return out
+
+
+func _longest_edge(poly: PackedVector2Array) -> int:
+	var best := 0
+	for i in poly.size():
+		if poly[i].distance_to(poly[(i + 1) % poly.size()]) > poly[best].distance_to(poly[(best + 1) % poly.size()]):
+			best = i
+	return best
+
+
+## One triangle facing `out` (Godot's front faces wind clockwise), with a flat normal.
+## Also appends it to `sink` (for collision).
+func _face(st: SurfaceTool, pts: Array, uvs: Array, out: Vector3, sink: PackedVector3Array,
+		colour := Color(1, 1, 1)) -> void:
+	var a: Vector3 = pts[0]
+	var b: Vector3 = pts[1]
+	var c: Vector3 = pts[2]
+	var ua: Vector2 = uvs[0]
+	var ub: Vector2 = uvs[1]
+	var uc: Vector2 = uvs[2]
+	var nrm := (b - a).cross(c - a)
+	if nrm.length_squared() < 1e-8:
+		return
+	if nrm.dot(out) > 0.0:
+		var tmp := b
+		b = c
+		c = tmp
+		var tu := ub
+		ub = uc
+		uc = tu
+		nrm = -nrm
+	nrm = -nrm.normalized()
+	for k in 3:
+		st.set_normal(nrm)
+		st.set_color(colour)
+		st.set_uv([ua, ub, uc][k])
+		st.add_vertex([a, b, c][k])
+	sink.append_array(PackedVector3Array([a, b, c]))
 
 
 # --- Helpers -----------------------------------------------------------------------------

@@ -2,7 +2,7 @@ extends CanvasLayer
 ## Full-screen city map (M / D-pad down). Shows landmarks and neighbourhoods;
 ## click a landmark to drive straight there.
 
-signal travel(pos: Vector3)
+signal travel(pos: Vector3, view: Dictionary)
 
 const MAP_PIXELS := 1024
 
@@ -71,16 +71,16 @@ func _refresh() -> void:
 		btn.add_theme_color_override("font_hover_color", Color(1, 1, 1))
 		btn.add_theme_color_override("font_outline_color", Color(0, 0, 0))
 		btn.add_theme_constant_override("outline_size", 5)
-		btn.pressed.connect(_go.bind(pt[1]))
+		btn.pressed.connect(_go.bind(pt[1], pt[2]))
 		_place(btn, pt[1])
 	var p: Vector3 = car.model.global_position
 	_marker.position = _to_map(p)
 	_marker.rotation = -car.heading
 
 
-func _go(pos: Vector3) -> void:
+func _go(pos: Vector3, view: Dictionary) -> void:
 	toggle()
-	travel.emit(pos)
+	travel.emit(pos, view)
 
 
 func _place(c: Control, world: Vector3) -> void:
