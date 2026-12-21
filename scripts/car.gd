@@ -41,6 +41,10 @@ var _light_materials: Array[StandardMaterial3D] = []
 var _headlights: Array[SpotLight3D] = []
 var _headlights_on := false
 var _spawn := Transform3D.IDENTITY
+## Police cars: siren and flashers (toggled with the horn button).
+var siren_on := false
+var _flashers: Array = []  # [material, light, phase offset]
+var _flash_t := 0.0
 ## Optional: func(pos: Vector3, heading: float) -> {pos, heading} giving the
 ## nearest point on a road. Set by the city so resets land you on a street.
 var road_finder: Callable
@@ -74,6 +78,7 @@ func spawn(at: Transform3D, new_stats: CarStats) -> void:
 
 func set_stats(new_stats: CarStats) -> void:
 	stats = new_stats
+	siren_on = false
 	var sphere := SphereShape3D.new()
 	sphere.radius = stats.ball_radius
 	_shape.shape = sphere
@@ -440,35 +445,69 @@ func _build_custom_model() -> void:
 		var aabb := inst.global_transform.affine_inverse() * m.global_transform * m.get_aabb()
 		box = aabb if first else box.merge(aabb)
 		first = false
+		# Wheels keep their own colours and never glow (some models reuse the light
+		# material for shiny rims).
+		var is_wheel := _wheel_key(String(m.name)) != "" or _wheel_key(String(m.get_parent().name)) != ""
+		var recolored := false
 		for i in m.mesh.get_surface_count():
 			var mat := m.get_active_material(i)
-			if mat == null:
+			if mat == null or is_wheel:
 				continue
 			var nm := mat.resource_name.to_lower()
+			var vertex_coloured := _has_vertex_colours(m.mesh, i)
 			if nm.begins_with("paint"):
 				# Glossy, not metallic: with no reflections to show, metallic paint only
 				# mirrors the sky and turns a white car blue-grey in the shade.
 				var p := (mat.duplicate() as StandardMaterial3D)
-				if paint_override.a > 0.0:
-					p.albedo_color = paint_override
-				elif s.recolor_paint:
-					p.albedo_color = s.body_color
+				var want := paint_override if paint_override.a > 0.0 else (s.body_color if s.recolor_paint else Color(0, 0, 0, 0))
+				if want.a > 0.0:
+					if vertex_coloured:
+						# Repaint by shade: the main colour becomes the new paint, darker
+						# tones (two-tone panels, accents) become darker shades of it.
+						if not recolored:
+							m.mesh = (m.mesh as ArrayMesh).duplicate()
+							recolored = true
+						_repaint_surface(m.mesh as ArrayMesh, i, want)
+						p.albedo_color = Color(1, 1, 1)
+					else:
+						p.albedo_color = want
+				p.vertex_color_use_as_albedo = vertex_coloured
 				p.metallic = 0.0
 				p.roughness = clampf(p.roughness, 0.3, 0.5)
 				p.metallic_specular = 0.6
 				m.set_surface_override_material(i, p)
 			elif nm.begins_with("lights_front") or nm.begins_with("lights_rear"):
 				var l := (mat.duplicate() as StandardMaterial3D)
+				if vertex_coloured and l.albedo_color.v > 0.95 and l.albedo_color.s < 0.05:
+					# The colours are in the vertices (white headlights, red tail lights, an
+					# orange destination sign): show them at full brightness.
+					l.vertex_color_use_as_albedo = true
+					l.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+					m.set_surface_override_material(i, l)
+					continue
+				var glow := l.albedo_color
+				if l.emission_enabled and l.emission.v > 0.05:
+					glow = l.emission
+				elif glow.s < 0.05 and nm.begins_with("lights_rear"):
+					glow = Color(1.0, 0.06, 0.05)
 				l.emission_enabled = true
-				l.emission = l.albedo_color
+				l.emission = glow
 				l.emission_energy_multiplier = 3.0 if _headlights_on else 1.2
 				m.set_surface_override_material(i, l)
 				_light_materials.append(l)
 	if not first:
 		_half_length = box.size.z * 0.5
+	if s.emergency_lights:
+		_build_flashers(inst)
+	if s.door_text != "":
+		_build_door_text(inst, s.door_text)
 	# Wheels: move each into a steer pivot + spinner so they turn and roll.
 	for key in ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"]:
-		var w := inst.find_child(key, true, false) as Node3D
+		var w: Node3D = null
+		for n in inst.find_children("*", "Node3D", true, false):
+			if _wheel_key(String(n.name)) == key:
+				w = n
+				break
 		if w == null:
 			continue
 		var steer_pivot := Node3D.new()
@@ -496,6 +535,148 @@ func _build_custom_model() -> void:
 		spot.visible = _headlights_on
 		_body_pivot.add_child(spot)
 		_headlights.append(spot)
+
+
+## Red and blue flashers over the light bar: the highest part of the roof.
+func _build_flashers(inst: Node3D) -> void:
+	_flashers.clear()
+	var top := -INF
+	var pts: Array[Vector3] = []
+	for mi in inst.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if _wheel_key(String(m.name)) != "":
+			continue
+		var xf := inst.global_transform.affine_inverse() * m.global_transform
+		for si in m.mesh.get_surface_count():
+			for v in m.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]:
+				var w: Vector3 = xf * v
+				pts.append(w)
+				top = maxf(top, w.y)
+	var bar := AABB()
+	var first := true
+	for w in pts:
+		if w.y > top - 0.07:
+			bar = AABB(w, Vector3.ZERO) if first else bar.expand(w)
+			first = false
+	if first:
+		return
+	var half := maxf(bar.size.x * 0.5, 0.3)
+	for side in [-1.0, 1.0]:
+		var colour := Color(1.0, 0.08, 0.06) if side < 0.0 else Color(0.1, 0.3, 1.0)
+		var lens := MeshInstance3D.new()
+		var b := BoxMesh.new()
+		b.size = Vector3(half * 0.92, 0.09, maxf(bar.size.z * 0.8, 0.18))
+		lens.mesh = b
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = colour.darkened(0.7)
+		lens.material_override = mat
+		lens.position = Vector3(bar.get_center().x + side * half * 0.5, top - 0.03, bar.get_center().z)
+		_body_pivot.add_child(lens)
+		var light := OmniLight3D.new()
+		light.light_color = colour
+		light.omni_range = 18.0
+		light.light_energy = 0.0
+		light.position = lens.position + Vector3.UP * 0.4
+		_body_pivot.add_child(light)
+		_flashers.append([mat, light, 0.0 if side < 0.0 else 0.5, colour])
+
+
+## Lettering on both front-to-rear door panels, just off the body's side surface.
+func _build_door_text(inst: Node3D, text: String) -> void:
+	var side_x := 0.0
+	var top := 0.0
+	for mi in inst.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if _wheel_key(String(m.name)) != "":
+			continue
+		var xf := inst.global_transform.affine_inverse() * m.global_transform
+		for si in m.mesh.get_surface_count():
+			for v in m.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]:
+				var w: Vector3 = xf * v
+				top = maxf(top, w.y)
+				if w.y > 0.5 and w.y < 0.72 and absf(w.z) < 0.9:
+					side_x = maxf(side_x, absf(w.x))
+	for side in [-1.0, 1.0]:
+		var l := Label3D.new()
+		l.text = text
+		l.font = UiKit.BOLD
+		l.font_size = 96
+		l.outline_size = 0
+		l.pixel_size = 1.25 / (UiKit.BOLD.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 96).x)
+		l.modulate = Color(0.04, 0.06, 0.14)
+		l.shaded = true
+		l.double_sided = false
+		l.position = Vector3(side * (side_x + 0.012), top * 0.38, 0.1)
+		l.rotation.y = side * PI * 0.5
+		_body_pivot.add_child(l)
+
+
+func toggle_siren() -> void:
+	siren_on = not siren_on and not _flashers.is_empty()
+	if not siren_on:
+		for f in _flashers:
+			(f[0] as StandardMaterial3D).albedo_color = (f[3] as Color).darkened(0.7)
+			(f[1] as OmniLight3D).light_energy = 0.0
+
+
+func _process(delta: float) -> void:
+	if not siren_on or _flashers.is_empty():
+		return
+	# Alternate red and blue, each with a quick double flash.
+	_flash_t = fmod(_flash_t + delta, 0.6)
+	for f in _flashers:
+		var t := fmod(_flash_t / 0.6 + float(f[2]), 1.0)
+		var on := t < 0.18 or (t > 0.25 and t < 0.43)
+		(f[0] as StandardMaterial3D).albedo_color = (f[3] as Color) * (3.0 if on else 0.3) if on else (f[3] as Color).darkened(0.7)
+		(f[1] as OmniLight3D).light_energy = 5.0 if on else 0.0
+
+
+## "wheel_fl", "wheel_fl_Urus", "wheel_fl.001"... -> "wheel_fl" (or "" if not a wheel).
+static func _wheel_key(node_name: String) -> String:
+	for key in ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"]:
+		if node_name.begins_with(key):
+			return key
+	return ""
+
+
+static func _has_vertex_colours(mesh: Mesh, surface: int) -> bool:
+	return (mesh.surface_get_format(surface) & Mesh.ARRAY_FORMAT_COLOR) != 0
+
+
+## Recolours one surface's vertex colours to `paint`, keeping each vertex's shade
+## relative to the surface's main colour (the brightest colour that covers a good part).
+static func _repaint_surface(mesh: ArrayMesh, surface: int, paint: Color) -> void:
+	var arrays := mesh.surface_get_arrays(surface)
+	var cols: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	if cols.is_empty():
+		return
+	var counts := {}
+	for c in cols:
+		var k := Color(snappedf(c.r, 0.02), snappedf(c.g, 0.02), snappedf(c.b, 0.02))
+		counts[k] = int(counts.get(k, 0)) + 1
+	var main := 0.0
+	for k in counts:
+		if counts[k] >= cols.size() * 0.15:
+			main = maxf(main, (k as Color).get_luminance())
+	main = maxf(main, 0.05)
+	for j in cols.size():
+		var shade := clampf(cols[j].get_luminance() / main, 0.12, 1.25)
+		cols[j] = Color(paint.r * shade, paint.g * shade, paint.b * shade, cols[j].a)
+	arrays[Mesh.ARRAY_COLOR] = cols
+	var mats: Array[Material] = []
+	var arrs: Array = []
+	for k in mesh.get_surface_count():
+		mats.append(mesh.surface_get_material(k))
+		arrs.append(arrays if k == surface else mesh.surface_get_arrays(k))
+	var names: Array[String] = []
+	for k in mesh.get_surface_count():
+		names.append(mesh.surface_get_name(k))
+	mesh.clear_surfaces()
+	for k in arrs.size():
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrs[k])
+		mesh.surface_set_material(k, mats[k])
+		mesh.surface_set_name(k, names[k])
 
 
 func _box(parent: Node3D, pos: Vector3, size: Vector3, mat: Material) -> void:

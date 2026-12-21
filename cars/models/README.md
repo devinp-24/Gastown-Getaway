@@ -20,3 +20,22 @@ Drop a `.glb` here and point a car's `.tres` file at it (`model = ExtResource(..
   older laptops.
 - The collision body is still the invisible sphere, so set the `.tres` `ball_radius` and
   `wheelbase` to roughly match the model.
+
+## Before adding a model: clean it
+
+Run every new model through the cleaner, then copy the result here:
+
+```
+godot --headless --script tools/clean_model.gd -- MyCar.glb cars/models/mycar.glb
+```
+
+It keeps only the vehicle (Blender files often carry other models along), strips the
+suffixes Blender adds to names (`wheel_fl.Urus` becomes `wheel_fl`), and removes lettering
+and badges, since the game has no real brand names or logos: text turned into a mesh,
+stacked decal emblems, and small parts on the centreline of the nose and tail. Name the
+file after the kind of vehicle (`suv.glb`), not the real model, and give the car a made-up
+`display_name`.
+
+Colours can be vertex colours (what most Blender scripts produce) or material colours;
+both work, and the paint picker recolours either. A police car can set
+`emergency_lights = true` (flashers, horn button works the siren) and `door_text`.

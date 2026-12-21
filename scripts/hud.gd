@@ -7,10 +7,10 @@ const HELP := """Accelerate:  W / Up
 Brake, reverse:  S / Down
 Steer:  A, D / Left, Right
 Handbrake slide:  Space
-Horn:  H
+Horn (siren in the Cruiser):  H
 Reset car:  R
 Camera:  C
-Change car:  Tab or 1-4
+Change car:  Tab or 1-6
 City map:  M
 Time of day:  T
 Show/hide help:  F1

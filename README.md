@@ -4,8 +4,9 @@ A free-roam arcade city racer set in Vancouver, inspired by **Midtown Madness** 
 Built with Godot 4.8, runs on macOS (Intel and Apple Silicon) and Windows.
 
 **Status:** Milestone 3 is done (Blitz races through real downtown Vancouver, built from
-OpenStreetMap), plus the menus: title screen, race setup, and a vehicle showroom with a
-rotating car. Next up is traffic. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
+OpenStreetMap), plus the menus (title screen, race setup, a vehicle showroom with a
+rotating car) and six cars: sedan, police car, SUV, supercar, hypercar and city bus.
+Next up is traffic. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
 
 ![Gastown Getaway: Science World](docs/screenshot.png)
 ![Gastown Getaway: downtown from above](docs/aerial.png)
@@ -46,10 +47,10 @@ the windows, shopfronts, street lamps and Granville's neon light up.
 | Brake / reverse | S / Down | X or Left trigger |
 | Steer | A, D / Left, Right | Left stick or D-pad |
 | Handbrake (slide) | Space | B |
-| Horn | H | Left stick click |
+| Horn (siren in the police car) | H | Left stick click |
 | Reset car upright | R | Y |
 | Change camera | C | Back / View |
-| Change car | Tab or 1-4 | Right bumper |
+| Change car | Tab or 1-6 | Right bumper |
 | City map (click a place to go there) | M | D-pad down |
 | Time of day | T | D-pad up |
 | Show / hide help | F1 | |
@@ -82,7 +83,8 @@ docs/DESIGN.md   Midtown Madness feature checklist and roadmap
 map/             generated Vancouver city (see map/README.md)
 textures/        building facade textures + night window maps (tools/make_textures.py)
 fonts/           Permanent Marker and Barlow Condensed (open licences, see fonts/README.md)
-tools/           OpenStreetMap to Godot map importer and texture generator (Python)
+tools/           OpenStreetMap to Godot map importer and texture generator (Python),
+                 and clean_model.gd (prepares a car .glb: see cars/models/README.md)
 scenes/          main.tscn (the game), car.tscn
 scripts/
   main.gd          wires everything together, car switching, pause, test hooks
@@ -103,7 +105,7 @@ scripts/
   sfx.gd           synthesised race sounds
   chase_camera.gd  near, far and hood cameras
   hud.gd           speedometer, minimap, help, pause screen
-  engine_audio.gd  synthesised engine and horn
+  engine_audio.gd  synthesised engine, horn and police siren
   game_input.gd    keyboard and gamepad bindings
 ```
 

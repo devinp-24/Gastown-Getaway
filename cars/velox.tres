@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="CarStats" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/car_stats.gd" id="1_stats"]
+[ext_resource type="PackedScene" path="res://cars/models/hypercar.glb" id="2_model"]
+
+[resource]
+script = ExtResource("1_stats")
+display_name = "Velox"
+description = "The fastest thing in Vancouver. Brutal acceleration and a top speed nothing else can touch. It's heavy, so brake early."
+top_speed_mph = 215.0
+acceleration = 21.0
+brake_strength = 31.0
+reverse_speed_mph = 24.0
+steer_rate = 2.3
+grip = 7.4
+handbrake_grip = 0.9
+ball_radius = 0.6
+mass = 1995.0
+model = ExtResource("2_model")
+recolor_paint = false
+body_size = Vector3(2.04, 0.75, 4.54)
+cabin_size = Vector3(0, 0, 0)
+cabin_offset_z = 0.0
+ground_clearance = 0.1
+wheel_radius = 0.35
+wheel_width = 0.32
+wheelbase = 2.71
+body_color = Color(0, 0.34, 0.92, 1)
+camera_scale = 1.05
+engine_pitch = 0.9
+gears = 7

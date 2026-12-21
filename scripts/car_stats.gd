@@ -48,6 +48,10 @@ extends Resource
 @export var body_color := Color(0.8, 0.1, 0.1)
 @export var trim_color := Color(0.12, 0.12, 0.14)
 
+## Police car: red and blue flashers on the roof, and the horn button works the siren.
+@export var emergency_lights := false
+## Lettering the game adds down both sides (e.g. "POLICE"), in its own font.
+@export var door_text := ""
 @export_group("Feel")
 ## Multiplies the chase camera distance. Big vehicles need more.
 @export var camera_scale := 1.0

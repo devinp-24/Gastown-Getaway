@@ -1,0 +1,33 @@
+[gd_resource type="Resource" script_class="CarStats" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/car_stats.gd" id="1_stats"]
+[ext_resource type="PackedScene" path="res://cars/models/police.glb" id="2_model"]
+
+[resource]
+script = ExtResource("1_stats")
+display_name = "Cruiser"
+description = "Police pursuit sedan with a big V8. Quick, tough and planted. Press H for lights and siren."
+top_speed_mph = 135.0
+acceleration = 12.5
+brake_strength = 25.0
+reverse_speed_mph = 26.0
+steer_rate = 2.35
+grip = 6.5
+handbrake_grip = 0.85
+ball_radius = 0.62
+mass = 1950.0
+model = ExtResource("2_model")
+recolor_paint = false
+body_size = Vector3(1.9, 0.9, 5.2)
+cabin_size = Vector3(0, 0, 0)
+cabin_offset_z = 0.0
+ground_clearance = 0.15
+wheel_radius = 0.364
+wheel_width = 0.27
+wheelbase = 3.05
+body_color = Color(0.02, 0.02, 0.03, 1)
+emergency_lights = true
+door_text = "POLICE"
+camera_scale = 1.1
+engine_pitch = 0.8
+gears = 8

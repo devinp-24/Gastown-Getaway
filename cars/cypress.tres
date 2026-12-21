@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="CarStats" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/car_stats.gd" id="1_stats"]
+[ext_resource type="PackedScene" path="res://cars/models/suv.glb" id="2_model"]
+
+[resource]
+script = ExtResource("1_stats")
+display_name = "Cypress"
+description = "Big luxury SUV with a twin-turbo V8. Huge shove and all-wheel-drive grip, but you feel the weight in the corners."
+top_speed_mph = 152.0
+acceleration = 14.5
+brake_strength = 25.0
+reverse_speed_mph = 26.0
+steer_rate = 2.25
+grip = 6.6
+handbrake_grip = 1.0
+ball_radius = 0.65
+mass = 2200.0
+model = ExtResource("2_model")
+recolor_paint = false
+body_size = Vector3(2.0, 1.1, 4.8)
+cabin_size = Vector3(0, 0, 0)
+cabin_offset_z = 0.0
+ground_clearance = 0.25
+wheel_radius = 0.37
+wheel_width = 0.28
+wheelbase = 2.8
+body_color = Color(1, 0.52, 0, 1)
+camera_scale = 1.15
+engine_pitch = 0.85
+gears = 8

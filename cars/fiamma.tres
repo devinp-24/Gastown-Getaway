@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="CarStats" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/car_stats.gd" id="1_stats"]
+[ext_resource type="PackedScene" path="res://cars/models/supercar.glb" id="2_model"]
+
+[resource]
+script = ExtResource("1_stats")
+display_name = "Fiamma"
+description = "Mid-engined supercar. Razor-sharp turn-in and serious pace, and it'll bite if you're careless with the handbrake."
+top_speed_mph = 175.0
+acceleration = 18.5
+brake_strength = 29.0
+reverse_speed_mph = 24.0
+steer_rate = 2.6
+grip = 7.2
+handbrake_grip = 0.75
+ball_radius = 0.58
+mass = 1470.0
+model = ExtResource("2_model")
+recolor_paint = false
+body_size = Vector3(1.96, 0.75, 4.57)
+cabin_size = Vector3(0, 0, 0)
+cabin_offset_z = 0.0
+ground_clearance = 0.12
+wheel_radius = 0.34
+wheel_width = 0.3
+wheelbase = 2.6
+body_color = Color(0.68, 0, 0.01, 1)
+camera_scale = 1.0
+engine_pitch = 1.3
+gears = 8

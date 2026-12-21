@@ -35,9 +35,13 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 - [x] Several cars with very different handling, from a compact to a city bus. *(3 so far)*
 - [x] Custom `.glb` car models: see `cars/models/README.md`.
 - [ ] 10 total: 5 to start with and 5 to unlock (for example, by finishing top 3 in two races).
-- [ ] Planned roster, all fictional: Bubble (compact), Stallion GT (muscle), Metro Bus,
-      Cruiser (police car), Roadster (convertible sports car), Haulmaster (pickup),
-      Long Hauler (semi tractor), Monarch (luxury coupe), Cab (taxi), Panther (exotic).
+- [x] Roster so far, all with made-up names (models made by Dev, cleaned with
+      `tools/clean_model.gd`): Cascade (sedan, the default), Cruiser (police pursuit car:
+      flashers, and the horn button works the siren, like the original's cop car),
+      Cypress (luxury SUV), Fiamma (mid-engined supercar), Velox (hypercar, the fastest),
+      Metro Bus. Performance is scaled from real-world figures; the autotest drag-races
+      them to keep the order (bus < Cascade < Cruiser < Cypress < Fiamma < Velox).
+- [ ] More to unlock later.
 - [ ] Damage: smoke as it builds up, then the car is disabled. That fails a Blitz or Checkpoint
       race. In Circuit or Cruise, the car is restored after a short delay.
 

@@ -8,6 +8,8 @@ const CAR_SCENE := preload("res://scenes/car.tscn")
 const SPIN := 0.42  # radians a second
 
 var angle := 0.6
+## Turn by itself (off for screenshots from a set angle).
+var spin := true
 var accent := UiKit.GREEN
 var _viewport: SubViewport
 var _stage: Node3D
@@ -130,6 +132,8 @@ func show_car(stats: CarStats, paint := Color(0, 0, 0, 0)) -> void:
 	_viewport.add_child(_car)
 	_car.spawn(Transform3D(Basis(Vector3.UP, angle), Vector3(0, 0.12, 0)), stats)
 	_car.set_headlights(true)
+	if stats.emergency_lights:
+		_car.toggle_siren()  # flashers on show (silent: no engine sound here)
 	_frame()
 
 
@@ -166,7 +170,7 @@ func _process(delta: float) -> void:
 	if absf(stick) > 0.2:
 		angle += stick * delta * 2.5
 		_idle = 0.0
-	elif not _dragging:
+	elif not _dragging and spin:
 		_idle += delta
 		# Ease back into turning on its own after you let go.
 		angle += SPIN * delta * clampf((_idle - 1.2) / 1.0, 0.0, 1.0)

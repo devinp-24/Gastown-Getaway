@@ -482,7 +482,7 @@ func _controls() -> void:
 	for h in ["", "KEYBOARD", "GAMEPAD"]:
 		grid.add_child(UiKit.label(h, 19, UiKit.YELLOW, UiKit.BOLD))
 	for a in [["accelerate", "Accelerate"], ["brake", "Brake / reverse"], ["steer_left", "Steer left"],
-			["steer_right", "Steer right"], ["handbrake", "Handbrake"], ["horn", "Horn"],
+			["steer_right", "Steer right"], ["handbrake", "Handbrake"], ["horn", "Horn / siren"],
 			["reset_car", "Reset car"], ["camera", "Change camera"], ["next_car", "Next car (Cruise)"],
 			["time_of_day", "Time of day"], ["map", "City map"], ["pause", "Pause"], ["toggle_help", "Help"]]:
 		var keys: Array[String] = []

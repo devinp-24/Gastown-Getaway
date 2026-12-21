@@ -13,14 +13,18 @@ extends Node3D
 ##     --cam=X,Y,Z,LX,LY,LZ  free camera at X,Y,Z looking at LX,LY,LZ
 ##     --map              ...with the city map open
 ##     --race=N           ...a few seconds into Blitz race N
+##     --siren            ...with the police car's lights on
 ##     --menu=NAME        ...with a menu open: title, main, races, vehicles, controls,
 ##                        options, records (the front end), or pause
 
+## The roster, slowest to fastest after the default; the bus last. Keys 1-6 in Cruise.
 const CARS: Array[CarStats] = [
 	preload("res://cars/cascade.tres"),
-	preload("res://cars/stallion_gt.tres"),
+	preload("res://cars/cruiser.tres"),
+	preload("res://cars/cypress.tres"),
+	preload("res://cars/fiamma.tres"),
+	preload("res://cars/velox.tres"),
 	preload("res://cars/metro_bus.tres"),
-	preload("res://cars/bubble.tres"),
 ]
 const MPH := 2.23694
 
@@ -318,9 +322,15 @@ func _autotest() -> void:
 		select_car(i)
 		car.respawn()
 		await get_tree().create_timer(0.3).timeout
-		await _hold("accelerate", 2.5)
-		_log("car %s" % CARS[i].display_name)
-		_check(absf(car.speed) * MPH > CARS[i].top_speed_mph * 0.25, "%s too slow" % CARS[i].display_name)
+		# Peak speed: the quickest cars reach the Steam Clock inside 2.5 s.
+		var peak := 0.0
+		Input.action_press("accelerate")
+		for f in 150:
+			await get_tree().physics_frame
+			peak = maxf(peak, absf(car.speed) * MPH)
+		Input.action_release("accelerate")
+		_log("car %s (peak %.0f mph)" % [CARS[i].display_name, peak])
+		_check(peak > CARS[i].top_speed_mph * 0.25, "%s too slow" % CARS[i].display_name)
 	select_car(1)
 
 	# Drive up the Burrard Bridge from one end.
@@ -371,6 +381,7 @@ func _autotest() -> void:
 
 	await _bounce_test()
 	await _bridge_test()
+	await _performance_test()
 	await _menu_test()
 
 	print("AUTOTEST ", "PASSED" if _ok else "FAILED")
@@ -543,6 +554,52 @@ func _profile_test() -> void:
 		print(line)
 
 
+## Drag race: every car from a standstill down the longest straight street for 4 s.
+## The roster must finish in order (bus, then each faster car), as their stats say.
+func _performance_test() -> void:
+	var best: Array = []
+	for st in city._data["streets"]:
+		var pts: Array = st["pts"]
+		for k in pts.size() - 1:
+			var a := Vector2(pts[k][0], pts[k][1])
+			var b := Vector2(pts[k + 1][0], pts[k + 1][1])
+			if city.bounds.grow(-30.0).has_point(a) and city.bounds.grow(-30.0).has_point(b) \
+					and (best.is_empty() or a.distance_to(b) > best[0]):
+				best = [a.distance_to(b), a, b, st["name"]]
+	var a: Vector2 = best[1]
+	var b: Vector2 = best[2]
+	var d := (b - a).normalized()
+	var order := [5, 0, 1, 2, 3, 4]  # slowest to fastest: bus, Cascade, Cruiser, Cypress, Fiamma, Velox
+	var results := {}
+	for i in CARS.size():
+		select_car(i)
+		car._teleport(car._surface_below(Vector3(a.x, 40.0, a.y) + Vector3(d.x, 0, d.y) * 5.0), atan2(-d.x, -d.y))
+		await get_tree().create_timer(0.3).timeout
+		var start: Vector3 = car.ball.global_position
+		await _hold("accelerate", 4.0)
+		results[i] = [absf(car.speed) * MPH, Vector2(car.ball.global_position.x - start.x, car.ball.global_position.z - start.z).length()]
+		print("  drag race %-10s %5.1f mph after 4 s, %5.1f m  (top %3.0f mph)" % [
+			CARS[i].display_name, results[i][0], results[i][1], CARS[i].top_speed_mph])
+		Input.action_release("accelerate")
+	for k in order.size() - 1:
+		var slow: int = order[k]
+		var fast: int = order[k + 1]
+		_check(results[fast][1] > results[slow][1], "%s should out-drag %s" % [CARS[fast].display_name, CARS[slow].display_name])
+		_check(CARS[fast].top_speed_mph > CARS[slow].top_speed_mph, "%s should have a higher top speed than %s" % [
+			CARS[fast].display_name, CARS[slow].display_name])
+	select_car(0)
+	# The police car's siren and flashers.
+	select_car(1)
+	await get_tree().physics_frame
+	_check(not car._flashers.is_empty(), "the Cruiser has no flashers")
+	car.toggle_siren()
+	await get_tree().create_timer(0.7).timeout
+	_check(car.siren_on, "the siren did not switch on")
+	car.toggle_siren()
+	select_car(0)
+	_log("drag race on %s" % best[3])
+
+
 ## The front end: title, main menu, races, the vehicle showroom, Go Drive!, pause back
 ## to the menus, and a night cruise from a chosen start.
 func _menu_test() -> void:
@@ -580,7 +637,7 @@ func _menu_test() -> void:
 		await get_tree().create_timer(2.5).timeout
 		_check(room.angle > a0 + 0.2, "showroom car is not turning")
 		var sel: Array[Node] = front_end._layer.find_children("*", "MenuSelector", true, false)
-		(sel[0] as MenuSelector).step(1)  # vehicle: Stallion GT
+		(sel[0] as MenuSelector).step(1)  # vehicle: the second car
 		(sel[1] as MenuSelector).step(4)  # colour: English Bay Blue
 		await get_tree().process_frame
 		_check(room.car().stats == CARS[1], "showroom did not switch cars")
@@ -591,7 +648,7 @@ func _menu_test() -> void:
 	_check(cam.current and hud.visible and car.model.visible, "game view not back after Go Drive!")
 	_check(blitz.in_race() and int(blitz.race["index"]) == 0, "Go Drive! did not start Blitz race 1")
 	_check(car.stats == CARS[1] and car.paint_override == front_end.PAINTS[4][1], "the chosen car or colour was not used")
-	_log("menus: started Blitz race 1 in a blue Stallion GT")
+	_log("menus: started Blitz race 1 in a blue %s" % CARS[1].display_name)
 	menu.main_menu_pressed.emit()
 	await get_tree().create_timer(0.3).timeout
 	_check(front_end.is_open() and front_end.screen == "main" and get_tree().paused, "Main menu from pause did not open the menus")
@@ -697,7 +754,9 @@ func _bridge_test() -> void:
 				var vy: float = car.ball.linear_velocity.y
 				var kick := vy - last_vy
 				last_vy = vy
-				if frames > 20 and car.ball.global_position.y > 2.0 and (kick > 0.75 or not car.grounded):
+				# 0.9 m/s in one frame: real deck bumps were 1.5-30; steering on a cambered deck at
+				# 120 mph gives up to ~0.8.
+				if frames > 20 and car.ball.global_position.y > 2.0 and (kick > 0.9 or not car.grounded):
 					jolts += 1
 					if jolts <= 3:
 						var bp: Vector3 = car.ball.global_position
@@ -799,6 +858,15 @@ func _screenshot(path: String) -> void:
 			else:
 				open_front_end(which)
 				await get_tree().create_timer(2.2).timeout
+				for b in OS.get_cmdline_user_args():
+					if b.begins_with("--spin=") and front_end._showroom:
+						# Showroom from a set angle (degrees; 0 = from the front).
+						front_end._showroom.spin = false
+						front_end._showroom.angle = deg_to_rad(float(b.get_slice("=", 1))) + atan2(-0.62, -0.78)
+						await get_tree().create_timer(0.3).timeout
+	if "--siren" in OS.get_cmdline_user_args():
+		car.toggle_siren()
+		await get_tree().create_timer(0.25).timeout
 	if "--map" in OS.get_cmdline_user_args():
 		city_map.toggle()
 		await get_tree().create_timer(0.5).timeout
