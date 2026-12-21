@@ -427,9 +427,15 @@ func _build_custom_model() -> void:
 			if mat == null:
 				continue
 			var nm := mat.resource_name.to_lower()
-			if nm.begins_with("paint") and s.recolor_paint:
+			if nm.begins_with("paint"):
+				# Glossy, not metallic: with no reflections to show, metallic paint only
+				# mirrors the sky and turns a white car blue-grey in the shade.
 				var p := (mat.duplicate() as StandardMaterial3D)
-				p.albedo_color = s.body_color
+				if s.recolor_paint:
+					p.albedo_color = s.body_color
+				p.metallic = 0.0
+				p.roughness = clampf(p.roughness, 0.3, 0.5)
+				p.metallic_specular = 0.6
 				m.set_surface_override_material(i, p)
 			elif nm.begins_with("lights_front") or nm.begins_with("lights_rear"):
 				var l := (mat.duplicate() as StandardMaterial3D)
