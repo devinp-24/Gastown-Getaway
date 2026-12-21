@@ -1,0 +1,564 @@
+[
+ {
+  "id": "gastown_getaway",
+  "name": "Gastown Getaway",
+  "blurb": "Warm up in old Gastown: Gassy Jack, Chinatown's gate, and back to the Steam Clock.",
+  "time_of_day": 0,
+  "start": {
+   "pos": [
+    1052.5,
+    396.0
+   ],
+   "dir": [
+    0.7010744396756765,
+    0.7130880941604876
+   ]
+  },
+  "checkpoints": [
+   {
+    "pos": [
+     1621.4,
+     618.7
+    ],
+    "dir": [
+     0.7869661115539299,
+     0.616996223056258
+    ],
+    "label": "Maple Tree Square",
+    "leg_m": 626,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     1540.4,
+     921.5
+    ],
+    "dir": [
+     0.9680973407937812,
+     0.2505744175848954
+    ],
+    "label": "Chinatown",
+    "leg_m": 665,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     1093.5,
+     510.2
+    ],
+    "dir": [
+     -0.6954841085296554,
+     -0.7185414774268154
+    ],
+    "label": "Harbour Centre",
+    "leg_m": 734,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     1274.6,
+     514.7
+    ],
+    "dir": [
+     0.9601436413205803,
+     0.27950704469057114
+    ],
+    "label": "Steam Clock",
+    "leg_m": 199,
+    "on_bridge": false
+   }
+  ],
+  "route_m": 2225,
+  "time_limit": 195
+ },
+ {
+  "id": "senakw_commute",
+  "name": "Senakw Commute",
+  "blurb": "Sunrise run from Senakw over the Burrard Bridge to the cruise ships at Canada Place.",
+  "time_of_day": 3,
+  "start": {
+   "pos": [
+    -1195.4,
+    1645.5
+   ],
+   "dir": [
+    -0.9974220713834818,
+    0.0717580066409627
+   ]
+  },
+  "checkpoints": [
+   {
+    "pos": [
+     -896.9,
+     1563.4
+    ],
+    "dir": [
+     0.8975338854132415,
+     -0.44094548930112715
+    ],
+    "label": "Burrard Bridge",
+    "leg_m": 1032,
+    "on_bridge": true
+   },
+   {
+    "pos": [
+     361.2,
+     613.5
+    ],
+    "dir": [
+     0.7239816074698951,
+     0.6898192749157612
+    ],
+    "label": "Hotel Vancouver",
+    "leg_m": 1641,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     699.7,
+     194.8
+    ],
+    "dir": [
+     0.7204196231023505,
+     -0.6935384392007895
+    ],
+    "label": "Marine Building",
+    "leg_m": 591,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     1005.2,
+     138.1
+    ],
+    "dir": [
+     0.40967554758147456,
+     -0.9122313005558507
+    ],
+    "label": "Canada Place",
+    "leg_m": 393,
+    "on_bridge": true
+   }
+  ],
+  "route_m": 3657,
+  "time_limit": 260
+ },
+ {
+  "id": "strip_night",
+  "name": "Strip Night",
+  "blurb": "Neon, clubs and theatres: tear down the Granville Strip after dark.",
+  "time_of_day": 2,
+  "start": {
+   "pos": [
+    336.8,
+    721.0
+   ],
+   "dir": [
+    -0.45624746659821064,
+    -0.889852936851205
+   ]
+  },
+  "checkpoints": [
+   {
+    "pos": [
+     600.0,
+     800.6
+    ],
+    "dir": [
+     0.6989495657881083,
+     -0.7151709617179762
+    ],
+    "label": "Granville Strip",
+    "leg_m": 639,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     411.0,
+     990.2
+    ],
+    "dir": [
+     -0.7129356099273078,
+     0.7012295031568322
+    ],
+    "label": "The Orpheon",
+    "leg_m": 268,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -498.2,
+     797.6
+    ],
+    "dir": [
+     -0.6799911531039015,
+     0.7332203159354127
+    ],
+    "label": "Davie Village",
+    "leg_m": 1275,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     582.2,
+     872.2
+    ],
+    "dir": [
+     -0.7240614907948968,
+     -0.6897354257596687
+    ],
+    "label": "Vancouver House",
+    "leg_m": 1541,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     331.2,
+     997.4
+    ],
+    "dir": [
+     -0.7068716064638926,
+     0.7073418777190814
+    ],
+    "label": "The Roxie",
+    "leg_m": 380,
+    "on_bridge": false
+   }
+  ],
+  "route_m": 4102,
+  "time_limit": 310
+ },
+ {
+  "id": "seawall_sprint",
+  "name": "Seawall Sprint",
+  "blurb": "A lap of Stanley Park: the totems, Prospect Point, the beaches, then English Bay.",
+  "time_of_day": 0,
+  "start": {
+   "pos": [
+    142.8,
+    -104.3
+   ],
+   "dir": [
+    0.7025509543400468,
+    0.7116334425502286
+   ]
+  },
+  "checkpoints": [
+   {
+    "pos": [
+     403.7,
+     -1180.7
+    ],
+    "dir": [
+     -0.9728669697867856,
+     -0.23136520718958117
+    ],
+    "label": "Totem Poles",
+    "leg_m": 3054,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -272.5,
+     -1526.4
+    ],
+    "dir": [
+     -0.9327262250921315,
+     -0.3605853422220356
+    ],
+    "label": "Lumberman's Arch",
+    "leg_m": 796,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -1208.2,
+     -2588.5
+    ],
+    "dir": [
+     -0.7856825981875875,
+     -0.6186298205754408
+    ],
+    "label": "Prospect Point",
+    "leg_m": 2276,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -2157.1,
+     -1380.4
+    ],
+    "dir": [
+     -0.9821597207047644,
+     0.18804861878019477
+    ],
+    "label": "Third Beach",
+    "leg_m": 1790,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -1609.1,
+     -671.2
+    ],
+    "dir": [
+     0.6620476491983776,
+     0.7494617469830611
+    ],
+    "label": "Second Beach",
+    "leg_m": 1187,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -1182.9,
+     546.3
+    ],
+    "dir": [
+     -0.3452271862556398,
+     0.9385191473113448
+    ],
+    "label": "English Bay",
+    "leg_m": 1490,
+    "on_bridge": false
+   }
+  ],
+  "route_m": 10593,
+  "time_limit": 640
+ },
+ {
+  "id": "bridge_run",
+  "name": "Bridge Run",
+  "blurb": "Sunset over False Creek: take the Cambie, Granville and Burrard bridges in one go.",
+  "time_of_day": 1,
+  "start": {
+   "pos": [
+    1013.9,
+    1263.7
+   ],
+   "dir": [
+    -0.7245133768167984,
+    -0.689260739353055
+   ]
+  },
+  "checkpoints": [
+   {
+    "pos": [
+     837.1,
+     2032.5
+    ],
+    "dir": [
+     -0.02679286401048798,
+     0.9996410067809921
+    ],
+    "label": "Cambie Bridge",
+    "leg_m": 1073,
+    "on_bridge": true
+   },
+   {
+    "pos": [
+     759.0,
+     2527.1
+    ],
+    "dir": [
+     -0.8581783040111985,
+     0.5133517298348794
+    ],
+    "label": "Olympic Village",
+    "leg_m": 528,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -556.1,
+     2013.4
+    ],
+    "dir": [
+     0.7497509810376481,
+     0.6617200816305064
+    ],
+    "label": "Granville Island",
+    "leg_m": 2129,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -806.7,
+     2158.4
+    ],
+    "dir": [
+     0.5244001522985093,
+     -0.8514719491969774
+    ],
+    "label": "Granville Bridge",
+    "leg_m": 1243,
+    "on_bridge": true
+   },
+   {
+    "pos": [
+     -1195.4,
+     1645.5
+    ],
+    "dir": [
+     0.9974220713834818,
+     -0.0717580066409627
+    ],
+    "label": "Senakw",
+    "leg_m": 1863,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -896.9,
+     1563.4
+    ],
+    "dir": [
+     0.8975338854132415,
+     -0.44094548930112715
+    ],
+    "label": "Burrard Bridge",
+    "leg_m": 1032,
+    "on_bridge": true
+   },
+   {
+    "pos": [
+     -804.3,
+     1151.5
+    ],
+    "dir": [
+     -0.23056533822772576,
+     -0.9730568456199947
+    ],
+    "label": "Sunset Beach",
+    "leg_m": 1170,
+    "on_bridge": false
+   }
+  ],
+  "route_m": 9039,
+  "time_limit": 515
+ },
+ {
+  "id": "false_creek_loop",
+  "name": "False Creek Loop",
+  "blurb": "The big one: all the way round False Creek, from Science World and back.",
+  "time_of_day": 0,
+  "start": {
+   "pos": [
+    1775.2,
+    1713.7
+   ],
+   "dir": [
+    -0.058868221658458994,
+    -0.9982657624494444
+   ]
+  },
+  "checkpoints": [
+   {
+    "pos": [
+     1013.9,
+     1263.7
+    ],
+    "dir": [
+     0.7245133768167984,
+     0.689260739353055
+    ],
+    "label": "BC Place",
+    "leg_m": 1443,
+    "on_bridge": true
+   },
+   {
+    "pos": [
+     340.8,
+     1609.3
+    ],
+    "dir": [
+     -0.6990784230416656,
+     0.715045004484038
+    ],
+    "label": "Yaletown",
+    "leg_m": 926,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     27.7,
+     1986.3
+    ],
+    "dir": [
+     0.7194905621741882,
+     0.6945022180974446
+    ],
+    "label": "David Lam Park",
+    "leg_m": 682,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -804.3,
+     1151.5
+    ],
+    "dir": [
+     -0.23056533822772576,
+     -0.9730568456199947
+    ],
+    "label": "Sunset Beach",
+    "leg_m": 1384,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -896.9,
+     1563.4
+    ],
+    "dir": [
+     -0.8975097929782351,
+     0.4409945254854821
+    ],
+    "label": "Burrard Bridge",
+    "leg_m": 1170,
+    "on_bridge": true
+   },
+   {
+    "pos": [
+     -556.1,
+     2013.4
+    ],
+    "dir": [
+     0.7497509810376481,
+     0.6617200816305064
+    ],
+    "label": "Granville Island",
+    "leg_m": 1764,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     759.0,
+     2527.1
+    ],
+    "dir": [
+     0.8458652586696186,
+     -0.533396629325476
+    ],
+    "label": "Olympic Village",
+    "leg_m": 2129,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     1775.2,
+     1713.7
+    ],
+    "dir": [
+     0.04479194989507287,
+     -0.9989963369425323
+    ],
+    "label": "Science World",
+    "leg_m": 1583,
+    "on_bridge": false
+   }
+  ],
+  "route_m": 11082,
+  "time_limit": 595
+ }
+]

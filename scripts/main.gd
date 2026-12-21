@@ -11,6 +11,8 @@ extends Node3D
 ##     --time=N           ...at a time of day (0 afternoon, 1 sunset, 2 night, 3 sunrise)
 ##     --goto=X,Z[,YAW]   ...on the road nearest this spot
 ##     --map              ...with the city map open
+##     --race=N           ...a few seconds into Blitz race N
+##     --menu=NAME        ...with a menu open (pause, races)
 
 const CARS: Array[CarStats] = [
 	preload("res://cars/bubble.tres"),
@@ -22,6 +24,9 @@ const MPH := 2.23694
 var car_index := 0
 var time_of_day: Node
 var city_map: CanvasLayer
+var blitz: Node3D
+var menu: CanvasLayer
+var sfx: Node
 
 @onready var city: Node3D = $City
 @onready var car: Node3D = $Car
@@ -62,6 +67,26 @@ func _ready() -> void:
 	add_child(city_map)
 	city_map.travel.connect(_travel_to)
 
+	sfx = preload("res://scripts/sfx.gd").new()
+	add_child(sfx)
+	blitz = preload("res://scripts/blitz.gd").new()
+	blitz.name = "Blitz"
+	blitz.car = car
+	blitz.hud = hud
+	blitz.sfx = sfx
+	blitz.time_of_day = time_of_day
+	blitz.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(blitz)
+	blitz.finished.connect(_on_race_finished)
+	menu = preload("res://scripts/menu.gd").new()
+	menu.races = blitz.races
+	add_child(menu)
+	menu.resume_pressed.connect(_resume)
+	menu.race_chosen.connect(_start_race)
+	menu.restart_pressed.connect(func(): _resume(); blitz.restart())
+	menu.leave_race_pressed.connect(func(): _resume(); blitz.stop())
+	menu.quit_pressed.connect(func(): get_tree().quit())
+
 	var args := OS.get_cmdline_user_args()
 	for a in args:
 		if a == "--autotest":
@@ -74,17 +99,46 @@ func _unhandled_input(event: InputEvent) -> void:
 	if city_map and city_map.is_open():
 		return
 	if event.is_action_pressed("pause"):
-		get_tree().paused = not get_tree().paused
-		hud.show_pause(get_tree().paused)
+		if menu.is_open():
+			_resume()
+		else:
+			get_tree().paused = true
+			menu.open_pause(blitz.in_race())
 	elif get_tree().paused:
-		if event is InputEventKey and event.pressed and event.physical_keycode == KEY_Q:
-			get_tree().quit()
+		return
 	elif event.is_action_pressed("next_car"):
 		select_car((car_index + 1) % CARS.size())
 	elif event is InputEventKey and event.pressed and not event.echo:
 		var k: int = event.physical_keycode
 		if k >= KEY_1 and k < KEY_1 + CARS.size():
 			select_car(k - KEY_1)
+
+
+func _resume() -> void:
+	menu.close()
+	get_tree().paused = false
+
+
+func _start_race(i: int) -> void:
+	_resume()
+	blitz.start(i)
+
+
+func _on_race_finished(race: Dictionary, success: bool, seconds: float) -> void:
+	var info := {"race": race, "success": success, "seconds": seconds, "record": false,
+			"best": SaveData.best_time(race["id"]), "unlocked_next": false}
+	if success:
+		info["record"] = SaveData.record_time(race["id"], seconds)
+		info["best"] = SaveData.best_time(race["id"])
+		var before := SaveData.unlocked()
+		SaveData.unlock(int(race["index"]) + 2)
+		info["unlocked_next"] = SaveData.unlocked() > before and int(race["index"]) + 1 < blitz.races.size()
+	# Let the finish sink in, then show the results.
+	await get_tree().create_timer(2.2, false).timeout
+	if blitz.race.get("id", "") != race["id"] or blitz.running:
+		return  # the player already restarted
+	get_tree().paused = true
+	menu.open_results(info)
 
 
 func _on_time_changed(preset: String, night: float) -> void:
@@ -100,7 +154,7 @@ func _travel_to(pos: Vector3) -> void:
 
 
 func select_car(i: int) -> void:
-	if i == car_index:
+	if i == car_index or (blitz and blitz.running):
 		return
 	car_index = i
 	car.swap_stats(CARS[i])
@@ -211,10 +265,70 @@ func _autotest() -> void:
 	_check(car.ball.global_position.distance_to(sw) < 260.0, "map travel did not reach Science World")
 	_check(car.grounded, "not on the ground after map travel")
 
+	await _race_test()
+
 	await _bounce_test()
 
 	print("AUTOTEST ", "PASSED" if _ok else "FAILED")
 	get_tree().quit(0 if _ok else 1)
+
+
+## Blitz: countdown freezes the car, gates count in order, finishing unlocks the
+## next race and saves the time; running out of time fails.
+func _race_test() -> void:
+	SaveData.path = "user://autotest_progress.cfg"
+	SaveData.reset()
+	_check(SaveData.unlocked() == 1, "fresh save should have one race open")
+	_check(blitz.races.size() >= 6, "expected at least 6 Blitz races")
+	var finished := []
+	var on_finish := func(r, ok, t): finished.append([r["id"], ok, t])
+	blitz.finished.connect(on_finish)
+
+	blitz.start(0)
+	Input.action_press("accelerate")
+	await get_tree().create_timer(2.0).timeout
+	_check(absf(car.speed) < 1.0, "car moved during the countdown")
+	await get_tree().create_timer(2.0).timeout
+	Input.action_release("accelerate")
+	_check(blitz.running, "race did not start after the countdown")
+	var cps: Array = blitz.race["checkpoints"]
+	for i in cps.size():
+		var g: Node3D = blitz._gates[i]
+		var d := Vector2(cps[i]["dir"][0], cps[i]["dir"][1])
+		car._teleport(g.position + Vector3.UP * 0.2, atan2(-d.x, -d.y))
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		_check(blitz.next_index == i + 1 or not blitz.running, "checkpoint %d did not register" % (i + 1))
+	_log("Blitz race 1 done")
+	_check(finished.size() == 1 and finished[0][1], "race 1 did not finish successfully")
+	await get_tree().create_timer(2.6).timeout
+	_check(menu.is_open() and get_tree().paused, "results screen did not open")
+	_check(SaveData.unlocked() == 2, "finishing race 1 did not unlock race 2")
+	_check(SaveData.best_time(blitz.races[0]["id"]) > 0.0, "best time not saved")
+	_resume()
+
+	# Out of time.
+	blitz.start(1)
+	await get_tree().create_timer(4.0).timeout
+	blitz.time_left = 0.5
+	await get_tree().create_timer(1.0).timeout
+	_check(finished.size() == 2 and not finished[1][1], "running out of time did not fail the race")
+	await get_tree().create_timer(2.6).timeout
+	_resume()
+	blitz.stop()
+	_check(car.controls_enabled and not blitz.in_race(), "leaving the race did not return to free roam")
+
+	# Every race's gates sit on something solid (road or bridge deck).
+	for r in blitz.races.size():
+		blitz.start(r)
+		for g in blitz._gates:
+			var below: Vector3 = car._surface_below(g.position + Vector3.UP * 2.0)
+			_check(absf(below.y - g.position.y) < 1.5, "%s: gate %s floats or is buried" % [blitz.races[r]["name"], g.name])
+		blitz.stop()
+	blitz.finished.disconnect(on_finish)
+	SaveData.reset()
+	SaveData.path = "user://progress.cfg"
+	time_of_day.apply(0)
 
 
 ## Drive flat out down the longest straight street segments and count bumps:
@@ -290,6 +404,10 @@ func _screenshot(path: String) -> void:
 			cam.view = int(a.get_slice("=", 1))
 		elif a.begins_with("--car="):
 			select_car(int(a.get_slice("=", 1)))
+		elif a.begins_with("--race="):
+			blitz.start(int(a.get_slice("=", 1)))
+			await get_tree().create_timer(4.2).timeout
+			drive = 2.0
 		elif a.begins_with("--time="):
 			time_of_day.apply(int(a.get_slice("=", 1)))
 			hud.toast("")
@@ -324,6 +442,13 @@ func _screenshot(path: String) -> void:
 		cam.look_at(c + car.forward() * 120.0, Vector3.UP)
 		cam.fov = 60.0
 		await get_tree().create_timer(0.3).timeout
+	for a in OS.get_cmdline_user_args():
+		if a == "--menu=races":
+			SaveData.path = "user://screenshot_progress.cfg"
+			SaveData.unlock(3)
+			get_tree().paused = true
+			menu.open_race_select()
+			await get_tree().create_timer(0.3).timeout
 	if "--map" in OS.get_cmdline_user_args():
 		city_map.toggle()
 		await get_tree().create_timer(0.5).timeout

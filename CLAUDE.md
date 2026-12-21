@@ -18,7 +18,10 @@ the content rule.
 - Credit "Map data © OpenStreetMap contributors" anywhere the map is shown or shipped.
 - Landmark models live in `scripts/landmarks.gd`, one `_key()` function per landmark key in
   the JSON. Add a landmark by matching its OSM name in `build_city.py` first.
-- Coordinates: metres, x = east, z = south (north is -Z), y = up.
+- Coordinates: metres, x = east, z = south (north is -Z), y = up, origin fixed at
+  lat 49.289, lon -123.1265 (`ORIGIN` in `build_city.py`), so widening the map moves nothing.
+- Blitz races (`races/blitz.json`) come from `tools/make_races.py`: edit the race list there
+  (checkpoints by landmark key, OSM name or street) and regenerate; never hand-edit the JSON.
 - Facade textures in `textures/` come from `tools/make_textures.py`. Map material names are
   `<texture>_<tint>` (e.g. `condo_teal`), resolved in `vancouver.gd` `_facade()`.
 - Read "Rendering rules learned the hard way" in `docs/DESIGN.md` before touching ground,

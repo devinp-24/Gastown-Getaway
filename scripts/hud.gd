@@ -28,7 +28,14 @@ var _name_timer := 0.0
 var _car_name: Label
 var _mode: Label
 var _help: Label
-var _pause: Control
+var _race_box: VBoxContainer
+var _race_timer: Label
+var _race_info: Label
+var _race_arrow: Polygon2D
+var _race_dist: Label
+var _cp_marker: Polygon2D
+var _race_target := Vector3.ZERO
+var _in_race := false
 var _map_viewport: SubViewport
 var _map_cam: Camera3D
 var _arrow: Polygon2D
@@ -58,8 +65,24 @@ func hide_help() -> void:
 	_help_time = -1.0
 
 
-func show_pause(on: bool) -> void:
-	_pause.visible = on
+## Show the race HUD for a race (or hide it with an empty dictionary).
+func set_race(race: Dictionary) -> void:
+	_in_race = not race.is_empty()
+	_race_box.visible = _in_race
+	_race_arrow.visible = _in_race
+	_cp_marker.visible = _in_race
+	_mode.text = ("BLITZ  ·  " + String(race["name"]).to_upper()) if _in_race else "CRUISE"
+
+
+func update_race(time_left: float, done: int, total: int, label: String, target: Vector3) -> void:
+	_race_timer.text = "%d:%04.1f" % [int(time_left) / 60, fmod(maxf(time_left, 0.0), 60.0)]
+	_race_timer.add_theme_color_override("font_color",
+			Color(1.0, 0.35, 0.3) if time_left < 15.0 else Color(1, 1, 1))
+	if done >= total:
+		_race_info.text = "FINISH"
+	else:
+		_race_info.text = ("FINISH  ·  " if done == total - 1 else "CHECKPOINT %d / %d  ·  " % [done + 1, total]) + label
+	_race_target = target
 
 
 func _process(delta: float) -> void:
@@ -91,6 +114,18 @@ func _process(delta: float) -> void:
 	_car_name.text = car.stats.display_name
 	# Minimap: north-up, centred on the car, redrawn 20 times a second to save GPU.
 	var p: Vector3 = car.model.global_position
+	if _in_race:
+		# Arrow points to the next checkpoint, relative to where the car is facing.
+		var to := _race_target - p
+		var bearing := atan2(-to.x, -to.z)
+		_race_arrow.rotation = -angle_difference(car.heading, bearing)
+		_race_dist.text = "%d m" % roundi(Vector2(to.x, to.z).length())
+		# Checkpoint on the minimap (north-up), pinned to the edge when off the map.
+		var half := MINIMAP_SIZE * 0.5
+		var off := Vector2(to.x, to.z) / _map_cam.size * MINIMAP_SIZE
+		if off.length() > half - 8.0:
+			off = off.normalized() * (half - 8.0)
+		_cp_marker.position = Vector2(half, half) + off
 	_map_cam.global_position = Vector3(p.x, p.y + 400.0, p.z)
 	_arrow.rotation = -car.heading
 	_map_timer -= delta
@@ -137,7 +172,7 @@ func _build() -> void:
 	_toast.set_anchors_preset(Control.PRESET_CENTER)
 	_toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_toast.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_toast.position.y -= 120
+	_toast.position.y -= 40
 	root.add_child(_toast)
 
 	# Current street, bottom centre.
@@ -149,27 +184,43 @@ func _build() -> void:
 	root.add_child(_street)
 
 	_build_minimap(root)
+	_build_race_hud(root)
 
-	# Pause overlay.
-	_pause = ColorRect.new()
-	(_pause as ColorRect).color = Color(0, 0, 0, 0.55)
-	_pause.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_pause.visible = false
-	root.add_child(_pause)
-	var pl := _label("PAUSED\n\nEsc  Resume\nQ  Quit", 36, HORIZONTAL_ALIGNMENT_CENTER)
-	var credit := _label("Map data © OpenStreetMap contributors (ODbL)", 14, HORIZONTAL_ALIGNMENT_CENTER)
-	credit.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	credit.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	credit.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	credit.position.y -= 16
-	_pause.add_child(credit)
-	pl.set_anchors_preset(Control.PRESET_FULL_RECT)
-	pl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_pause.add_child(pl)
+
+const MINIMAP_SIZE := 200.0
+
+
+func _build_race_hud(root: Control) -> void:
+	_race_box = VBoxContainer.new()
+	_race_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_race_box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_race_box.position.y = 52
+	_race_box.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_race_box.visible = false
+	root.add_child(_race_box)
+	_race_timer = _label("0:00.0", 46, HORIZONTAL_ALIGNMENT_CENTER)
+	_race_box.add_child(_race_timer)
+	_race_info = _label("", 20, HORIZONTAL_ALIGNMENT_CENTER)
+	_race_box.add_child(_race_info)
+	# Direction arrow under the timer.
+	var holder := Control.new()
+	holder.custom_minimum_size = Vector2(0, 70)
+	_race_box.add_child(holder)
+	_race_arrow = Polygon2D.new()
+	_race_arrow.polygon = PackedVector2Array([Vector2(0, -26), Vector2(20, 10), Vector2(7, 4),
+			Vector2(7, 24), Vector2(-7, 24), Vector2(-7, 4), Vector2(-20, 10)])
+	_race_arrow.color = Color(1.0, 0.85, 0.15)
+	_race_arrow.position = Vector2(0, 34)
+	_race_arrow.visible = false
+	holder.add_child(_race_arrow)
+	_race_dist = _label("", 16, HORIZONTAL_ALIGNMENT_CENTER)
+	_race_box.add_child(_race_dist)
+	# Keep the arrow centred as the box resizes.
+	holder.resized.connect(func(): _race_arrow.position = Vector2(holder.size.x * 0.5, 34))
 
 
 func _build_minimap(root: Control) -> void:
-	var size := 200
+	var size := int(MINIMAP_SIZE)
 	var frame := PanelContainer.new()
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0, 0, 0, 0.6)
@@ -219,6 +270,11 @@ func _build_minimap(root: Control) -> void:
 	_arrow.color = Color(1.0, 0.2, 0.15)
 	_arrow.position = Vector2(size, size) * 0.5
 	overlay.add_child(_arrow)
+	_cp_marker = Polygon2D.new()
+	_cp_marker.polygon = PackedVector2Array([Vector2(0, -7), Vector2(7, 0), Vector2(0, 7), Vector2(-7, 0)])
+	_cp_marker.color = Color(1.0, 0.85, 0.15)
+	_cp_marker.visible = false
+	overlay.add_child(_cp_marker)
 	var north := _label("N", 14, HORIZONTAL_ALIGNMENT_CENTER)
 	north.position = Vector2(size * 0.5 - 6, 2)
 	overlay.add_child(north)

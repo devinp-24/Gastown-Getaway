@@ -12,7 +12,8 @@ import sys
 import osmium
 
 # Downtown peninsula, Stanley Park, False Creek and its south shore.
-SOUTH, NORTH, WEST, EAST = 49.262, 49.316, -123.158, -123.095
+# West edge reaches past Siwash Rock so all of Stanley Park Drive is on the map.
+SOUTH, NORTH, WEST, EAST = 49.262, 49.317, -123.1655, -123.095
 MARGIN = 0.004  # keep ways that start just outside, so roads reach the edge
 
 DRIVABLE = {

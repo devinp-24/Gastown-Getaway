@@ -33,6 +33,11 @@ var _pitch := 0.0
 var _last_speed := 0.0
 var _wheels: Array = []  # [steer_pivot: Node3D, spin: Node3D, is_front: bool]
 var _body_pivot: Node3D
+## Off during a race countdown and after the finish.
+var controls_enabled := true
+## Half the body length, for the wall bumpers (from stats or the custom model).
+var _half_length := 2.0
+var _light_materials: Array[StandardMaterial3D] = []
 var _headlights: Array[SpotLight3D] = []
 var _headlights_on := false
 var _spawn := Transform3D.IDENTITY
@@ -119,6 +124,8 @@ func set_headlights(on: bool) -> void:
 	_headlights_on = on
 	for l in _headlights:
 		l.visible = on
+	for m in _light_materials:
+		m.emission_energy_multiplier = 3.0 if on else 1.2
 
 
 func forward() -> Vector3:
@@ -151,7 +158,12 @@ func _physics_process(delta: float) -> void:
 	var brake := Input.get_action_strength("brake")
 	var steer_in := Input.get_action_strength("steer_left") - Input.get_action_strength("steer_right")
 	var handbrake := Input.is_action_pressed("handbrake")
-	if Input.is_action_just_pressed("reset_car"):
+	if not controls_enabled:
+		throttle = 0.0
+		brake = 0.0
+		steer_in = 0.0
+		handbrake = true
+	elif Input.is_action_just_pressed("reset_car"):
 		reset_upright()
 		return
 	throttle_amount = throttle
@@ -228,7 +240,7 @@ func _check_ground() -> void:
 ## into a wall, kill the speed toward it and nudge the ball back.
 func _apply_bumpers() -> void:
 	var space := get_world_3d().direct_space_state
-	var half_len := stats.body_size.z * 0.5
+	var half_len := _half_length
 	var half_w := stats.body_size.x * 0.4
 	var fwd := forward()
 	var rgt := right()
@@ -288,11 +300,16 @@ func _build_model() -> void:
 	for c in model.get_children():
 		c.queue_free()
 	_wheels.clear()
+	_light_materials.clear()
 	_body_pivot = Node3D.new()
 	_body_pivot.name = "Body"
 	model.add_child(_body_pivot)
 
 	var s := stats
+	_half_length = s.body_size.z * 0.5
+	if s.model:
+		_build_custom_model()
+		return
 	var paint := _mat(s.body_color, 0.35, 0.3)
 	var trim := _mat(s.trim_color, 0.7, 0.0)
 	var glass := _mat(Color(0.08, 0.11, 0.15), 0.08, 0.6)
@@ -389,6 +406,70 @@ func _build_model() -> void:
 	blob.position.y = 0.03
 	blob.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	model.add_child(blob)
+
+
+## Uses a .glb model (see cars/models/README.md): wheels named wheel_fl/fr/rl/rr spin
+## and steer; materials named paint / lights_front / lights_rear are recognised.
+func _build_custom_model() -> void:
+	var s := stats
+	var inst: Node3D = s.model.instantiate()
+	_body_pivot.add_child(inst)
+	# Size of the body from the model itself (for the wall bumpers and headlights).
+	var box := AABB()
+	var first := true
+	for mi in inst.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		var aabb := inst.global_transform.affine_inverse() * m.global_transform * m.get_aabb()
+		box = aabb if first else box.merge(aabb)
+		first = false
+		for i in m.mesh.get_surface_count():
+			var mat := m.get_active_material(i)
+			if mat == null:
+				continue
+			var nm := mat.resource_name.to_lower()
+			if nm.begins_with("paint") and s.recolor_paint:
+				var p := (mat.duplicate() as StandardMaterial3D)
+				p.albedo_color = s.body_color
+				m.set_surface_override_material(i, p)
+			elif nm.begins_with("lights_front") or nm.begins_with("lights_rear"):
+				var l := (mat.duplicate() as StandardMaterial3D)
+				l.emission_enabled = true
+				l.emission = l.albedo_color
+				l.emission_energy_multiplier = 3.0 if _headlights_on else 1.2
+				m.set_surface_override_material(i, l)
+				_light_materials.append(l)
+	if not first:
+		_half_length = box.size.z * 0.5
+	# Wheels: move each into a steer pivot + spinner so they turn and roll.
+	for key in ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"]:
+		var w := inst.find_child(key, true, false) as Node3D
+		if w == null:
+			continue
+		var steer_pivot := Node3D.new()
+		var at: Vector3 = model.global_transform.affine_inverse() * w.global_position
+		steer_pivot.position = at
+		model.add_child(steer_pivot)
+		var spinner := Node3D.new()
+		steer_pivot.add_child(spinner)
+		var xf := w.global_transform
+		w.get_parent().remove_child(w)
+		spinner.add_child(w)
+		w.global_transform = xf
+		_wheels.append([steer_pivot, spinner, key.ends_with("fl") or key.ends_with("fr")])
+	# Headlights at the front of the model.
+	_headlights.clear()
+	var front := box.position.z if not first else -s.body_size.z * 0.5
+	for side in [-1.0, 1.0]:
+		var spot := SpotLight3D.new()
+		spot.position = Vector3(side * box.size.x * 0.3, box.position.y + box.size.y * 0.35, front - 0.2)
+		spot.rotation.x = deg_to_rad(-6)
+		spot.light_color = Color(1.0, 0.95, 0.85)
+		spot.light_energy = 4.0
+		spot.spot_range = 45.0
+		spot.spot_angle = 28.0
+		spot.visible = _headlights_on
+		_body_pivot.add_child(spot)
+		_headlights.append(spot)
 
 
 func _box(parent: Node3D, pos: Vector3, size: Vector3, mat: Material) -> void:

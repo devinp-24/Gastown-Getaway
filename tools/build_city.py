@@ -29,6 +29,7 @@ from shapely import affinity
 from shapely.ops import linemerge, polygonize, unary_union
 
 CHUNK = 400.0
+ORIGIN = (49.289, -123.1265)  # lat, lon of game coordinate (0, 0)
 FLOOR = 3.2
 SEAWALL_DEPTH = 3.5
 BRIDGE_SLOPE = 0.075
@@ -45,6 +46,8 @@ ROAD_WIDTH = {
     "service": 5, "pedestrian": 6, "busway": 7, "track": 4,
 }
 MAJOR = {"trunk", "primary", "secondary", "motorway"}
+# Roads races may route along (tools/make_races.py).
+DRIVABLE_FOR_RACES = set(ROAD_WIDTH) - {"track", "pedestrian"}
 PATH_TYPES = {"footway", "cycleway", "path", "bridleway"}
 
 # Landmarks: matched by OSM name. "replace" hides the plain extruded building so
@@ -113,7 +116,8 @@ SENAKW = (-123.1430, 49.2738)
 class Proj:
     def __init__(self, bbox):
         s, n, w, e = bbox
-        self.lat0, self.lon0 = (s + n) / 2, (w + e) / 2
+        # Fixed origin (not the box centre), so widening the map never moves anything.
+        self.lat0, self.lon0 = ORIGIN
         self.kx = 111320.0 * math.cos(math.radians(self.lat0))
         self.ky = 110574.0
         x0, y0 = self.xy(w, s)

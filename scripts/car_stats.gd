@@ -29,6 +29,11 @@ extends Resource
 @export var mass := 1200.0
 
 @export_group("Look")
+## Optional .glb model (see cars/models/README.md). Without one, the car is built
+## from boxes using the sizes below.
+@export var model: PackedScene
+## Paint the model's "paint" material in body_color.
+@export var recolor_paint := false
 @export var body_size := Vector3(1.8, 0.7, 4.2)
 ## Set y to 0 for cars without a separate cabin (e.g. the bus).
 @export var cabin_size := Vector3(1.6, 0.6, 2.0)

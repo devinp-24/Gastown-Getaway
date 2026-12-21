@@ -13,6 +13,7 @@ pip install -r tools/requirements.txt
 curl -LO https://download.bbbike.org/osm/bbbike/Vancouver/Vancouver.osm.pbf
 python3 tools/osm_extract.py Vancouver.osm.pbf build/osm_raw.pkl
 python3 tools/build_city.py build/osm_raw.pkl map
+python3 tools/make_races.py build/osm_raw.pkl map/vancouver.json races/blitz.json
 ```
 
 Then open the project in Godot so it re-imports `vancouver.glb`.
@@ -27,7 +28,7 @@ Then open the project in Godot so it re-imports `vancouver.glb`.
   and for resetting the car onto a road), neighbourhoods, the spawn point and the map
   bounds.
 
-Coordinates are metres with x = east, y = up and z = south, centred on the middle of the
-map. The area covered is latitude 49.262 to 49.316 and longitude -123.158 to -123.095:
+Coordinates are metres with x = east, y = up and z = south, with (0, 0) fixed at
+latitude 49.289, longitude -123.1265. The area covered is latitude 49.262 to 49.317 and longitude -123.1655 to -123.095:
 downtown, the West End, Stanley Park, Gastown, Chinatown, Yaletown, False Creek, Granville
 Island and the south shore of False Creek.
