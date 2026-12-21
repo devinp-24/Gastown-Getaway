@@ -48,7 +48,7 @@ the windows, shopfronts, street lamps and Granville's neon light up.
 | Horn | H | Left stick click |
 | Reset car upright | R | Y |
 | Change camera | C | Back / View |
-| Change car | Tab or 1-3 | Right bumper |
+| Change car | Tab or 1-4 | Right bumper |
 | City map (click a place to go there) | M | D-pad down |
 | Time of day | T | D-pad up |
 | Show / hide help | F1 | |

@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="CarStats" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/car_stats.gd" id="1_stats"]
+[ext_resource type="PackedScene" path="res://cars/models/sedan.glb" id="2_model"]
+
+[resource]
+script = ExtResource("1_stats")
+display_name = "Cascade"
+description = "Comfortable mid-size sedan. Quick enough, forgiving, the everyday car."
+top_speed_mph = 118.0
+acceleration = 10.5
+brake_strength = 23.0
+reverse_speed_mph = 24.0
+steer_rate = 2.35
+grip = 6.2
+handbrake_grip = 0.9
+ball_radius = 0.6
+mass = 1550.0
+model = ExtResource("2_model")
+recolor_paint = false
+body_size = Vector3(1.84, 0.75, 4.9)
+cabin_size = Vector3(1.6, 0.6, 2.2)
+cabin_offset_z = 0.2
+ground_clearance = 0.28
+wheel_radius = 0.34
+wheel_width = 0.24
+wheelbase = 2.825
+body_color = Color(0.93, 0.95, 0.97, 1)
+camera_scale = 1.08
+engine_pitch = 1.0
+gears = 6

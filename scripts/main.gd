@@ -15,9 +15,10 @@ extends Node3D
 ##     --menu=NAME        ...with a menu open (pause, races)
 
 const CARS: Array[CarStats] = [
-	preload("res://cars/bubble.tres"),
+	preload("res://cars/cascade.tres"),
 	preload("res://cars/stallion_gt.tres"),
 	preload("res://cars/metro_bus.tres"),
+	preload("res://cars/bubble.tres"),
 ]
 const MPH := 2.23694
 

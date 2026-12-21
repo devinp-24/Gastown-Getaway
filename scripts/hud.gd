@@ -10,7 +10,7 @@ Handbrake slide:  Space
 Horn:  H
 Reset car:  R
 Camera:  C
-Change car:  Tab or 1-3
+Change car:  Tab or 1-4
 City map:  M
 Time of day:  T
 Show/hide help:  F1
