@@ -65,6 +65,13 @@ func _ready() -> void:
 	lm.name = "Landmarks"
 	add_child(lm)
 	lm.build(_data["landmarks"], _materials)
+	var lm_merger := SurfaceMerger.new(512)
+	lm_merger.lit_materials = _night_materials + lm._window_mats
+	_mergers.append(lm_merger)
+	for part in lm.get_children():
+		if part is Node3D:
+			_merge_parts(part, lm_merger)
+	lm_merger.finish(_night * 1.1)
 
 
 # --- Lookups for the HUD and car resets -----------------------------------------
@@ -170,6 +177,10 @@ func _load_city() -> void:
 	var city := scene.instantiate()
 	city.name = "Streets"
 	add_child(city)
+	var bld_merger := SurfaceMerger.new(512)
+	bld_merger.lit_materials = _night_materials
+	var ground_merger := SurfaceMerger.new(128)
+	_mergers.append_array([bld_merger, ground_merger])
 	for node in city.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
 		var layer := String(mi.name).get_slice("_", 0)
@@ -183,6 +194,7 @@ func _load_city() -> void:
 		match layer:
 			"ground":
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				ground_merger.merge(mi)
 			"marks":
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				mi.visibility_range_end = 240.0
@@ -190,8 +202,292 @@ func _load_city() -> void:
 			"bld":
 				mi.visibility_range_end = 3200.0
 				mi.visibility_range_end_margin = 300.0
+				bld_merger.merge(mi)
 			"bridge":
 				pass
+	bld_merger.finish(_night * 1.1)
+	ground_merger.finish(0.0)
+
+
+# --- Fewer draw calls: merged surfaces --------------------------------------------------
+
+## Many materials drawn as one: a merged surface carries, per vertex (in UV2.x), which
+## material it had, and this shader looks up that material's colour, texture (from a
+## texture array), UV scale, roughness, metallic and night windows. It looks the same as
+## the separate materials but is one draw call per mesh instead of one per material, and
+## shadow passes draw everything that casts shadows again.
+const MERGED_SHADER := """
+shader_type spatial;
+render_mode cull_back;
+uniform sampler2DArray albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2DArray night_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec4 tint[MAXM] : source_color;
+uniform vec4 look[MAXM];  // texture layer (-1 = plain colour), uv scale x, uv scale y, lit windows
+uniform vec2 pbr[MAXM];   // roughness, metallic
+uniform float night = 0.0;
+varying flat int m;
+void vertex() {
+	m = int(UV2.x + 0.5);
+	UV = UV * look[m].yz;
+}
+void fragment() {
+	vec4 l = look[m];
+	vec3 c = tint[m].rgb;
+	if (l.x >= 0.0) {
+		vec3 uvw = vec3(UV, l.x);
+		c *= texture(albedo_tex, uvw).rgb;
+		if (l.w > 0.0) {
+			EMISSION = texture(night_tex, uvw).rgb * night * l.w;
+		}
+	}
+	ALBEDO = c;
+	ROUGHNESS = pbr[m].x;
+	METALLIC = pbr[m].y;
+}
+"""
+const MERGED_MATERIALS := 48
+
+
+class SurfaceMerger:
+	var material: ShaderMaterial
+	var texture_size := 512
+	var _index := {}  # Material -> slot, or -1 if it can't be merged
+	var _layers := {}  # Texture2D -> array layer
+	var _images: Array[Image] = []
+	var _night_images: Array[Image] = []
+	var _tint := PackedColorArray()
+	var _look: Array[Vector4] = []
+	var _pbr: Array[Vector2] = []
+	## Materials with night windows whose brightness follows `night` (others that glow
+	## are left as they are).
+	var lit_materials: Array = []
+
+	func _init(size: int) -> void:
+		texture_size = size
+		var sh := Shader.new()
+		sh.code = MERGED_SHADER.replace("MAXM", str(MERGED_MATERIALS))
+		material = ShaderMaterial.new()
+		material.shader = sh
+
+	## The material's slot in the shader's tables, or -1 if it has to stay separate
+	## (transparency, glowing without a night map, special textures, or the table is full).
+	func slot(mat: Material) -> int:
+		if mat == null:
+			return -1
+		if _index.has(mat):
+			return _index[mat]
+		var sm := mat as StandardMaterial3D
+		var result := -1
+		if sm and _plain_enough(sm) and _tint.size() < MERGED_MATERIALS:
+			var ok := true
+			var lit := sm.emission_enabled and sm.emission_texture != null and sm in lit_materials \
+					and sm.emission_operator == BaseMaterial3D.EMISSION_OP_MULTIPLY and sm.emission == Color(1, 1, 1)
+			if sm.emission_enabled and not lit:
+				ok = false
+			var layer := -1.0
+			if ok and sm.albedo_texture:
+				if not _layers.has(sm.albedo_texture):
+					_layers[sm.albedo_texture] = _images.size()
+					_images.append(_layer_image(sm.albedo_texture))
+					_night_images.append(_layer_image(sm.emission_texture if lit else null))
+				layer = float(_layers[sm.albedo_texture])
+			elif lit:
+				ok = false
+			if ok:
+				result = _tint.size()
+				_tint.append(sm.albedo_color)
+				_look.append(Vector4(layer, sm.uv1_scale.x, sm.uv1_scale.y, 1.0 if lit else 0.0))
+				_pbr.append(Vector2(sm.roughness, sm.metallic))
+		_index[mat] = result
+		return result
+
+	## Whether a material uses nothing the merged shader doesn't do.
+	static func _plain_enough(sm: StandardMaterial3D) -> bool:
+		for f in BaseMaterial3D.FEATURE_MAX:
+			if f != BaseMaterial3D.FEATURE_EMISSION and sm.get_feature(f):
+				return false
+		if sm.albedo_texture and (sm.texture_filter != BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC \
+				or not sm.texture_repeat or sm.albedo_texture_msdf):
+			return false
+		return sm.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED \
+				and sm.shading_mode == BaseMaterial3D.SHADING_MODE_PER_PIXEL \
+				and sm.diffuse_mode == BaseMaterial3D.DIFFUSE_BURLEY and sm.specular_mode == BaseMaterial3D.SPECULAR_SCHLICK_GGX \
+				and sm.blend_mode == BaseMaterial3D.BLEND_MODE_MIX and sm.cull_mode == BaseMaterial3D.CULL_BACK \
+				and sm.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY and not sm.no_depth_test \
+				and not sm.vertex_color_use_as_albedo and not sm.uv1_triplanar and sm.uv1_offset == Vector3.ZERO \
+				and not sm.disable_receive_shadows and not sm.disable_ambient_light and not sm.shadow_to_opacity \
+				and sm.billboard_mode == BaseMaterial3D.BILLBOARD_DISABLED and sm.grow == false \
+				and not sm.use_point_size and not sm.fixed_size and is_equal_approx(sm.metallic_specular, 0.5) \
+				and sm.albedo_color.a >= 1.0 and sm.next_pass == null
+
+	## A texture as an RGB8 image of the array's size, with mipmaps (all layers match).
+	func _layer_image(tex: Texture2D) -> Image:
+		var img: Image
+		if tex == null:
+			img = Image.create(texture_size, texture_size, false, Image.FORMAT_RGB8)
+		else:
+			img = tex.get_image().duplicate() as Image  # an ImageTexture hands out its own image
+			if img.is_compressed():
+				img.decompress()
+			img.clear_mipmaps()
+			img.convert(Image.FORMAT_RGB8)
+			if img.get_size() != Vector2i(texture_size, texture_size):
+				# Smaller pixel patterns are blown up whole; facades are just stretched.
+				var whole := texture_size % img.get_width() == 0 and texture_size % img.get_height() == 0
+				img.resize(texture_size, texture_size, Image.INTERPOLATE_NEAREST if whole else Image.INTERPOLATE_BILINEAR)
+		img.generate_mipmaps()
+		return img
+
+	## Replaces the mesh of `mi` with one where every mergeable surface is one surface.
+	func merge(mi: MeshInstance3D) -> void:
+		var src := mi.mesh as ArrayMesh
+		if src == null:
+			return
+		var keep: Array = []
+		var verts := PackedVector3Array()
+		var normals := PackedVector3Array()
+		var uvs := PackedVector2Array()
+		var uv2s := PackedVector2Array()
+		var indices := PackedInt32Array()
+		var merged_count := 0
+		for si in src.get_surface_count():
+			var mat := mi.get_active_material(si)
+			var arrays := src.surface_get_arrays(si)
+			var sl := slot(mat)
+			var sv: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			if sl < 0 or arrays[Mesh.ARRAY_TEX_UV] == null or arrays[Mesh.ARRAY_NORMAL] == null \
+					or src.surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES:
+				keep.append([arrays, mat, src.surface_get_primitive_type(si)])
+				continue
+			merged_count += 1
+			var base := verts.size()
+			verts.append_array(sv)
+			normals.append_array(arrays[Mesh.ARRAY_NORMAL])
+			uvs.append_array(arrays[Mesh.ARRAY_TEX_UV])
+			var tag := PackedVector2Array()
+			tag.resize(sv.size())
+			tag.fill(Vector2(sl, 0))
+			uv2s.append_array(tag)
+			var idx = arrays[Mesh.ARRAY_INDEX]
+			if idx == null:
+				idx = PackedInt32Array(range(sv.size()))
+			var start := indices.size()
+			indices.append_array(idx)
+			if base > 0:
+				for k in range(start, indices.size()):
+					indices[k] += base
+		if merged_count < 2:
+			return  # nothing gained
+		var mesh := ArrayMesh.new()
+		var merged := []
+		merged.resize(Mesh.ARRAY_MAX)
+		merged[Mesh.ARRAY_VERTEX] = verts
+		merged[Mesh.ARRAY_NORMAL] = normals
+		merged[Mesh.ARRAY_TEX_UV] = uvs
+		merged[Mesh.ARRAY_TEX_UV2] = uv2s
+		merged[Mesh.ARRAY_INDEX] = indices
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, merged)
+		mesh.surface_set_material(0, material)
+		for k in keep:
+			mesh.add_surface_from_arrays(k[2], k[0])
+			mesh.surface_set_material(mesh.get_surface_count() - 1, k[1])
+		mi.material_override = null
+		mi.mesh = mesh
+		for si in mi.get_surface_override_material_count():
+			mi.set_surface_override_material(si, null)
+
+	## Uploads the texture arrays and tables once everything is merged.
+	func finish(night: float) -> void:
+		if not _images.is_empty():
+			for i in _images.size():
+				if _images[i].get_size() != _images[0].get_size() or _night_images[i].get_size() != _images[0].get_size():
+					push_error("merged texture layer %d is %s / %s, expected %s" % [i, _images[i].get_size(), _night_images[i].get_size(), _images[0].get_size()])
+			var albedo := Texture2DArray.new()
+			albedo.create_from_images(_images)
+			var night_tex := Texture2DArray.new()
+			night_tex.create_from_images(_night_images)
+			material.set_shader_parameter("albedo_tex", albedo)
+			material.set_shader_parameter("night_tex", night_tex)
+		var tints := PackedColorArray(_tint)
+		var looks: Array[Vector4] = _look.duplicate()
+		var pbrs: Array[Vector2] = _pbr.duplicate()
+		while tints.size() < MERGED_MATERIALS:
+			tints.append(Color.WHITE)
+			looks.append(Vector4(-1, 1, 1, 0))
+			pbrs.append(Vector2(1, 0))
+		material.set_shader_parameter("tint", tints)
+		material.set_shader_parameter("look", looks)
+		material.set_shader_parameter("pbr", pbrs)
+		material.set_shader_parameter("night", night)
+		_images.clear()
+		_night_images.clear()
+
+
+var _mergers: Array[SurfaceMerger] = []
+
+
+## Merges every MeshInstance3D under `root` that has no transform-dependent settings into
+## one mesh per shadow setting, so a landmark made of many parts is a few draw calls.
+## Materials stay shared, so night lighting still works.
+func _merge_parts(root: Node3D, merger: SurfaceMerger) -> void:
+	var groups := {}  # cast_shadow -> [MeshInstance3D]
+	for n in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		# Only plain shapes (boxes, cylinders...): custom meshes may lack UVs or normals.
+		if not (mi.mesh is PrimitiveMesh) or mi.visibility_range_end > 0.0 or mi.visibility_range_begin > 0.0 or not mi.visible \
+				or mi.skeleton != NodePath("") and mi.get_node_or_null(mi.skeleton) is Skeleton3D:
+			continue
+		# Squashed or stretched parts would get bent lighting normals when merged.
+		var sc := (root.global_transform.affine_inverse() * mi.global_transform).basis.get_scale()
+		if not (is_equal_approx(sc.x, sc.y) and is_equal_approx(sc.y, sc.z)):
+			continue
+		if not groups.has(mi.cast_shadow):
+			groups[mi.cast_shadow] = []
+		groups[mi.cast_shadow].append(mi)
+	for shadow in groups:
+		var parts: Array = groups[shadow]
+		if parts.size() < 2:
+			continue
+		var by_mat := {}  # Material -> SurfaceTool
+		var inv := root.global_transform.affine_inverse() if root.is_inside_tree() else Transform3D.IDENTITY
+		for mi in parts:
+			var part := mi as MeshInstance3D
+			var xf := inv * part.global_transform if root.is_inside_tree() else _relative_xf(root, part)
+			for si in part.mesh.get_surface_count():
+				if part.mesh is ArrayMesh and (part.mesh as ArrayMesh).surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES:
+					continue
+				var mat := part.get_active_material(si)
+				if not by_mat.has(mat):
+					var st := SurfaceTool.new()
+					st.begin(Mesh.PRIMITIVE_TRIANGLES)
+					by_mat[mat] = st
+				(by_mat[mat] as SurfaceTool).append_from(part.mesh, si, xf)
+		var mesh := ArrayMesh.new()
+		for mat in by_mat:
+			(by_mat[mat] as SurfaceTool).commit(mesh)
+			mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
+		var one := MeshInstance3D.new()
+		one.name = "Merged"
+		one.mesh = mesh
+		one.cast_shadow = shadow
+		root.add_child(one)
+		merger.merge(one)
+		for mi in parts:
+			var part := mi as MeshInstance3D
+			if part.get_child_count() == 0:
+				part.queue_free()
+			else:
+				part.mesh = null  # keeps children (collision etc.) where they are
+
+
+func _relative_xf(root: Node, n: Node3D) -> Transform3D:
+	var xf := n.transform
+	var p := n.get_parent()
+	while p and p != root:
+		if p is Node3D:
+			xf = (p as Node3D).transform * xf
+		p = p.get_parent()
+	return xf
 
 
 func _build_water_and_edges() -> void:
@@ -313,47 +609,149 @@ func _build_mountains() -> void:
 
 # --- Trees --------------------------------------------------------------------------
 
+## Trees within this distance of the camera are drawn in full; past it, a lighter model
+## of the same shape. Both sets are cut by a shader at exactly this distance, so nothing
+## is drawn twice and nothing goes missing.
+@export var tree_detail_distance := 140.0
+const TREE_CELL := 50.0  # grid for gathering the full-detail trees around the camera
+const TREE_REBUILD_MOVE := 15.0
+const TREE_SHADER := """
+shader_type spatial;
+render_mode cull_back;
+uniform float cut = 140.0;
+uniform bool far_set = false;
+uniform vec4 wood : source_color;
+uniform vec4 leaves : source_color;
+void vertex() {
+	vec3 at = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	float d = distance(at.xz, CAMERA_POSITION_WORLD.xz);
+	if ((d < cut) == far_set) {
+		VERTEX = vec3(0.0);  // not this set's tree: collapse it, nothing is drawn
+	}
+}
+void fragment() {
+	ALBEDO = mix(wood.rgb, leaves.rgb, COLOR.r);
+	ROUGHNESS = 1.0;
+}
+"""
+
+var _tree_cells := [{}, {}]  # street / forest: Vector2i -> PackedFloat32Array (MultiMesh buffer)
+var _near_trees: Array[MultiMesh] = []
+var _tree_centre := Vector3(1e9, 0, 1e9)
+
+
 func _build_trees() -> void:
-	var street_tree := _tree_mesh(false)
-	var conifer := _tree_mesh(true)
+	var shader := Shader.new()
+	shader.code = TREE_SHADER
+	var mats := {}
+	for forest in [false, true]:
+		for far in [false, true]:
+			var m := ShaderMaterial.new()
+			m.shader = shader
+			m.set_shader_parameter("cut", tree_detail_distance)
+			m.set_shader_parameter("far_set", far)
+			m.set_shader_parameter("wood", (_materials["trunk"] as StandardMaterial3D).albedo_color)
+			m.set_shader_parameter("leaves", (_materials["conifer" if forest else "leaves"] as StandardMaterial3D).albedo_color)
+			mats[[forest, far]] = m
+	var meshes := [_tree_mesh(false, false, mats[[false, false]]), _tree_mesh(true, false, mats[[true, false]])]
+	var far_meshes := [_tree_mesh(false, true, mats[[false, true]]), _tree_mesh(true, true, mats[[true, true]])]
 	var trunk := CylinderShape3D.new()
 	trunk.radius = 0.35
 	trunk.height = 4.0
 	var buckets := {}
+	var root := Node3D.new()
+	root.name = "Trees"
+	add_child(root)
+	var bodies := {}
 	for t in _data["trees"]:
 		var key := Vector3i(floori(t[0] / TREE_CHUNK), floori(t[1] / TREE_CHUNK), int(t[3]))
 		if not buckets.has(key):
 			buckets[key] = []
+			var b := StaticBody3D.new()
+			b.collision_layer = TREE_LAYER
+			b.collision_mask = 0
+			root.add_child(b)
+			bodies[key] = b
 		buckets[key].append(t)
-	var root := Node3D.new()
-	root.name = "Trees"
-	add_child(root)
+		var body: StaticBody3D = bodies[key]
+		var sc: float = t[2]
+		var pos := Vector3(t[0], 0.0, t[1])
+		var basis := Basis(Vector3.UP, fmod(t[0] * 13.7 + t[1] * 7.1, TAU)).scaled(Vector3.ONE * sc)
+		var cell := Vector2i(floori(t[0] / TREE_CELL), floori(t[1] / TREE_CELL))
+		var cells: Dictionary = _tree_cells[int(t[3])]
+		if not cells.has(cell):
+			cells[cell] = PackedFloat32Array()
+		var buf: PackedFloat32Array = cells[cell]
+		buf.append_array([basis.x.x, basis.y.x, basis.z.x, pos.x, basis.x.y, basis.y.y, basis.z.y, pos.y,
+				basis.x.z, basis.y.z, basis.z.z, pos.z])
+		cells[cell] = buf
+		PhysicsServer3D.body_add_shape(body.get_rid(), trunk.get_rid(),
+				Transform3D(Basis.IDENTITY, pos + Vector3(0, 2.0, 0)))
+	# Far: the light models, in big static chunks.
 	for key in buckets:
 		var list: Array = buckets[key]
 		var forest: bool = key.z == 1
-		var mmi := MultiMeshInstance3D.new()
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = conifer if forest else street_tree
+		mm.mesh = far_meshes[1 if forest else 0]
 		mm.instance_count = list.size()
-		var body := StaticBody3D.new()
-		body.collision_layer = TREE_LAYER
-		body.collision_mask = 0
-		root.add_child(body)
 		for i in list.size():
 			var t: Array = list[i]
 			var sc: float = t[2]
-			var pos := Vector3(t[0], 0.0, t[1])
 			var basis := Basis(Vector3.UP, fmod(t[0] * 13.7 + t[1] * 7.1, TAU)).scaled(Vector3.ONE * sc)
-			mm.set_instance_transform(i, Transform3D(basis, pos))
-			PhysicsServer3D.body_add_shape(body.get_rid(), trunk.get_rid(),
-					Transform3D(Basis.IDENTITY, pos + Vector3(0, 2.0, 0)))
+			mm.set_instance_transform(i, Transform3D(basis, Vector3(t[0], 0.0, t[1])))
+		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mmi.visibility_range_end = 900.0 if forest else 450.0
 		mmi.visibility_range_end_margin = 60.0
 		root.add_child(mmi)
+	# Near: full models, gathered around the camera as it moves.
+	for i in 2:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = meshes[i]
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "NearForest" if i == 1 else "NearStreet"
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.custom_aabb = AABB(Vector3(-8000, -50, -8000), Vector3(16000, 200, 16000))
+		root.add_child(mmi)
+		_near_trees.append(mm)
 	set_meta("trunk_shape", trunk)  # keep the shape alive
+
+
+func _process(_delta: float) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null or _near_trees.is_empty():
+		return
+	var at := cam.global_position
+	at.y = 0.0
+	if at.distance_to(_tree_centre) > TREE_REBUILD_MOVE:
+		_gather_near_trees(at)
+
+
+## Puts every tree that could come within the detail distance (before the next gather)
+## into the full-detail MultiMeshes.
+func _gather_near_trees(at: Vector3) -> void:
+	_tree_centre = at
+	var reach := tree_detail_distance + TREE_CELL * 0.71 + TREE_REBUILD_MOVE
+	var c0 := Vector2i(floori((at.x - reach) / TREE_CELL), floori((at.z - reach) / TREE_CELL))
+	var c1 := Vector2i(floori((at.x + reach) / TREE_CELL), floori((at.z + reach) / TREE_CELL))
+	for i in 2:
+		var cells: Dictionary = _tree_cells[i]
+		var buf := PackedFloat32Array()
+		for x in range(c0.x, c1.x + 1):
+			for z in range(c0.y, c1.y + 1):
+				var cell := Vector2i(x, z)
+				if cells.has(cell):
+					var centre := Vector2((x + 0.5) * TREE_CELL, (z + 0.5) * TREE_CELL)
+					if centre.distance_to(Vector2(at.x, at.z)) <= reach:
+						buf.append_array(cells[cell])
+		var mm := _near_trees[i]
+		mm.instance_count = buf.size() / 12
+		if buf.size() > 0:
+			mm.buffer = buf
 
 
 func _build_lamps() -> void:
@@ -374,10 +772,14 @@ func _build_lamps() -> void:
 	post.height = 7.0
 	post.radial_segments = 6
 	post.rings = 1
-	_append(mesh, post, Transform3D(Basis.IDENTITY, Vector3(0, 3.5, 0)), pole)
 	var arm := BoxMesh.new()
 	arm.size = Vector3(0.08, 0.08, 1.8)
-	_append(mesh, arm, Transform3D(Basis.IDENTITY, Vector3(0, 6.95, -0.85)), pole)
+	var st := SurfaceTool.new()  # post and arm share a material: one surface
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.append_from(post, 0, Transform3D(Basis.IDENTITY, Vector3(0, 3.5, 0)))
+	st.append_from(arm, 0, Transform3D(Basis.IDENTITY, Vector3(0, 6.95, -0.85)))
+	st.commit(mesh)
+	mesh.surface_set_material(0, pole)
 	var head := BoxMesh.new()
 	head.size = Vector3(0.35, 0.14, 0.7)
 	_append(mesh, head, Transform3D(Basis.IDENTITY, Vector3(0, 6.85, -1.6)), _lamp_heads)
@@ -402,37 +804,61 @@ func _build_lamps() -> void:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.visibility_range_end = 700.0
-		mmi.visibility_range_end_margin = 60.0
+		# A 20 cm post is under a pixel wide past ~400 m: no need to draw it further away.
+		mmi.visibility_range_end = 450.0
+		mmi.visibility_range_end_margin = 50.0
 		root.add_child(mmi)
 
 
-func _tree_mesh(conifer: bool) -> ArrayMesh:
-	var mesh := ArrayMesh.new()
+## A tree as one surface coloured per vertex (trunk and leaves), drawn with `mat`. The
+## light version (for far away) has the same shape with fewer sides.
+func _tree_mesh(conifer: bool, light: bool, mat: Material) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var trunk_c := Color(0, 0, 0)  # the shader colours wood (0) and leaves (1)
 	var trunk := CylinderMesh.new()
 	trunk.top_radius = 0.16
 	trunk.bottom_radius = 0.24
 	trunk.height = 3.2 if not conifer else 3.0
-	trunk.radial_segments = 5
+	trunk.radial_segments = 3 if light else 5
 	trunk.rings = 1
-	_append(mesh, trunk, Transform3D(Basis.IDENTITY, Vector3(0, trunk.height * 0.5, 0)), _materials["trunk"])
+	trunk.cap_bottom = false
+	if light:
+		trunk.cap_top = false
+	_append_coloured(st, trunk, Transform3D(Basis.IDENTITY, Vector3(0, trunk.height * 0.5, 0)), trunk_c)
 	if conifer:
+		var green := Color(1, 0, 0)
 		for k in 3:
 			var cone := CylinderMesh.new()
 			cone.top_radius = 0.0
 			cone.bottom_radius = 2.6 - k * 0.6
 			cone.height = 5.0 - k * 0.8
-			cone.radial_segments = 7
+			cone.radial_segments = 5 if light else 7
 			cone.rings = 1
-			_append(mesh, cone, Transform3D(Basis.IDENTITY, Vector3(0, 4.5 + k * 2.6, 0)), _materials["conifer"])
+			cone.cap_bottom = not light  # you never see under a cone 140 m away
+			_append_coloured(st, cone, Transform3D(Basis.IDENTITY, Vector3(0, 4.5 + k * 2.6, 0)), green)
 	else:
+		var green := Color(1, 0, 0)
 		var crown := SphereMesh.new()
 		crown.radius = 2.4
 		crown.height = 4.2
-		crown.radial_segments = 7
-		crown.rings = 4
-		_append(mesh, crown, Transform3D(Basis.IDENTITY, Vector3(0, 4.6, 0)), _materials["leaves"])
+		crown.radial_segments = 6 if light else 7
+		crown.rings = 2 if light else 4
+		_append_coloured(st, crown, Transform3D(Basis.IDENTITY, Vector3(0, 4.6, 0)), green)
+	var mesh := st.commit()
+	mesh.surface_set_material(0, mat)
 	return mesh
+
+
+func _append_coloured(st: SurfaceTool, prim: PrimitiveMesh, xf: Transform3D, c: Color) -> void:
+	var arrays := prim.get_mesh_arrays()
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	for i in idx:
+		st.set_color(c)
+		st.set_normal(xf.basis * normals[i])
+		st.add_vertex(xf * verts[i])
 
 
 func _append(mesh: ArrayMesh, prim: PrimitiveMesh, xf: Transform3D, mat: Material) -> void:
@@ -516,6 +942,8 @@ func set_night(amount: float) -> void:
 	_night = amount
 	for m in _night_materials:
 		m.emission_energy_multiplier = amount * 1.1
+	for mg in _mergers:
+		mg.material.set_shader_parameter("night", amount * 1.1)
 	if _lamp_heads:
 		_lamp_heads.emission_energy_multiplier = 0.2 + amount * 3.0
 	var lm := get_node_or_null("Landmarks")
@@ -568,17 +996,22 @@ func _cobble_texture() -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
-func _noise_texture() -> NoiseTexture2D:
+var _noise_tex: ImageTexture
+
+
+## Light grey noise for ground surfaces (one texture, made right away so it can go in the
+## merged ground's texture array).
+func _noise_texture() -> ImageTexture:
+	if _noise_tex:
+		return _noise_tex
 	var noise := FastNoiseLite.new()
 	noise.frequency = 0.06
-	var tex := NoiseTexture2D.new()
-	tex.noise = noise
-	tex.width = 128
-	tex.height = 128
-	tex.seamless = true
-	tex.generate_mipmaps = true
-	var ramp := Gradient.new()
-	ramp.set_color(0, Color(0.84, 0.84, 0.84))
-	ramp.set_color(1, Color(1.0, 1.0, 1.0))
-	tex.color_ramp = ramp
-	return tex
+	var img := noise.get_seamless_image(128, 128, false, false, 0.1, true)
+	img.convert(Image.FORMAT_RGBA8)
+	for y in 128:
+		for x in 128:
+			var v := lerpf(0.84, 1.0, img.get_pixel(x, y).r)
+			img.set_pixel(x, y, Color(v, v, v))
+	img.generate_mipmaps()
+	_noise_tex = ImageTexture.create_from_image(img)
+	return _noise_tex

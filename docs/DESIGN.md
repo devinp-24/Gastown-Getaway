@@ -140,6 +140,32 @@ named landmarks for the downtown area out of an OpenStreetMap extract.
 - **Landmarks**: special buildings are matched by OSM name. Some are re-skinned, and some
   are hidden and rebuilt as hand-made models in `scripts/landmarks.gd`.
 
+## Keeping it fast (performance rules)
+
+Measured at Hotel Vancouver with full traffic (`--screenshot=... --at=hotel_vancouver
+--traffic --perf`): before this pass 1,890 draw calls and 31.5 million triangles a frame;
+after, about 640 draw calls and 0.8 million. Rules that got it there:
+
+- **MultiMesh: draw only what exists.** Never hide instances by shrinking them to zero:
+  the GPU still draws every slot. Pack live instances at the front and set
+  `visible_instance_count`. Traffic repacks every frame (`traffic.gd` `_process`): only
+  cars in view (plus any within 30 m, for their shadows), with a box that fits them so
+  shadow cascades cull properly.
+- **Distant detail.** Trees within 140 m are full models gathered around the camera
+  (`vancouver.gd` `_gather_near_trees`); beyond, a lighter model. A shader cuts both sets
+  at exactly 140 m so nothing is drawn twice or missing. Street lamps stop at 450 m.
+- **One draw per block.** Buildings, ground and landmark parts are merged at load
+  (`SurfaceMerger` in `vancouver.gd`): each vertex carries its material slot, and one
+  shader looks up colour, texture (a texture array), UV scale, roughness, metallic and
+  night windows. Materials with anything unusual (transparency, glow, custom meshes
+  without UVs, squashed shapes) are left as they were. Shadows draw casters again per
+  cascade, so this matters double for anything that casts shadows.
+- **Check with numbers.** `-- --autotest --only=render_report` lists triangles and
+  surfaces by part of the scene. F3 in game shows frames a second, the slowest frame and
+  draw calls.
+- Before/after screenshots must match: every change in this pass was compared at Canada
+  Place, Science World, BC Place, Gastown (day and night), Stanley Park and West Georgia.
+
 ## Rendering rules learned the hard way
 
 - **One ground collision body.** The ground and bridge decks are a single collision mesh

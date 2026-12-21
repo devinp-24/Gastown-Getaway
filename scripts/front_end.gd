@@ -510,7 +510,8 @@ func _controls() -> void:
 	for a in [["accelerate", "Accelerate"], ["brake", "Brake / reverse"], ["steer_left", "Steer left"],
 			["steer_right", "Steer right"], ["handbrake", "Handbrake"], ["horn", "Horn / siren"],
 			["reset_car", "Reset car"], ["camera", "Change camera"], ["next_car", "Next car (Cruise)"],
-			["time_of_day", "Time of day"], ["map", "City map"], ["pause", "Pause"], ["toggle_help", "Help"]]:
+			["time_of_day", "Time of day"], ["map", "City map"], ["pause", "Pause"], ["toggle_help", "Help"],
+			["show_fps", "Frame rate"]]:
 		var keys: Array[String] = []
 		var pads: Array[String] = []
 		for e in InputMap.action_get_events(a[0]):
@@ -787,6 +788,7 @@ static func _pad_button(b: int) -> String:
 		JOY_BUTTON_BACK: return "View / Select"
 		JOY_BUTTON_START: return "Menu / Start"
 		JOY_BUTTON_LEFT_STICK: return "Left stick click"
+		JOY_BUTTON_RIGHT_STICK: return "Right stick click"
 		JOY_BUTTON_DPAD_UP: return "D-pad up"
 		JOY_BUTTON_DPAD_DOWN: return "D-pad down"
 		JOY_BUTTON_DPAD_LEFT: return "D-pad left"

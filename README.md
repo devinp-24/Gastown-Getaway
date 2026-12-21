@@ -57,6 +57,7 @@ the windows, shopfronts, street lamps and Granville's neon light up.
 | City map (click a place to go there) | M | D-pad down |
 | Time of day | T | D-pad up |
 | Show / hide help | F1 | |
+| Frame rate counter | F3 | Right stick click |
 | Menu: pause, Blitz races, quit | Esc | Start / Menu |
 
 ## Share it with friends (Mac + Windows)

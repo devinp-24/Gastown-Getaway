@@ -16,6 +16,7 @@ func _ready() -> void:
 	_add("camera", [KEY_C], [JOY_BUTTON_BACK], [])
 	_add("next_car", [KEY_TAB], [JOY_BUTTON_RIGHT_SHOULDER], [])
 	_add("toggle_help", [KEY_F1], [], [])
+	_add("show_fps", [KEY_F3], [JOY_BUTTON_RIGHT_STICK], [])
 	_add("time_of_day", [KEY_T], [JOY_BUTTON_DPAD_UP], [])
 	_add("map", [KEY_M], [JOY_BUTTON_DPAD_DOWN], [])
 	_add("pause", [KEY_ESCAPE], [JOY_BUTTON_START], [])

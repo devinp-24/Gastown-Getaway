@@ -15,6 +15,7 @@ extends Node3D
 ##     --race=N           ...a few seconds into Blitz race N
 ##     --siren            ...with the police car's lights on
 ##     --traffic[=N]      ...with traffic and pedestrians (density N, default 1)
+##     --perf             ...and print average render stats (draw calls, triangles) over 30 frames
 ##     --menu=NAME        ...with a menu open: title, main, races, vehicles, controls,
 ##                        options, records (the front end), or pause
 
@@ -431,6 +432,7 @@ func _autotest() -> void:
 	await _performance_test()
 	await _traffic_test()
 	await _pedestrian_test()
+	await _fps_counter_test()
 	await _menu_test()
 
 	print("AUTOTEST ", "PASSED" if _ok else "FAILED")
@@ -603,6 +605,66 @@ func _profile_test() -> void:
 		print(line)
 
 
+## Developer tool (`-- --autotest --only=render_report`, not part of the autotest): the
+## triangles in the scene by part, counting MultiMesh instances that are drawn, and which
+## of them cast shadows. Use it to find what is heavy to draw.
+func _render_report_test() -> void:
+	var spot: Dictionary = {}
+	for lm in city._data["landmarks"]:
+		if lm["key"] == "hotel_vancouver":
+			spot = lm["view"]
+	_travel_to(Vector3.ZERO, spot)
+	traffic.density = 1.0
+	traffic.reset_around()
+	people.density = 1.0
+	people.reset_around()
+	await get_tree().create_timer(4.0).timeout
+	var groups := {}
+	var stack: Array = [self]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		for ch in n.get_children():
+			stack.append(ch)
+		if n is GeometryInstance3D and (n as Node3D).is_visible_in_tree():
+			var tris := 0
+			var mult := 1
+			var mesh: Mesh = null
+			if n is MeshInstance3D:
+				mesh = (n as MeshInstance3D).mesh
+			elif n is MultiMeshInstance3D and (n as MultiMeshInstance3D).multimesh:
+				var mm := (n as MultiMeshInstance3D).multimesh
+				mesh = mm.mesh
+				mult = mm.visible_instance_count if mm.visible_instance_count >= 0 else mm.instance_count
+			if mesh == null:
+				continue
+			for si in mesh.get_surface_count():
+				var a := mesh.surface_get_arrays(si)
+				var idx = a[Mesh.ARRAY_INDEX]
+				tris += (idx.size() if idx else a[Mesh.ARRAY_VERTEX].size()) / 3
+			var path := str(get_path_to(n)).split("/")
+			var key := "/".join(path.slice(0, mini(3, path.size() - 1))) + (" [MM]" if n is MultiMeshInstance3D else "")
+			var shadow := (n as GeometryInstance3D).cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if not groups.has(key):
+				groups[key] = [0, 0, 0, 0]
+			groups[key][0] += tris * mult
+			groups[key][1] += 1
+			groups[key][2] += tris * mult if shadow else 0
+			groups[key][3] += mesh.get_surface_count()
+	var keys := groups.keys()
+	keys.sort_custom(func(x, y): return groups[x][0] > groups[y][0])
+	var total := 0
+	for k in keys:
+		total += groups[k][0]
+	print("TOTAL tris in scene: ", total)
+	var by_top := {}
+	for k in keys:
+		var top: String = String(k).split("/")[0] + ("/" + String(k).split("/")[1] if String(k).split("/").size() > 1 else "")
+		by_top[top] = by_top.get(top, 0) + groups[k][3]
+	print("  surfaces by group: ", by_top)
+	for k in keys.slice(0, 25):
+		print("  %10d tris  %10d shadow  %5d nodes %5d surf  %s" % [groups[k][0], groups[k][2], groups[k][1], groups[k][3], k])
+
+
 ## Drag race: every car from a standstill down the longest straight street for 4 s.
 ## The roster must finish in order (bus, then each faster car), as their stats say.
 func _performance_test() -> void:
@@ -683,6 +745,21 @@ func _traffic_test() -> void:
 					var b: Traffic.TrafficCar = t.cars[j]
 					if not a.knocked and not b.knocked and a.pos.distance_to(b.pos) < 2.5:
 						overlaps += 1
+	# Drawing: every car in view is drawn, and cars behind the camera aren't.
+	await get_tree().process_frame
+	var in_view := 0
+	var behind := 0
+	for c in t.cars:
+		var tc := c as Traffic.TrafficCar
+		if cam.is_position_in_frustum(tc.xf.origin):
+			in_view += 1
+		elif cam.global_position.distance_to(tc.xf.origin) > 40.0 and not Traffic._in_view(cam.get_frustum(), tc.xf.origin, 8.0):
+			behind += 1  # clearly out of view (a car just off the edge can still show)
+	var drawn := t.drawn_near + t.drawn_far
+	print("  traffic: %d cars drawn (%d full, %d far boxes); %d in view, %d out of view" % [
+		drawn, t.drawn_near, t.drawn_far, in_view, behind])
+	_check(drawn >= in_view, "a traffic car in view was not drawn (%d drawn, %d in view)" % [drawn, in_view])
+	_check(drawn <= t.cars.size() - behind, "traffic cars out of view are still drawn")
 	var moved := 0
 	var counted := 0
 	for c in t.cars:
@@ -807,6 +884,28 @@ func _pedestrian_test() -> void:
 	people.density = 0.0
 	people.reset_around()
 	_log("pedestrians checked")
+
+
+## F3 shows the frame rate counter and hides it again.
+func _fps_counter_test() -> void:
+	var was: bool = hud._fps.visible
+	for step in 2:
+		var ev := InputEventAction.new()
+		ev.action = "show_fps"
+		ev.pressed = true
+		Input.parse_input_event(ev)
+		await get_tree().process_frame
+		ev = ev.duplicate()
+		ev.pressed = false
+		Input.parse_input_event(ev)
+		await get_tree().create_timer(0.7).timeout
+		if step == 0:
+			_check(hud._fps.visible != was, "F3 did not toggle the frame rate counter")
+			if hud._fps.visible:
+				_check(hud._fps.text.contains("FPS"), "the frame rate counter shows nothing")
+				print("  frame rate counter: " + hud._fps.text)
+	_check(hud._fps.visible == was, "F3 twice did not put the counter back")
+	_log("frame rate counter checked")
 
 
 ## The front end: title, main menu, races, the vehicle showroom, Go Drive!, pause back
@@ -1092,6 +1191,22 @@ func _screenshot(path: String) -> void:
 		traffic.reset_around()
 		people.reset_around()
 		await get_tree().create_timer(3.0).timeout
+		if "--perf" in OS.get_cmdline_user_args():
+			await get_tree().create_timer(2.0).timeout
+			var keys := {"proc": Performance.TIME_PROCESS, "phys": Performance.TIME_PHYSICS_PROCESS,
+				"draws": Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME, "objs": Performance.RENDER_TOTAL_OBJECTS_IN_FRAME,
+				"prims": Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME, "bodies": Performance.PHYSICS_3D_ACTIVE_OBJECTS,
+				"nodes": Performance.OBJECT_NODE_COUNT}
+			var sums := {}
+			for k in keys: sums[k] = 0.0
+			for f in 30:
+				await get_tree().process_frame
+				for k in keys: sums[k] += Performance.get_monitor(keys[k])
+			var line := "PERF traffic=%.1f cars=%d people=%d |" % [traffic.density, traffic.active_count(), people.people.size()]
+			for k in keys:
+				var v: float = sums[k] / 30.0
+				line += "  %s %s" % [k, ("%.2f ms" % (v * 1000.0)) if k in ["proc", "phys"] else str(roundi(v))]
+			print(line)
 		if "--debug-traffic" in OS.get_cmdline_user_args():
 			print("people: ", people.people.size(), " edges ", people._edges.size(), " target ", people._target(), " | traffic ", traffic.active_count(), " target ", traffic._target_count(), " near_len ", traffic._near_len)
 			for pp in people.people.slice(0, 8):

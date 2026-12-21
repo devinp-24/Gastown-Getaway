@@ -56,6 +56,10 @@ var cars: Array = []  # TrafficCar
 var clock := 0.0
 
 var _kinds: Array = []  # Dictionary per kind
+var _mmis := {}  # MultiMesh -> its MultiMeshInstance3D
+## For tests: car models drawn last frame (near, far boxes).
+var drawn_near := 0
+var drawn_far := 0
 var _claims := {}  # junction -> Array of cars crossing it
 var _groups := {}  # approach (edge * 2 + dir side) -> light group 0/1
 var _axis := {}  # junction -> main axis angle
@@ -94,6 +98,7 @@ class TrafficCar:
 	var next_lane := 0
 	var pos := Vector3.ZERO
 	var fwd := Vector3.FORWARD
+	var xf := Transform3D()  # where it's drawn
 	var body: RigidBody3D
 	var knocked := false
 	var age := 0.0
@@ -297,15 +302,13 @@ func _multimesh(mesh: Mesh, colours: bool, count: int, shadows := true) -> Multi
 	mm.use_colors = colours
 	mm.mesh = mesh
 	mm.instance_count = count
-	var hidden := Transform3D(Basis().scaled(Vector3.ZERO), Vector3(0, -1000, 0))
-	for i in count:
-		mm.set_instance_transform(i, hidden)
+	mm.visible_instance_count = 0
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visible = false
 	add_child(mmi)
-	# Cars appear all over the bubble: skip per-instance culling, use a big box.
-	mmi.custom_aabb = AABB(Vector3(-8000, -100, -8000), Vector3(16000, 400, 16000))
+	_mmis[mm] = mmi
 	return mm
 
 
@@ -451,10 +454,6 @@ func _make_body(c: TrafficCar) -> RigidBody3D:
 func _remove(c: TrafficCar) -> void:
 	_release(c)
 	var k: Dictionary = _kinds[c.kind]
-	var hidden := Transform3D(Basis().scaled(Vector3.ZERO), Vector3(0, -1000, 0))
-	for key in ["near_rest", "near_paint", "far"]:
-		if k.has(key):
-			(k[key] as MultiMesh).set_instance_transform(c.slot, hidden)
 	(k["free"] as Array).append(c.slot)
 	if is_instance_valid(c.body):
 		c.body.queue_free()
@@ -755,17 +754,75 @@ func _place(c: TrafficCar, far := false) -> void:
 
 
 func _draw(c: TrafficCar, xf: Transform3D) -> void:
-	var k: Dictionary = _kinds[c.kind]
-	var far := camera != null and camera.global_position.distance_to(xf.origin) > far_lod
-	var hidden := Transform3D(Basis().scaled(Vector3.ZERO), Vector3(0, -1000, 0))
-	(k["near_rest"] as MultiMesh).set_instance_transform(c.slot, hidden if far else xf)
-	if k.has("near_paint"):
-		var pm: MultiMesh = k["near_paint"]
-		pm.set_instance_transform(c.slot, hidden if far else xf)
-		pm.set_instance_color(c.slot, c.colour)
-	var fm: MultiMesh = k["far"]
-	fm.set_instance_transform(c.slot, xf if far else hidden)
-	fm.set_instance_color(c.slot, c.colour)
+	c.xf = xf
+
+
+## Once a rendered frame: pack the cars in view into each kind's MultiMeshes, so only
+## real, visible cars are drawn (near: full model; past far_lod: a box). Cars just out of
+## view but close still go in, so their shadows stay on screen. Each MultiMesh gets a box
+## that fits its cars, so the engine can cull it (and its shadows) properly.
+func _process(_delta: float) -> void:
+	var near_n: Array[int] = []
+	var far_n: Array[int] = []
+	var near_box: Array[AABB] = []
+	var far_box: Array[AABB] = []
+	for k in _kinds.size():
+		near_n.append(0)
+		far_n.append(0)
+		near_box.append(AABB())
+		far_box.append(AABB())
+	drawn_near = 0
+	drawn_far = 0
+	if camera != null:
+		var eye := camera.global_position
+		var planes := camera.get_frustum()
+		var far2 := far_lod * far_lod
+		for c in cars:
+			var car := c as TrafficCar
+			var k: Dictionary = _kinds[car.kind]
+			var p := car.xf.origin
+			var d2 := eye.distance_squared_to(p)
+			if d2 > 900.0 and not _in_view(planes, p, 6.0):
+				continue
+			if d2 <= far2:
+				var i := near_n[car.kind]
+				(k["near_rest"] as MultiMesh).set_instance_transform(i, car.xf)
+				if k.has("near_paint"):
+					var pm: MultiMesh = k["near_paint"]
+					pm.set_instance_transform(i, car.xf)
+					pm.set_instance_color(i, car.colour)
+				near_box[car.kind] = AABB(p, Vector3.ZERO) if i == 0 else near_box[car.kind].expand(p)
+				near_n[car.kind] = i + 1
+				drawn_near += 1
+			else:
+				var j := far_n[car.kind]
+				var fm: MultiMesh = k["far"]
+				fm.set_instance_transform(j, car.xf)
+				fm.set_instance_color(j, car.colour)
+				far_box[car.kind] = AABB(p, Vector3.ZERO) if j == 0 else far_box[car.kind].expand(p)
+				far_n[car.kind] = j + 1
+				drawn_far += 1
+	for ki in _kinds.size():
+		var k: Dictionary = _kinds[ki]
+		for key in ["near_rest", "near_paint", "far"]:
+			if not k.has(key):
+				continue
+			var n: int = far_n[ki] if key == "far" else near_n[ki]
+			var mm: MultiMesh = k[key]
+			mm.visible_instance_count = n
+			var mmi: MultiMeshInstance3D = _mmis[mm]
+			mmi.visible = n > 0
+			if n > 0:
+				var box: AABB = far_box[ki] if key == "far" else near_box[ki]
+				mmi.custom_aabb = box.grow(8.0)
+
+
+## Whether a sphere of radius r at p is at least partly inside the camera's view.
+static func _in_view(planes: Array[Plane], p: Vector3, r: float) -> bool:
+	for pl in planes:
+		if pl.distance_to(p) > r:
+			return false
+	return true
 
 
 # --- Crashes -------------------------------------------------------------------------

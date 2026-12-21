@@ -10,6 +10,9 @@ the content rule.
 - Must run well on a 2019 Intel MacBook Air (Intel UHD 617). Keep the **Compatibility
   renderer** (OpenGL). Merge static geometry into a few meshes. Use MultiMesh for repeated
   props. Avoid per-frame allocations in hot loops.
+- Never hide MultiMesh instances by scaling them to zero (they're still drawn): pack them
+  and set `visible_instance_count`. See "Keeping it fast" in `docs/DESIGN.md`, and check
+  `-- --autotest --only=render_report` after adding anything that draws a lot.
 - Must export to both macOS (universal) and Windows. Avoid platform-specific code.
 
 ## The map

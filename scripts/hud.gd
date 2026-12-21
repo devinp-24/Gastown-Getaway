@@ -28,6 +28,10 @@ var _name_timer := 0.0
 var _car_name: Label
 var _mode: Label
 var _help: Label
+var _fps: Label
+var _fps_time := 0.0
+var _fps_frames := 0
+var _fps_worst := 0.0
 var _race_box: VBoxContainer
 var _race_timer: Label
 var _race_info: Label
@@ -91,10 +95,32 @@ func update_race(time_left: float, done: int, total: int, label: String, target:
 	_race_target = target
 
 
+func _input(event: InputEvent) -> void:
+	if event.is_action_pressed("show_fps") and not event.is_echo():
+		_fps.visible = not _fps.visible
+		SaveData.set_setting("show_fps", _fps.visible)
+
+
+func _update_fps(delta: float) -> void:
+	_fps_time += delta
+	_fps_frames += 1
+	_fps_worst = maxf(_fps_worst, delta)
+	if _fps_time >= 0.5:
+		var fps := _fps_frames / _fps_time
+		_fps.text = "%d FPS   ·   %.1f ms (slowest %.1f)   ·   %d draws" % [roundi(fps), 1000.0 / fps,
+				_fps_worst * 1000.0, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)]
+		_fps.add_theme_color_override("font_color", Color(0.5, 1, 0.5) if fps >= 55.0 else (Color(1, 0.85, 0.3) if fps >= 30.0 else Color(1, 0.4, 0.35)))
+		_fps_time = 0.0
+		_fps_frames = 0
+		_fps_worst = 0.0
+
+
 func _process(delta: float) -> void:
 	if Input.is_action_just_pressed("toggle_help"):
 		_help.visible = not _help.visible
 		_help_time = -1.0
+	if _fps.visible:
+		_update_fps(delta)
 	if _help_time > 0.0:
 		# The help hides itself after a while; F1 brings it back.
 		_help_time -= delta
@@ -167,6 +193,11 @@ func _build() -> void:
 	_mode.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_mode.position.y = 16
 	root.add_child(_mode)
+	# Frame rate (F3): frames a second, the slowest frame, and draw calls, every half second.
+	_fps = _label("", 18, HORIZONTAL_ALIGNMENT_LEFT)
+	_fps.position = Vector2(24, 16)
+	_fps.visible = bool(SaveData.setting("show_fps", false))
+	root.add_child(_fps)
 
 	# Controls help, top left.
 	_help = _label(HELP, 15, HORIZONTAL_ALIGNMENT_LEFT)
