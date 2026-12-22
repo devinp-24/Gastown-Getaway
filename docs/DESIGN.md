@@ -151,6 +151,15 @@ after, about 640 draw calls and 0.8 million. Rules that got it there:
   `visible_instance_count`. Traffic repacks every frame (`traffic.gd` `_process`): only
   cars in view (plus any within 30 m, for their shadows), with a box that fits them so
   shadow cascades cull properly.
+- **No engine blending on MultiMeshes.** The project uses physics interpolation, and the
+  engine blends each MultiMesh *slot* between ticks. Slots get reused for other cars,
+  trees or people, so blending drew ghosts halfway between unrelated places (flickering
+  cars, trees standing in the road). Every MultiMeshInstance3D sets
+  `physics_interpolation_mode = OFF`; traffic smooths each car itself (`prev_xf` to `xf`
+  with `Engine.get_physics_interpolation_fraction()`).
+- **Bodies follow cars everywhere.** A traffic car's collision body must always move
+  with it, even when the AI runs less often far away: a body left behind is an invisible
+  car you crash into.
 - **Distant detail.** Trees within 140 m are full models gathered around the camera
   (`vancouver.gd` `_gather_near_trees`); beyond, a lighter model. A shader cuts both sets
   at exactly 140 m so nothing is drawn twice or missing. Street lamps stop at 450 m.
@@ -160,6 +169,12 @@ after, about 640 draw calls and 0.8 million. Rules that got it there:
   night windows. Materials with anything unusual (transparency, glow, custom meshes
   without UVs, squashed shapes) are left as they were. Shadows draw casters again per
   cascade, so this matters double for anything that casts shadows.
+- **Check what's drawn.** `_visual_integrity_test` drives through downtown traffic and
+  checks every rendered frame: no traffic instance without a car, every car in view drawn,
+  no car spawning in view within 100 m, bodies where cars are, pedestrians and nearby trees
+  real and complete. Headless runs only check blending and bodies (the dummy renderer
+  stores no MultiMesh data); run it with a window for the rest:
+  `godot --path . -- --autotest --only=visual_integrity`.
 - **Check with numbers.** `-- --autotest --only=render_report` lists triangles and
   surfaces by part of the scene. F3 in game shows frames a second, the slowest frame and
   draw calls.

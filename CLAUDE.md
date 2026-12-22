@@ -11,7 +11,8 @@ the content rule.
   renderer** (OpenGL). Merge static geometry into a few meshes. Use MultiMesh for repeated
   props. Avoid per-frame allocations in hot loops.
 - Never hide MultiMesh instances by scaling them to zero (they're still drawn): pack them
-  and set `visible_instance_count`. See "Keeping it fast" in `docs/DESIGN.md`, and check
+  and set `visible_instance_count`. Every MultiMeshInstance3D sets
+  `physics_interpolation_mode = OFF` (engine blending of reused slots draws ghosts). See "Keeping it fast" in `docs/DESIGN.md`, and check
   `-- --autotest --only=render_report` after adding anything that draws a lot.
 - Must export to both macOS (universal) and Windows. Avoid platform-specific code.
 
@@ -46,5 +47,7 @@ the content rule.
 - `godot --headless --path . -- --autotest` must end with `AUTOTEST PASSED` (it includes a
   bounce test on level roads). Extend `_autotest()` in `scripts/main.gd` whenever you add
   gameplay.
+- After touching anything drawn with MultiMesh, also run
+  `godot --path . -- --autotest --only=visual_integrity` with a window (real renderer).
 - To check visuals: `godot --path . -- --screenshot=/tmp/shot.png --at=steam_clock`
   (add `--aerial` for an overhead view).

@@ -433,6 +433,7 @@ func _autotest() -> void:
 	await _traffic_test()
 	await _pedestrian_test()
 	await _fps_counter_test()
+	await _visual_integrity_test()
 	await _menu_test()
 
 	print("AUTOTEST ", "PASSED" if _ok else "FAILED")
@@ -753,7 +754,7 @@ func _traffic_test() -> void:
 		var tc := c as Traffic.TrafficCar
 		if cam.is_position_in_frustum(tc.xf.origin):
 			in_view += 1
-		elif cam.global_position.distance_to(tc.xf.origin) > 40.0 and not Traffic._in_view(cam.get_frustum(), tc.xf.origin, 8.0):
+		elif cam.global_position.distance_to(tc.xf.origin) > 40.0 and not Traffic._in_view(cam.get_frustum(), tc.xf.origin, 14.0):
 			behind += 1  # clearly out of view (a car just off the edge can still show)
 	var drawn := t.drawn_near + t.drawn_far
 	print("  traffic: %d cars drawn (%d full, %d far boxes); %d in view, %d out of view" % [
@@ -884,6 +885,143 @@ func _pedestrian_test() -> void:
 	people.density = 0.0
 	people.reset_around()
 	_log("pedestrians checked")
+
+
+## What's drawn must match what's there, every rendered frame, while driving fast through
+## downtown traffic: no ghost cars or trees, no flicker, nothing popping up in front of you.
+## (Catches the slot-blending bug: the engine's interpolation blends MultiMesh slots, and
+## slots get reused, so it drew cars and trees halfway between unrelated places.)
+func _visual_integrity_test() -> void:
+	var problems: Array[String] = []
+	# What's drawn can only be read back with a real renderer (headless is a dummy):
+	# run `godot --path . -- --autotest --only=visual_integrity` with a window for all of it.
+	var real := DisplayServer.get_name() != "headless"
+	# 1. No MultiMesh is blended between ticks by the engine.
+	for n in find_children("*", "MultiMeshInstance3D", true, false):
+		if (n as Node).is_physics_interpolated_and_enabled():
+			problems.append("MultiMesh %s is blended between ticks" % get_path_to(n))
+	# 2. Drive down West Georgia at 30 m/s through full traffic and pedestrians.
+	var spot: Dictionary = {}
+	for lm in city._data["landmarks"]:
+		if lm["key"] == "hotel_vancouver":
+			spot = lm["view"]
+	_travel_to(Vector3.ZERO, spot)
+	traffic.density = 1.0
+	traffic.reset_around()
+	people.density = 1.0
+	people.reset_around()
+	await get_tree().create_timer(1.0).timeout
+	var tree_spots := {}
+	for t in city._data["trees"]:
+		tree_spots[Vector2i(roundi(t[0] * 10.0), roundi(t[1] * 10.0))] = true
+	var dir: Vector3 = -car.model.global_transform.basis.z
+	dir.y = 0.0
+	dir = dir.normalized()
+	var start: Vector3 = car.ball.global_position
+	car.controls_enabled = false
+	var frames := 0
+	var ghosts := 0
+	var flickers := 0
+	var popped := 0
+	var bad_people := 0
+	var bad_trees := 0
+	var missing_trees := 0
+	var body_off := 0
+	for f in 240:
+		car.ball.global_position = start + dir * 30.0 * (f / 60.0)
+		car.ball.linear_velocity = dir * 30.0
+		if real:
+			await RenderingServer.frame_pre_draw  # after every _process: exactly what gets drawn
+		else:
+			await get_tree().process_frame  # (the dummy renderer never draws)
+		frames += 1
+		var eye := cam.global_position
+		var planes := cam.get_frustum()
+		# Traffic: every drawn instance is a real car; a car in view is drawn every frame.
+		var cars: Array = traffic.cars
+		if not real:
+			for c in cars:
+				var tc := c as Traffic.TrafficCar
+				if tc.body and not tc.knocked and tc.body.global_position.distance_to(tc.xf.origin) > 1.5:
+					body_off += 1
+			continue
+		var drawn_at: Array[Vector3] = []
+		for k in traffic._kinds:
+			for key in ["near_rest", "far"]:
+				var mm: MultiMesh = (k as Dictionary)[key]
+				for i in mm.visible_instance_count:
+					drawn_at.append(mm.get_instance_transform(i).origin)
+		for at in drawn_at:
+			var near_car := false
+			for c in cars:
+				var tc := c as Traffic.TrafficCar
+				if tc.xf.origin.distance_to(at) < 2.5 or tc.prev_xf.origin.distance_to(at) < 2.5:
+					near_car = true
+					break
+			if not near_car:
+				ghosts += 1
+				if ghosts <= 4:
+					print("    ghost at %s, %.0f m away" % [at, eye.distance_to(at)])
+		var drawn_now := {}
+		for c in cars:
+			var tc := c as Traffic.TrafficCar
+			var in_view := Traffic._in_view(planes, tc.xf.origin, 0.0)
+			var drawn := false
+			for at in drawn_at:
+				if at.distance_to(tc.xf.origin) < 2.5:
+					drawn = true
+					break
+			if in_view and not drawn:
+				flickers += 1  # in plain view but not drawn this frame
+				if flickers <= 4:
+					print("    not drawn: %.0f m away, age %.2f, knocked %s, kind %d" % [eye.distance_to(tc.xf.origin), tc.age, tc.knocked, tc.kind])
+			if in_view and drawn and tc.age < 0.4 and eye.distance_to(tc.xf.origin) < 100.0:
+				popped += 1  # spawned right in front of you
+			# Its body (what you crash into) is where it's drawn.
+			if tc.body and not tc.knocked and tc.body.global_position.distance_to(tc.xf.origin) > 1.5:
+				body_off += 1
+		# Pedestrians: one instance per person, where the person is.
+		var pmm: MultiMesh = people._mm
+		if pmm.visible_instance_count != people.people.size():
+			bad_people += 1
+		for i in pmm.visible_instance_count:
+			var pp := people.people[i] as Pedestrians.Person
+			if pmm.get_instance_transform(i).origin.distance_to(pp.pos) > 1.0:
+				bad_people += 1
+		# Trees: nearby trees are real trees, and none within 120 m is missing.
+		if f % 30 == 0:
+			var near := {}
+			for mm in city._near_trees:
+				for i in (mm as MultiMesh).instance_count:
+					var o := (mm as MultiMesh).get_instance_transform(i).origin
+					var key := Vector2i(roundi(o.x * 10.0), roundi(o.z * 10.0))
+					near[key] = true
+					if not tree_spots.has(key):
+						bad_trees += 1
+			for key in tree_spots:
+				var tp := Vector2((key as Vector2i).x / 10.0, (key as Vector2i).y / 10.0)
+				if tp.distance_to(Vector2(eye.x, eye.z)) < 120.0 and not near.has(key):
+					missing_trees += 1
+	car.controls_enabled = true
+	if not real:
+		print("  visuals: headless, so only blending and crash bodies checked (run with a window for the rest)")
+	print("  visuals: %d frames at 30 m/s: %d ghost instances, %d flickers, %d cars popped up close, %d body mismatches" % [
+		frames, ghosts, flickers, popped, body_off])
+	print("  visuals: pedestrians %d wrong, trees %d not real / %d missing near the camera" % [bad_people, bad_trees, missing_trees])
+	for msg in problems:
+		print("  visuals: " + msg)
+	_check(problems.is_empty(), "MultiMeshes blended between ticks (ghosts): %d" % problems.size())
+	_check(ghosts == 0, "%d traffic instances drawn where no car is" % ghosts)
+	_check(flickers == 0, "traffic cars in view flickered %d times" % flickers)
+	_check(popped == 0, "%d cars appeared within 100 m in view" % popped)
+	_check(body_off == 0, "%d traffic cars' bodies are away from where they're drawn" % body_off)
+	_check(bad_people == 0, "pedestrians drawn in the wrong place (%d)" % bad_people)
+	_check(bad_trees == 0 and missing_trees == 0, "trees: %d not real, %d missing" % [bad_trees, missing_trees])
+	traffic.density = 0.0
+	traffic.reset_around()
+	people.density = 0.0
+	people.reset_around()
+	_log("visuals checked")
 
 
 ## F3 shows the frame rate counter and hides it again.

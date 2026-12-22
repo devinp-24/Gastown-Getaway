@@ -668,6 +668,9 @@ func _senakw_tower(n: Node3D, lm: Dictionary) -> void:
 		mm.set_instance_transform(k, xforms[k])
 		mm.set_instance_color(k, colours[k])
 	var mmi := MultiMeshInstance3D.new()
+	# The engine's interpolation blends each instance slot between ticks; slots here get
+	# reused for other things, so blending would draw ghosts. Smoothing is done per object.
+	mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	mmi.multimesh = mm
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	n.add_child(mmi)

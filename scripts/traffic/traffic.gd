@@ -98,7 +98,9 @@ class TrafficCar:
 	var next_lane := 0
 	var pos := Vector3.ZERO
 	var fwd := Vector3.FORWARD
-	var xf := Transform3D()  # where it's drawn
+	var xf := Transform3D()  # where it's drawn, as of this physics tick
+	var prev_xf := Transform3D()  # ...and the tick before, to draw smoothly in between
+	var drawn_once := false
 	var body: RigidBody3D
 	var knocked := false
 	var age := 0.0
@@ -304,6 +306,9 @@ func _multimesh(mesh: Mesh, colours: bool, count: int, shadows := true) -> Multi
 	mm.instance_count = count
 	mm.visible_instance_count = 0
 	var mmi := MultiMeshInstance3D.new()
+	# The engine's interpolation blends each instance slot between ticks; slots here get
+	# reused for other things, so blending would draw ghosts. Smoothing is done per object.
+	mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	mmi.multimesh = mm
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mmi.visible = false
@@ -480,6 +485,8 @@ func _physics_process(delta: float) -> void:
 	var pvel: Vector3 = player.ball.linear_velocity
 	var frame := Engine.get_physics_frames() % 4
 	for c in cars:
+		(c as TrafficCar).prev_xf = (c as TrafficCar).xf
+	for c in cars:
 		var car := c as TrafficCar
 		car.age += delta
 		if car.knocked:
@@ -490,7 +497,7 @@ func _physics_process(delta: float) -> void:
 		if far and car.phase != frame:
 			continue
 		_drive(car, car.skipped, ppos, pvel)
-		_place(car, far)
+		_place(car)
 		car.skipped = 0.0
 	busy_usec += Time.get_ticks_usec() - started
 	busy_frames += 1
@@ -733,7 +740,7 @@ static func _bezier(b: PackedVector3Array, t: float) -> Vector3:
 
 
 ## Puts a driving car's model and collision body where it is on its lane or turn.
-func _place(c: TrafficCar, far := false) -> void:
+func _place(c: TrafficCar) -> void:
 	var p: Vector3
 	var f: Vector3
 	if c.turning:
@@ -748,13 +755,17 @@ func _place(c: TrafficCar, far := false) -> void:
 	c.pos = p
 	var basis := Basis.looking_at(c.fwd, Vector3.UP)
 	var xf := Transform3D(basis, p)
-	if not far:
-		c.body.global_transform = xf  # far cars can't be reached before they update again
+	# Always move the body with the car, even far away: a body left behind is an invisible
+	# car you can crash into (and the crash then snaps the car onto it).
+	c.body.global_transform = xf
 	_draw(c, xf)
 
 
 func _draw(c: TrafficCar, xf: Transform3D) -> void:
 	c.xf = xf
+	if not c.drawn_once:
+		c.prev_xf = xf  # new car: nothing to blend from
+		c.drawn_once = true
 
 
 ## Once a rendered frame: pack the cars in view into each kind's MultiMeshes, so only
@@ -777,19 +788,24 @@ func _process(_delta: float) -> void:
 		var eye := camera.global_position
 		var planes := camera.get_frustum()
 		var far2 := far_lod * far_lod
+		var blend := Engine.get_physics_interpolation_fraction() if get_tree().physics_interpolation else 1.0
 		for c in cars:
 			var car := c as TrafficCar
 			var k: Dictionary = _kinds[car.kind]
 			var p := car.xf.origin
 			var d2 := eye.distance_squared_to(p)
-			if d2 > 900.0 and not _in_view(planes, p, 6.0):
+			# Generous margin: the camera turns between ticks too.
+			if d2 > 900.0 and not _in_view(planes, p, 12.0):
 				continue
+			var xf := car.xf
+			if blend < 1.0 and car.prev_xf != car.xf:
+				xf = car.prev_xf.interpolate_with(car.xf, blend)
 			if d2 <= far2:
 				var i := near_n[car.kind]
-				(k["near_rest"] as MultiMesh).set_instance_transform(i, car.xf)
+				(k["near_rest"] as MultiMesh).set_instance_transform(i, xf)
 				if k.has("near_paint"):
 					var pm: MultiMesh = k["near_paint"]
-					pm.set_instance_transform(i, car.xf)
+					pm.set_instance_transform(i, xf)
 					pm.set_instance_color(i, car.colour)
 				near_box[car.kind] = AABB(p, Vector3.ZERO) if i == 0 else near_box[car.kind].expand(p)
 				near_n[car.kind] = i + 1
@@ -797,7 +813,7 @@ func _process(_delta: float) -> void:
 			else:
 				var j := far_n[car.kind]
 				var fm: MultiMesh = k["far"]
-				fm.set_instance_transform(j, car.xf)
+				fm.set_instance_transform(j, xf)
 				fm.set_instance_color(j, car.colour)
 				far_box[car.kind] = AABB(p, Vector3.ZERO) if j == 0 else far_box[car.kind].expand(p)
 				far_n[car.kind] = j + 1

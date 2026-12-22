@@ -701,6 +701,9 @@ func _build_trees() -> void:
 			var basis := Basis(Vector3.UP, fmod(t[0] * 13.7 + t[1] * 7.1, TAU)).scaled(Vector3.ONE * sc)
 			mm.set_instance_transform(i, Transform3D(basis, Vector3(t[0], 0.0, t[1])))
 		var mmi := MultiMeshInstance3D.new()
+		# The engine's interpolation blends each instance slot between ticks; slots here get
+		# reused for other things, so blending would draw ghosts. Smoothing is done per object.
+		mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		mmi.multimesh = mm
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mmi.visibility_range_end = 900.0 if forest else 450.0
@@ -712,6 +715,9 @@ func _build_trees() -> void:
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = meshes[i]
 		var mmi := MultiMeshInstance3D.new()
+		# The engine's interpolation blends each instance slot between ticks; slots here get
+		# reused for other things, so blending would draw ghosts. Smoothing is done per object.
+		mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		mmi.name = "NearForest" if i == 1 else "NearStreet"
 		mmi.multimesh = mm
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -802,6 +808,9 @@ func _build_lamps() -> void:
 			var l: Array = list[i]
 			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, l[2]), Vector3(l[0], 0, l[1])))
 		var mmi := MultiMeshInstance3D.new()
+		# The engine's interpolation blends each instance slot between ticks; slots here get
+		# reused for other things, so blending would draw ghosts. Smoothing is done per object.
+		mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		mmi.multimesh = mm
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		# A 20 cm post is under a pixel wide past ~400 m: no need to draw it further away.

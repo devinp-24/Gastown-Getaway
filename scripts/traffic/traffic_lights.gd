@@ -65,6 +65,9 @@ func _mm(mesh: Mesh, colours: bool, per := 1) -> MultiMesh:
 	mm.instance_count = CAPACITY * per
 	mm.visible_instance_count = 0
 	var mi := MultiMeshInstance3D.new()
+	# The engine's interpolation blends each instance slot between ticks; slots here get
+	# reused for other things, so blending would draw ghosts. Smoothing is done per object.
+	mi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	mi.multimesh = mm
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.custom_aabb = AABB(Vector3(-8000, -100, -8000), Vector3(16000, 400, 16000))
