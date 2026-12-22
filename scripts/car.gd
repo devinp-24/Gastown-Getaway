@@ -19,6 +19,9 @@ const MPH := 2.23694
 const UP := Vector3.UP
 ## Physics layer of traffic cars (scripts/traffic/traffic.gd).
 const TRAFFIC_LAYER := 8
+## What the bumpers feel for: buildings and ground, trees, traffic. Not other racing
+## cars: scripts/versus.gd works out those knocks.
+const WALL_MASK := 1 | 4 | TRAFFIC_LAYER
 
 var stats: CarStats
 ## Yaw in radians. 0 = facing -Z (north on the minimap).
@@ -50,7 +53,7 @@ var _flash_t := 0.0
 ## Optional: func(pos: Vector3, heading: float) -> {pos, heading} giving the
 ## nearest point on a road. Set by the city so resets land you on a street.
 var road_finder: Callable
-## Called with (traffic body, our velocity just before the hit) when we run into traffic.
+## Called with (traffic body, our velocity just before the hit, this car) when we run into traffic.
 var on_traffic_hit: Callable
 var prev_velocity := Vector3.ZERO
 var _hit_cooldown := {}
@@ -58,6 +61,15 @@ var _hit_cooldown := {}
 var paint_override := Color(0, 0, 0, 0)
 ## For the showroom: a frozen car that only shows its model.
 var display_only := false
+
+## An AI at the wheel (scripts/racer.gd): its drive(delta) sets the in_* controls below.
+## Without one, the car takes the player's controls.
+var driver: Node = null
+var in_throttle := 0.0
+var in_brake := 0.0
+var in_steer := 0.0
+var in_handbrake := false
+var _yaw_kick := 0.0  # spin left over from being knocked (rad/s)
 
 @onready var ball: RigidBody3D = $Ball
 @onready var model: Node3D = $Model
@@ -147,6 +159,7 @@ func _teleport(ground_pos: Vector3, yaw: float) -> void:
 	ball.global_position = ground_pos + UP * (stats.ball_radius + 0.05)
 	speed = 0.0
 	_steer = 0.0
+	_yaw_kick = 0.0
 	model.global_transform = Transform3D(Basis(UP, heading), ground_pos)
 	ball.reset_physics_interpolation()
 	model.reset_physics_interpolation()
@@ -160,6 +173,16 @@ func set_headlights(on: bool) -> void:
 		l.visible = on
 	for m in _light_materials:
 		m.emission_energy_multiplier = 3.0 if on else 1.2
+
+
+## Half the length of the car's body.
+func half_length() -> float:
+	return _half_length
+
+
+## Knocked round by another racer: `yaw` radians in all, dying away quickly.
+func knock_turn(yaw: float) -> void:
+	_yaw_kick = clampf(_yaw_kick + yaw * 4.0, -3.5, 3.5)
 
 
 func forward() -> Vector3:
@@ -188,16 +211,23 @@ func _physics_process(delta: float) -> void:
 	if stats == null:
 		return
 
-	var throttle := Input.get_action_strength("accelerate")
-	var brake := Input.get_action_strength("brake")
-	var steer_in := Input.get_action_strength("steer_left") - Input.get_action_strength("steer_right")
-	var handbrake := Input.is_action_pressed("handbrake")
+	if driver:
+		driver.drive(delta)
+	else:
+		in_throttle = Input.get_action_strength("accelerate")
+		in_brake = Input.get_action_strength("brake")
+		in_steer = Input.get_action_strength("steer_left") - Input.get_action_strength("steer_right")
+		in_handbrake = Input.is_action_pressed("handbrake")
+	var throttle := in_throttle
+	var brake := in_brake
+	var steer_in := in_steer
+	var handbrake := in_handbrake
 	if not controls_enabled:
 		throttle = 0.0
 		brake = 0.0
 		steer_in = 0.0
 		handbrake = true
-	elif Input.is_action_just_pressed("reset_car"):
+	elif driver == null and Input.is_action_just_pressed("reset_car"):
 		reset_upright()
 		return
 	throttle_amount = throttle
@@ -253,12 +283,16 @@ func _physics_process(delta: float) -> void:
 		yaw_rate *= 1.5
 	if not grounded:
 		yaw_rate *= 0.25
-	heading = wrapf(heading + yaw_rate * delta, -PI, PI)
+	_yaw_kick = move_toward(_yaw_kick * exp(-3.0 * delta), 0.0, delta * 0.4)
+	heading = wrapf(heading + (yaw_rate + _yaw_kick) * delta, -PI, PI)
 
 	_apply_bumpers()
 	_update_model(delta, lateral)
 	if ball.global_position.y < -3.5:
-		reset_upright()  # fell in the water: back to the nearest road
+		if driver:
+			driver.rescue()
+		else:
+			reset_upright()  # fell in the water: back to the nearest road
 
 
 func _check_ground() -> void:
@@ -284,7 +318,7 @@ func _apply_bumpers() -> void:
 	for p in probes:
 		var dir: Vector3 = fwd * p[1]
 		var from: Vector3 = center + rgt * p[0]
-		var query := PhysicsRayQueryParameters3D.create(from, from + dir * half_len)
+		var query := PhysicsRayQueryParameters3D.create(from, from + dir * half_len, WALL_MASK)
 		query.exclude = [ball.get_rid()]
 		var hit := space.intersect_ray(query)
 		if hit.is_empty() or hit.normal.dot(UP) > 0.6:
@@ -316,7 +350,7 @@ func _report_hit(body: CollisionObject3D) -> void:
 		return
 	_hit_cooldown[body.get_instance_id()] = now
 	if on_traffic_hit.is_valid():
-		on_traffic_hit.call(body, prev_velocity)
+		on_traffic_hit.call(body, prev_velocity, self)
 
 
 func _update_model(delta: float, lateral: float) -> void:
@@ -553,8 +587,11 @@ func _build_custom_model() -> void:
 		spinner.add_child(w)
 		w.global_transform = xf
 		_wheels.append([steer_pivot, spinner, key.ends_with("fl") or key.ends_with("fr")])
-	# Headlights at the front of the model.
+	# Headlights at the front of the model. (Opponents' only glow: real spotlights are
+	# costly, and the renderer allows just a few on any one thing.)
 	_headlights.clear()
+	if driver:
+		return
 	var front := box.position.z if not first else -s.body_size.z * 0.5
 	for side in [-1.0, 1.0]:
 		var spot := SpotLight3D.new()
@@ -567,6 +604,42 @@ func _build_custom_model() -> void:
 		spot.visible = _headlights_on
 		_body_pivot.add_child(spot)
 		_headlights.append(spot)
+
+
+## Joins the body's parts into one mesh, one surface per material, and leaves the wheels
+## out of the shadows: an opponent's car then costs a handful of draw calls, not twenty
+## (each drawn again for every shadow pass). Looks the same.
+func merge_body() -> void:
+	var by_name := {}  # material name -> [SurfaceTool, Material]
+	var inv := _body_pivot.global_transform.affine_inverse()
+	var parts: Array[MeshInstance3D] = []
+	for n in _body_pivot.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi.mesh == null or mi.is_queued_for_deletion():
+			continue
+		parts.append(mi)
+		for si in mi.mesh.get_surface_count():
+			var mat := mi.get_active_material(si)
+			var key := (mat.resource_name.get_slice(".", 0) if mat and mat.resource_name != "" else str(mat)) \
+					+ str(_has_vertex_colours(mi.mesh, si))
+			if not by_name.has(key):
+				var st := SurfaceTool.new()
+				st.begin(Mesh.PRIMITIVE_TRIANGLES)
+				by_name[key] = [st, mat]
+			(by_name[key][0] as SurfaceTool).append_from(mi.mesh, si, inv * mi.global_transform)
+	var mesh := ArrayMesh.new()
+	for key in by_name:
+		(by_name[key][0] as SurfaceTool).commit(mesh)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, by_name[key][1])
+	for mi in parts:
+		mi.mesh = null
+	var one := MeshInstance3D.new()
+	one.name = "MergedBody"
+	one.mesh = mesh
+	_body_pivot.add_child(one)
+	for w in _wheels:
+		for m in (w[1] as Node3D).find_children("*", "MeshInstance3D", true, false):
+			(m as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 ## Red and blue flashers over the light bar: the highest part of the roof.

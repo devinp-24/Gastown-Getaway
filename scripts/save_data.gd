@@ -1,6 +1,7 @@
 class_name SaveData
 extends RefCounted
-## Progress between sessions: best Blitz times, how many races are unlocked, and settings
+## Progress between sessions: best times and places, how many races are unlocked in each
+## mode, and settings
 ## (volumes, display, the last choices made in the menus, each car's colour).
 
 static var path := "user://progress.cfg"
@@ -28,15 +29,32 @@ static func record_time(race_id: String, seconds: float) -> bool:
 	return true
 
 
-## How many races are open (the first one always is).
-static func unlocked() -> int:
-	return int(_load().get_value("progress", "unlocked", 1))
+## Best finishing place in a race against opponents, or 0 if never finished.
+static func best_place(race_id: String) -> int:
+	return int(_load().get_value("place", race_id, 0))
 
 
-static func unlock(count: int) -> void:
+static func record_place(race_id: String, place: int) -> void:
 	var cfg := _load()
-	if count > int(cfg.get_value("progress", "unlocked", 1)):
-		cfg.set_value("progress", "unlocked", count)
+	var best := int(cfg.get_value("place", race_id, 0))
+	if best == 0 or place < best:
+		cfg.set_value("place", race_id, place)
+		cfg.save(path)
+
+
+static func _unlock_key(mode: String) -> String:
+	return "unlocked" if mode == "blitz" else "unlocked_" + mode
+
+
+## How many races are open in a mode (the first one always is).
+static func unlocked(mode := "blitz") -> int:
+	return int(_load().get_value("progress", _unlock_key(mode), 1))
+
+
+static func unlock(count: int, mode := "blitz") -> void:
+	var cfg := _load()
+	if count > int(cfg.get_value("progress", _unlock_key(mode), 1)):
+		cfg.set_value("progress", _unlock_key(mode), count)
 		cfg.save(path)
 
 
@@ -56,7 +74,17 @@ static func set_setting(key: String, value: Variant) -> void:
 	cfg.save(path)
 
 
-## How many races have been won (finished at least once).
+## How many races against opponents have been won outright.
+static func firsts(race_ids: Array) -> int:
+	var cfg := _load()
+	var n := 0
+	for id in race_ids:
+		if int(cfg.get_value("place", id, 0)) == 1:
+			n += 1
+	return n
+
+
+## How many Blitz races have been won (finished at least once).
 static func wins(race_ids: Array) -> int:
 	var cfg := _load()
 	var n := 0

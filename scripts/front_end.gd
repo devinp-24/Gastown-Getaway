@@ -6,13 +6,15 @@ class_name FrontEnd
 ## colour and a Vancouver street sign. Mouse, keyboard and gamepad all work.
 ## Main (scripts/main.gd) shows it at startup and from the pause menu.
 
-## Start driving: {mode: "cruise"|"blitz", race, start, time, car, paint}
+## Start driving: {mode: "cruise"|"blitz"|"checkpoint", race, start, time, car, paint,
+## traffic, pedestrians, opponents, level}
 signal go(setup: Dictionary)
 signal quit_game
 ## Time of day picked on the Races screen: previewed live behind the menus.
 signal time_preview(index: int)
 
 const TIMES := ["Afternoon", "Sunset", "Night", "Sunrise"]
+const OPPONENTS := [3, 5, 7]
 ## Traffic and pedestrian settings: [label, density].
 const DENSITIES := [["None", 0.0], ["Light", 0.45], ["Normal", 1.0], ["Heavy", 1.4]]
 ## Paint colours, named after Vancouver. The first is each car's own colour.
@@ -33,17 +35,21 @@ const PAINTS := [
 const MODES := [
 	["cruise", "Cruise", "Free roam. No timer, no rules: just you and the city. Press M any time for the city map."],
 	["blitz", "Blitz Race", "Swing through the checkpoints, in order, and make the finish before the clock runs out. Any route you like."],
-	["checkpoint", "Checkpoint Race", "Race other drivers through the checkpoints. Coming with traffic and opponents."],
-	["circuit", "Circuit Race", "Laps of a closed course against other drivers. Coming with traffic and opponents."],
+	["checkpoint", "Checkpoint Race", "Race other drivers through the checkpoints, in order. First to the finish wins. Any route you like."],
+	["circuit", "Circuit Race", "Laps of a closed course against other drivers. Coming next."],
 ]
 
 var cars: Array = []  # CarStats
 var races: Array = []
+var versus_races: Array = []  # Checkpoint races
 var places: Array = []  # city.map_points(): [name, pos, view]
 var sfx: Node
 
 var mode := "cruise"
 var race := 0
+var versus_race := 0
+var opponents := 1  # index into OPPONENTS
+var level := 0  # index into Versus.SKILLS
 var start := 0
 var time := 0
 var traffic := 2  # index into DENSITIES
@@ -236,7 +242,8 @@ func _main() -> void:
 	var pads := Input.get_connected_joypads()
 	var last_race := String(SaveData.setting("last_race_name", "None yet"))
 	for pair in [
-			["Blitz races won", "%d of %d" % [SaveData.wins(ids), races.size()]],
+			["Races won", "Blitz %d of %d   ·   Checkpoint %d of %d" % [SaveData.wins(ids), races.size(),
+					SaveData.firsts(versus_races.map(func(r): return r["id"])), versus_races.size()]],
 			["Last race", last_race],
 			["Last vehicle", cars[car].display_name if car < cars.size() else ""],
 			["Controller", Input.get_joy_name(pads[0]) if pads.size() > 0 else "Keyboard"],
@@ -277,7 +284,7 @@ func _races() -> void:
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.custom_minimum_size = Vector2(330, 54)
 		b.add_theme_font_size_override("font_size", 30)
-		var soon: bool = m[0] in ["checkpoint", "circuit"]
+		var soon: bool = m[0] == "circuit"
 		b.disabled = soon
 		if soon:
 			b.text = m[1] + "   SOON"
@@ -309,33 +316,49 @@ func _fill_race_side(right: VBoxContainer) -> void:
 	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	desc.custom_minimum_size = Vector2(500, 0)
 	var info := UiKit.label("", 22, UiKit.WHITE, UiKit.SEMI)
-	if mode == "blitz":
+	var tsel: MenuSelector = MenuSelector.new(TIMES.map(func(t): return {"text": t}), time)
+	if mode in ["blitz", "checkpoint"]:
+		var versus := mode == "checkpoint"
+		var list: Array = versus_races if versus else races
 		right.add_child(UiKit.heading("Race Name"))
-		var open := SaveData.unlocked()
+		var open := SaveData.unlocked(mode)
 		var items: Array = []
-		for i in races.size():
-			items.append({"text": ("%d.  %s" % [i + 1, races[i]["name"]]) + ("   LOCKED" if i >= open else ""),
+		for i in list.size():
+			items.append({"text": ("%d.  %s" % [i + 1, list[i]["name"]]) + ("   LOCKED" if i >= open else ""),
 					"locked": i >= open})
-		var sel := MenuSelector.new(items, race)
+		var sel := MenuSelector.new(items, versus_race if versus else race)
 		right.add_child(sel)
 		right.add_child(_gap(6))
-		right.add_child(UiKit.label("Blitz Race", 26, UiKit.YELLOW, UiKit.BOLD))
+		right.add_child(UiKit.label("Checkpoint Race" if versus else "Blitz Race", 26, UiKit.YELLOW, UiKit.BOLD))
 		right.add_child(desc)
 		right.add_child(info)
 		var update := func(i: int) -> void:
-			race = i
-			var r: Dictionary = races[i]
+			if versus:
+				versus_race = i
+			else:
+				race = i
+			var r: Dictionary = list[i]
 			var best := SaveData.best_time(r["id"])
 			desc.text = String(r.get("blurb", MODES[1][2]))
 			if i >= open:
-				info.text = "Locked: win \"%s\" to open it." % races[i - 1]["name"]
+				info.text = ("Locked: finish top three in \"%s\" to open it." if versus else "Locked: win \"%s\" to open it.") % list[i - 1]["name"]
+			elif versus:
+				var place := SaveData.best_place(r["id"])
+				info.text = "%d checkpoints   ·   %.1f km   ·   best %s%s" % [
+					r["checkpoints"].size(), r["route_m"] / 1000.0, Versus.ordinal(place) if place > 0 else "—",
+					"  in  " + Menu.clock(best) if best > 0.0 else ""]
 			else:
 				info.text = "%d checkpoints   ·   %.1f km   ·   limit %s   ·   best %s" % [
 					r["checkpoints"].size(), r["route_m"] / 1000.0, Menu.clock(float(r["time_limit"])),
 					Menu.clock(best) if best > 0.0 else "—"]
 			_set_next_enabled(i < open)
-		sel.changed.connect(update)
-		update.call(race)
+		sel.changed.connect(func(i: int):
+			update.call(i)
+			# Each race has its own time of day; change it below if you like.
+			time = int(list[i].get("time_of_day", 0))
+			tsel.set_items(tsel.items, time)
+			time_preview.emit(time))
+		update.call(versus_race if versus else race)
 	elif mode == "cruise":
 		right.add_child(UiKit.heading("Start At"))
 		var items: Array = [{"text": "Gastown (Water St.)"}]
@@ -350,11 +373,10 @@ func _fill_race_side(right: VBoxContainer) -> void:
 		right.add_child(desc)
 		_set_next_enabled(true)
 	# Time of day, traffic and pedestrians side by side.
-	right.add_child(_gap(14))
+	right.add_child(_gap(4 if mode == "checkpoint" else 14))
 	var opts := HBoxContainer.new()
 	opts.add_theme_constant_override("separation", 8)
 	right.add_child(opts)
-	var times: Array = TIMES.map(func(t): return {"text": t})
 	var levels: Array = DENSITIES.map(func(d): return {"text": d[0]})
 	for which in ["Time of Day", "Traffic", "Pedestrians"]:
 		var col := VBoxContainer.new()
@@ -364,7 +386,7 @@ func _fill_race_side(right: VBoxContainer) -> void:
 		var dsel: MenuSelector
 		match which:
 			"Time of Day":
-				dsel = MenuSelector.new(times, time)
+				dsel = tsel
 				dsel.changed.connect(func(i: int):
 					time = i
 					time_preview.emit(i))
@@ -378,6 +400,28 @@ func _fill_race_side(right: VBoxContainer) -> void:
 		dsel.compact = true
 		col.add_child(dsel)
 		opts.add_child(col)
+	if mode == "checkpoint":
+		var more := HBoxContainer.new()
+		more.add_theme_constant_override("separation", 8)
+		right.add_child(more)
+		for which in ["Opponents", "Skill", ""]:
+			var col := VBoxContainer.new()
+			col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			col.size_flags_stretch_ratio = {"Opponents": 1.0, "Skill": 1.12, "": 1.05}[which]
+			more.add_child(col)
+			if which == "":
+				continue  # leaves room for the arrow button
+			col.add_child(UiKit.heading(which))
+			var dsel: MenuSelector
+			if which == "Opponents":
+				dsel = MenuSelector.new(OPPONENTS.map(func(n): return {"text": str(n)}), opponents)
+				dsel.changed.connect(func(i: int): opponents = i)
+			else:
+				dsel = MenuSelector.new(Versus.SKILLS.map(func(s): return {"text": s["name"]}), level)
+				dsel.changed.connect(func(i: int): level = i)
+			dsel.custom_minimum_size = Vector2(150, 52)
+			dsel.compact = true
+			col.add_child(dsel)
 	# Selectors use left/right for their values, so "up" from the first one goes back
 	# to the mode list (for keyboard and gamepad).
 	var first_sel := right.get_child(1) as Control
@@ -588,23 +632,35 @@ func _records() -> void:
 	col.add_theme_constant_override("separation", 16)
 	col.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	c.add_child(col)
-	var card := UiKit.card(0.3)
-	col.add_child(card)
-	var grid := GridContainer.new()
-	grid.columns = 4
-	grid.add_theme_constant_override("h_separation", 70)
-	grid.add_theme_constant_override("v_separation", 6)
-	card.add_child(grid)
-	for h in ["BLITZ RACE", "TIME LIMIT", "YOUR BEST", ""]:
-		grid.add_child(UiKit.label(h, 19, UiKit.YELLOW, UiKit.BOLD))
-	var open := SaveData.unlocked()
-	for i in races.size():
-		var r: Dictionary = races[i]
-		var best := SaveData.best_time(r["id"])
-		grid.add_child(UiKit.label("%d.  %s" % [i + 1, r["name"]], 25, UiKit.WHITE, UiKit.SEMI))
-		grid.add_child(UiKit.label(Menu.clock(float(r["time_limit"])), 25))
-		grid.add_child(UiKit.label(Menu.clock(best) if best > 0.0 else "—", 25, UiKit.YELLOW if best > 0.0 else UiKit.WHITE))
-		grid.add_child(UiKit.label("Won" if best > 0.0 else ("Open" if i < open else "Locked"), 22, UiKit.DIM))
+	var tables := HBoxContainer.new()
+	tables.add_theme_constant_override("separation", 24)
+	col.add_child(tables)
+	for which in ["blitz", "checkpoint"]:
+		var versus: bool = which == "checkpoint"
+		var card := UiKit.card(0.3)
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		tables.add_child(card)
+		var grid := GridContainer.new()
+		grid.columns = 3
+		grid.add_theme_constant_override("h_separation", 26)
+		grid.add_theme_constant_override("v_separation", 3)
+		card.add_child(grid)
+		for h in ["CHECKPOINT RACE" if versus else "BLITZ RACE", "BEST TIME", "PLACE" if versus else "LIMIT"]:
+			grid.add_child(UiKit.label(h, 19, UiKit.YELLOW, UiKit.BOLD))
+		var open := SaveData.unlocked(which)
+		var list: Array = versus_races if versus else races
+		for i in list.size():
+			var r: Dictionary = list[i]
+			var best := SaveData.best_time(r["id"])
+			var place := SaveData.best_place(r["id"])
+			grid.add_child(UiKit.label("%d.  %s" % [i + 1, r["name"]], 23, UiKit.WHITE if i < open else UiKit.DIM, UiKit.SEMI))
+			grid.add_child(UiKit.label(Menu.clock(best) if best > 0.0 else ("—" if i < open else "Locked"), 23,
+					UiKit.YELLOW if best > 0.0 else UiKit.DIM))
+			if versus:
+				grid.add_child(UiKit.label(Versus.ordinal(place) if place > 0 else "—", 23, UiKit.YELLOW if place == 1 else UiKit.WHITE))
+			else:
+				grid.add_child(UiKit.label(Menu.clock(float(r["time_limit"])), 23))
 	_confirm_reset = false
 	var reset := UiKit.button("Reset progress", func(): pass, 280)
 	reset.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -808,7 +864,8 @@ static func _pad_axis(axis: int, dir: float) -> String:
 
 func _go() -> void:
 	_save_choices()
-	go.emit({"mode": mode, "race": race, "start": start, "time": time, "car": car,
+	go.emit({"mode": mode, "race": versus_race if mode == "checkpoint" else race,
+			"opponents": OPPONENTS[opponents], "level": level, "start": start, "time": time, "car": car,
 			"traffic": DENSITIES[traffic][1], "pedestrians": DENSITIES[peds][1],
 			"paint": PAINTS[_paint.get(cars[car].display_name, 0)][1]})
 
@@ -822,9 +879,12 @@ func paint_for(stats: CarStats) -> Color:
 
 func _load_choices() -> void:
 	mode = String(SaveData.setting("mode", "cruise"))
-	if mode not in ["cruise", "blitz"]:
+	if mode not in ["cruise", "blitz", "checkpoint"]:
 		mode = "cruise"
 	race = clampi(int(SaveData.setting("race", 0)), 0, maxi(races.size() - 1, 0))
+	versus_race = clampi(int(SaveData.setting("versus_race", 0)), 0, maxi(versus_races.size() - 1, 0))
+	opponents = clampi(int(SaveData.setting("opponents", 1)), 0, OPPONENTS.size() - 1)
+	level = clampi(int(SaveData.setting("level", 0)), 0, Versus.SKILLS.size() - 1)
 	start = clampi(int(SaveData.setting("start", 0)), 0, places.size())
 	time = clampi(int(SaveData.setting("time", 0)), 0, TIMES.size() - 1)
 	car = clampi(int(SaveData.setting("car", 0)), 0, maxi(cars.size() - 1, 0))
@@ -836,6 +896,9 @@ func _load_choices() -> void:
 func _save_choices() -> void:
 	SaveData.set_setting("mode", mode)
 	SaveData.set_setting("race", race)
+	SaveData.set_setting("versus_race", versus_race)
+	SaveData.set_setting("opponents", opponents)
+	SaveData.set_setting("level", level)
 	SaveData.set_setting("start", start)
 	SaveData.set_setting("time", time)
 	SaveData.set_setting("car", car)

@@ -26,7 +26,8 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 - [x] **Cruise**: drive anywhere with no goal. *(Milestone 1)*
 - [x] **Blitz**: hit the checkpoints in order, then the finish, inside a time limit. Choose
       your own route. *(Milestone 3: six races, see below)*
-- [ ] **Checkpoint**: race AI opponents to a finish through live traffic, police and pedestrians.
+- [x] **Checkpoint**: race AI opponents to a finish through live traffic and pedestrians.
+      *(Milestone 5: eight races, see "Checkpoint races" below; police join in Milestone 6)*
 - [ ] **Circuit**: barriers close off city streets to form a lap course, racing AI opponents.
 - [ ] **Cops & Robbers** (multiplayer): two teams each steal the other team's gold and bring it back to their own hideout.
 - [x] Each race mode is a list of missions; winning one unlocks the next. Best times saved.
@@ -111,7 +112,8 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 4. **Traffic** ✅ Lane graph built from the street data, AI cars and buses, traffic
    lights and stop signs, crashes, pedestrians, density settings. See "Traffic and
    pedestrians" below.
-5. **Checkpoint and Circuit races.** AI opponents racing to checkpoints, barriers for circuits.
+5. **Checkpoint and Circuit races.** Checkpoint ✅: eight races against AI opponents, see
+   "Checkpoint races" below. Next: Circuit (barriers, laps), reusing the same opponents.
 6. **Damage, police, pedestrians.**
 7. **Weather and time of day.**
 8. **Menus, the full car roster, sound and music.**
@@ -140,7 +142,38 @@ named landmarks for the downtown area out of an OpenStreetMap extract.
 - **Landmarks**: special buildings are matched by OSM name. Some are re-skinned, and some
   are hidden and rebuilt as hand-made models in `scripts/landmarks.gd`.
 
+## Checkpoint races (Milestone 5)
+
+- **Rules** (`scripts/versus.gd`, extends `blitz.gd`): grid start with you at the back,
+  every checkpoint in order, any route, no time limit. Top three opens the next race.
+  Places come from checkpoints passed, then road distance to the next one.
+- **Opponents** (`scripts/racer.gd`) drive the same `car.tscn` and physics as you: the car
+  asks its `driver` for throttle, brake and steering instead of the player. They follow a
+  racing line, plan speeds from its bends (braking in time), look 3 seconds ahead ten times
+  a second for traffic, wrecks and other racers and pick the clearest place across the
+  road, mount the sidewalk to get round a jam, back out when wedged, and as a last resort
+  are put back on the road.
+- **Racing lines** (`tools/race_lines.py`, run by `make_races.py`) are worked out ahead of
+  time into `races/lines/`: the quickest route through the checkpoints on the traffic graph
+  (one-way streets obeyed, no U-turns), three or four different routes per race, each
+  smoothed out-in-out within the road.
+- **Fair races.** Opponents drive cars near yours in pace (take the bus and you race
+  buses). They speed up a little when behind you and ease off when well ahead; `SKILLS` in
+  `versus.gd` sets how much, and how hard they corner.
+- **Contact** between racing cars is worked out in `versus.gd` (`_contacts`): each car is a
+  row of circles; weight counts, and a knock on a corner spins the car.
+- **Drawing.** An opponent's body is one merged mesh and only the body casts shadows.
+- **Tests.** `--only=checkpoint` checks every racing line is drivable, races two of the
+  eight to the finish with an AI in your seat, and rams an opponent. Add `--race=N`,
+  `--all-races`, `--level=1`, `--bot=SPEED`, `--debug-racers`. Run it with
+  `--fixed-fps 60` before the `--` and a 7 minute race takes about 40 seconds.
+
 ## Streets, lanes and bridges
+
+- **Every lane is clear**: `_lanes_clear_test` drives a ray down every lane on the map.
+  `build_city.py` cuts buildings back from streets, keeps bridge columns out of decks
+  passing below, brings merging ramps level with the deck they join (no ledges), and fits
+  the arena between its viaducts.
 
 - **Lane markings come from the traffic road graph** (`build_markings` in
   `tools/build_city.py`), with the same lane maths as `RoadNet.lane_offset` and
@@ -257,7 +290,9 @@ of landmarks (`menu_camera.gd`), which also previews the time of day you pick.
   colours named after Vancouver, saved per car. Stat bars are relative to the roster.
 - **Races** also sets Traffic and Pedestrians: None, Light, Normal or Heavy (saved).
   Cop density joins them with the police.
-- Checkpoint and Circuit races are listed as "soon": they need opponents.
+- **Checkpoint** adds Opponents (3, 5, 7) and Skill (Amateur, Professional). Picking a race
+  sets its own time of day, which you can then change.
+- Circuit races are listed as "soon".
 - Mouse, keyboard and gamepad everywhere. Esc / B goes back.
 - The autotest walks the whole flow (`_menu_test`).
 

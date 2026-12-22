@@ -1,3 +1,4 @@
+class_name Blitz
 extends Node3D
 ## Blitz mode, as in Midtown Madness: drive through every checkpoint, in order,
 ## before the clock runs out. You pick the route. Races live in races/blitz.json
@@ -6,7 +7,6 @@ extends Node3D
 signal finished(race: Dictionary, success: bool, seconds: float)
 signal checkpoint_passed(index: int, total: int)
 
-const RACES_FILE := "res://races/blitz.json"
 ## How close (horizontally) you must pass to a checkpoint, in metres.
 const GATE_RADIUS := 14.0
 const GATE_HALF_SPAN := 9.0
@@ -23,7 +23,10 @@ var running := false
 var time_left := 0.0
 var elapsed := 0.0
 var next_index := 0
+## Time of day picked in the menus (-1 = the race's own).
+var time_choice := -1
 var _gates: Array[Node3D] = []
+var _over := false
 var _run := 0  # bumps on every start/stop so stale countdowns give up
 var _mat_next: StandardMaterial3D
 var _mat_later: StandardMaterial3D
@@ -32,7 +35,7 @@ var _mat_finish: StandardMaterial3D
 
 
 func _ready() -> void:
-	races = JSON.parse_string(FileAccess.get_file_as_string(RACES_FILE))
+	races = JSON.parse_string(FileAccess.get_file_as_string(races_file()))
 	_mat_next = _glow(Color(1.0, 0.85, 0.15), 2.0)
 	_mat_later = _glow(Color(0.3, 0.8, 1.0), 0.6)
 	_mat_finish = _glow(Color(1.0, 1.0, 1.0), 1.5)
@@ -44,28 +47,40 @@ func _ready() -> void:
 	_mat_beam.disable_fog = true
 
 
+func races_file() -> String:
+	return "res://races/blitz.json"
+
+
+func mode_id() -> String:
+	return "blitz"
+
+
 func in_race() -> bool:
 	return not race.is_empty()
+
+
+## Finished (or out of time), waiting for the results.
+func at_finish() -> bool:
+	return in_race() and _over
 
 
 ## Start race number i: put the car on the line, build the gates, count down.
 func start(i: int) -> void:
 	stop()
 	_run += 1
+	_over = false
 	var run := _run
 	race = races[i].duplicate(true)
 	race["index"] = i
+	race["mode"] = mode_id()
 	if time_of_day:
-		time_of_day.apply(int(race.get("time_of_day", 0)))
-	var s: Dictionary = race["start"]
-	var p := Vector3(s["pos"][0], 0.0, s["pos"][1])
-	var d := Vector2(s["dir"][0], s["dir"][1])
-	car._teleport(car._surface_below(p + Vector3.UP * 3.0), atan2(-d.x, -d.y))
-	car.controls_enabled = false
+		time_of_day.apply(time_choice if time_choice >= 0 else int(race.get("time_of_day", 0)))
 	_build_gates()
 	next_index = 0
-	time_left = float(race["time_limit"])
+	time_left = float(race.get("time_limit", 0.0))
 	elapsed = 0.0
+	_line_up()
+	car.controls_enabled = false
 	hud.set_race(race)
 	_update_gates()
 	_push_hud()
@@ -83,6 +98,20 @@ func start(i: int) -> void:
 	sfx.beep(true)
 	car.controls_enabled = true
 	running = true
+	_go()
+
+
+## Puts the car on the start line.
+func _line_up() -> void:
+	var s: Dictionary = race["start"]
+	var p := Vector3(s["pos"][0], 0.0, s["pos"][1])
+	var d := Vector2(s["dir"][0], s["dir"][1])
+	car._teleport(car._surface_below(p + Vector3.UP * 3.0), atan2(-d.x, -d.y))
+
+
+## GO! (for modes with more than one car)
+func _go() -> void:
+	pass
 
 
 ## Leave the race (back to free roam).
@@ -137,6 +166,7 @@ func _pass_checkpoint() -> void:
 
 func _end(success: bool) -> void:
 	running = false
+	_over = true
 	car.controls_enabled = false
 	if success:
 		sfx.finish()

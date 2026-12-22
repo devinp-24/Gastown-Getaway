@@ -54,6 +54,8 @@ var density := 1.0
 var night := false
 var player: Node3D  # the player's car (scripts/car.gd)
 var camera: Camera3D
+## Other racing cars (scripts/racer.gd's): traffic brakes for them and gets hit by them.
+var racers: Array = []
 var net := RoadNet.new()
 var cars: Array = []  # TrafficCar
 var clock := 0.0
@@ -190,22 +192,30 @@ func approach_group(edge: int, dir: int) -> int:
 	return g
 
 
-## Called by the player's car when it hits one of ours (`vel`: its velocity just before).
-func on_player_hit(body: Node, vel: Vector3) -> void:
-	if not body.has_meta("traffic_car") or player == null:
+## Takes away traffic within `radius` of a spot (a starting grid).
+func clear_near(p: Vector3, radius: float) -> void:
+	for c in cars.duplicate():
+		if (c as TrafficCar).pos.distance_to(p) < radius:
+			_remove(c)
+
+
+## Called by a racing car (yours or an opponent's) when it hits one of ours.
+## `vel`: its velocity just before.
+func on_car_hit(body: Node, vel: Vector3, who: Node3D) -> void:
+	if not body.has_meta("traffic_car") or who == null:
 		return
 	var c: TrafficCar = body.get_meta("traffic_car")
 	var mine := c.fwd * c.speed if not c.knocked else c.body.linear_velocity
 	var rel := vel - mine
-	var mp: float = player.stats.mass
+	var mp: float = who.stats.mass
 	var mt: float = _kinds[c.kind]["mass"]
 	if rel.length() < 3.0 and not c.knocked:
 		c.speed = 0.0  # a nudge: it stops (and honks)
 		c.wait = maxf(c.wait, 2.0)
 		return
 	_knock(c, mine + rel * (2.0 * mp / (mp + mt)) * 0.85)
-	# The player carries on, slowed by how heavy the other car was.
-	player.ball.linear_velocity = vel - rel * (mt / (mp + mt)) * 0.9
+	# They carry on, slowed by how heavy the other car was.
+	who.ball.linear_velocity = vel - rel * (mt / (mp + mt)) * 0.9
 
 
 # --- Building the car kinds -----------------------------------------------------------
@@ -380,6 +390,9 @@ func _try_spawn(anywhere: bool) -> bool:
 		return false
 	if not anywhere and camera and d < 200.0 and camera.is_position_in_frustum(p):
 		return false  # don't pop into view
+	for r in racers:
+		if (r as Node3D).ball.global_position.distance_to(p) < 45.0:
+			return false
 	for c in cars:
 		if (c as TrafficCar).pos.distance_to(p) < 18.0:
 			return false
@@ -540,6 +553,10 @@ func _drive(c: TrafficCar, delta: float, ppos: Vector3, pvel: Vector3) -> void:
 	var blocked_by_you := _player_ahead(c, ppos, pvel)
 	if blocked_by_you < INF:
 		want = minf(want, sqrt(2.0 * BRAKE * maxf(blocked_by_you - 9.5, 0.0)))
+	for r in racers:
+		var other := _player_ahead(c, (r as Node3D).ball.global_position, pvel)
+		if other < INF:
+			want = minf(want, sqrt(2.0 * BRAKE * maxf(other - 9.5, 0.0)))
 	# Speed toward what we want.
 	if want > c.speed:
 		c.speed = minf(want, c.speed + ACCEL * delta)

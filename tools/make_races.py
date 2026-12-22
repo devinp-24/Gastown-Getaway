@@ -1,4 +1,6 @@
-"""Builds races/blitz.json: the Blitz races, with every checkpoint snapped onto a real road.
+"""Builds races/blitz.json (Blitz) and races/checkpoint.json with races/lines/*.json
+(Checkpoint races and their opponents' racing lines, see race_lines.py), with every
+checkpoint snapped onto a real road.
 
 For each race, checkpoints are named by landmark key (from map/vancouver.json) or by
 OpenStreetMap place name. Each one is moved to the nearest node of a proper street at
@@ -16,7 +18,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 from build_city import DRIVABLE_FOR_RACES, ROAD_WIDTH, Proj  # noqa: E402
-from shapely.geometry import Point, Polygon  # noqa: E402
+import race_lines  # noqa: E402
+from shapely.geometry import LineString, Point, Polygon  # noqa: E402
 from shapely.strtree import STRtree  # noqa: E402
 
 # Checkpoints and starts only go on real streets at ground level: never a service lane,
@@ -96,6 +99,97 @@ RACES = [
                         ("landmark", "science_world", "Science World")],
     },
 ]
+
+
+# Checkpoint races, against opponents. No time limit; first to the finish wins.
+CHECKPOINT_RACES = [
+    {
+        "id": "harbour_dash", "name": "Harbour Dash", "time": 0,
+        "blurb": "A quick sprint through the business district. Learn to share the road.",
+        "start": ("landmark", "canada_place", "Canada Place"),
+        "checkpoints": [("landmark", "marine_building", "Marine Building"),
+                        ("landmark", "hotel_vancouver", "Hotel Vancouver"),
+                        ("landmark", "library", "Central Library"),
+                        ("landmark", "harbour_centre", "Harbour Centre")],
+    },
+    {
+        "id": "robson_rumble", "name": "Robson Rumble", "time": 1,
+        "blurb": "Across downtown at sunset, from the stadium to the sand at English Bay.",
+        "start": ("landmark", "bc_place", "BC Place"),
+        "checkpoints": [("landmark", "library", "Central Library"),
+                        ("poi", "UBC Robson Square", "Robson Square"),
+                        ("poi", "Denman Market", "Denman Street"),
+                        ("landmark", "inukshuk", "English Bay")],
+    },
+    {
+        "id": "chinatown_charge", "name": "Chinatown Charge", "time": 0,
+        "blurb": "Old Vancouver flat out: Gastown, Chinatown and round the hockey arena.",
+        "start": ("landmark", "waterfront_station", "Waterfront Station"),
+        "checkpoints": [("landmark", "gassy_jack", "Maple Tree Square"),
+                        ("landmark", "millennium_gate", "Chinatown"),
+                        ("area", "Andy Livingstone Park", "Livingstone Park"),
+                        ("landmark", "arena", "Hockey Arena"),
+                        ("landmark", "sun_tower", "Sun Tower")],
+    },
+    {
+        "id": "west_end_weave", "name": "West End Weave", "time": 3,
+        "blurb": "Sunrise corners. The West End is all side streets, so pick yours well.",
+        "start": ("landmark", "inukshuk", "English Bay"),
+        "checkpoints": [("landmark", "rainbow_crosswalk", "Davie Village"),
+                        ("landmark", "strip_banner", "Granville Strip"),
+                        ("landmark", "marine_building", "Marine Building"),
+                        ("area", "Coal Harbour Park", "Coal Harbour"),
+                        ("poi", "Denman Market", "Denman Street"),
+                        ("area", "Sunset Beach", "Sunset Beach")],
+    },
+    {
+        "id": "midnight_strip", "name": "Midnight Strip", "time": 2,
+        "blurb": "Neon, two bridges and the Strip after dark. Watch for taxis.",
+        "start": ("landmark", "science_world", "Science World"),
+        "checkpoints": [("landmark", "bc_place", "BC Place"),
+                        ("landmark", "strip_banner", "Granville Strip"),
+                        ("street", "Burrard Street Bridge", "Burrard Bridge"),
+                        ("street", "Granville Bridge", "Granville Bridge"),
+                        ("venue", "The Roxy Cabaret", "The Roxie")],
+    },
+    {
+        "id": "park_stampede", "name": "Stanley Park Stampede", "time": 0,
+        "blurb": "A full lap of the park with everyone fighting for the same road, then back to town.",
+        "start": ("area", "Devonian Harbour Park", "Devonian Harbour Park"),
+        "checkpoints": [("landmark", "totems", "Totem Poles", "Stanley Park Drive"),
+                        ("poi", "Lumberman's Arch", "Lumberman's Arch", "Stanley Park Drive"),
+                        ("poi", "Prospect Point", "Prospect Point", "Stanley Park Drive"),
+                        ("area", "Third Beach", "Third Beach", "Stanley Park Drive"),
+                        ("landmark", "inukshuk", "English Bay"),
+                        ("landmark", "hotel_vancouver", "Hotel Vancouver")],
+    },
+    {
+        "id": "bridge_brawl", "name": "Bridge Brawl", "time": 1,
+        "blurb": "Three bridges, no mercy. Speed counts here: bring something quick.",
+        "start": ("landmark", "senakw_tower", "Senakw"),
+        "checkpoints": [("street", "Burrard Street Bridge", "Burrard Bridge"),
+                        ("landmark", "rainbow_crosswalk", "Davie Village"),
+                        ("street", "Cambie Street Bridge", "Cambie Bridge"),
+                        ("poi", "Olympic Village Station", "Olympic Village"),
+                        ("street", "Granville Bridge", "Granville Bridge"),
+                        ("landmark", "bc_place", "BC Place")],
+    },
+    {
+        "id": "grand_tour", "name": "Vancouver Grand Tour", "time": 0,
+        "blurb": "The whole city in one race: harbour, creek, bridges, beaches and park.",
+        "start": ("landmark", "canada_place", "Canada Place"),
+        "checkpoints": [("landmark", "gassy_jack", "Maple Tree Square"),
+                        ("landmark", "science_world", "Science World"),
+                        ("poi", "Olympic Village Station", "Olympic Village"),
+                        ("landmark", "senakw_tower", "Senakw"),
+                        ("street", "Burrard Street Bridge", "Burrard Bridge"),
+                        ("landmark", "inukshuk", "English Bay"),
+                        ("poi", "Prospect Point", "Prospect Point", "Stanley Park Drive"),
+                        ("landmark", "marine_building", "Marine Building"),
+                        ("landmark", "waterfront_station", "Waterfront Station")],
+    },
+]
+GRID_PLACES = 8
 
 
 def main(raw_path, map_json, out_path):
@@ -178,10 +272,18 @@ def main(raw_path, map_json, out_path):
     gate_nodes = {n for n in network if roomy(n)}
     print(f"  {len(gate_nodes)} of {len(network)} road nodes can hold a checkpoint")
 
+    g = race_lines.Graph(json.load(open(os.path.join(os.path.dirname(map_json), "roads.json"))))
+    streets = [LineString([(p[0], p[2]) for p in e["pts"]]) for i, e in enumerate(g.e) if g.on_main(i)]
+    street_tree = STRtree(streets)
+    # Checkpoint races also need every gate on a street the opponents can drive.
+    versus_nodes = {n for n in gate_nodes
+                    if any(streets[j].distance(Point(pos[n])) < 3.0 for j in street_tree.query(Point(pos[n]).buffer(3.0)))}
+    allowed = [gate_nodes]
+
     def nearest(x, z, pool=None):
         """Candidate checkpoint nodes: every allowed node within 60 m of the closest one.
         The race picks among them by how sensible they are to drive to (see pick)."""
-        pool = (pool or network) & gate_nodes
+        pool = (pool or network) & allowed[0]
         d = {n: math.dist(pos[n], (x, z)) for n in pool}
         best = min(d.values())
         return [n for n in pool if d[n] <= best + 60.0], (x, z)
@@ -307,6 +409,67 @@ def main(raw_path, map_json, out_path):
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w") as f:
         json.dump(out, f, indent=1)
+
+    # --- Checkpoint races ---
+    allowed[0] = versus_nodes
+    folder = os.path.dirname(out_path)
+    os.makedirs(os.path.join(folder, "lines"), exist_ok=True)
+
+    def clear(a, b, half):
+        strip = LineString([a, b]).buffer(half, cap_style=2)
+        return not any(blds[j].intersects(strip) for j in bld_tree.query(strip)) \
+            and not any(math.dist((a + b) / 2, c) < r + 20 for c, r in keep_out)
+
+    versus = []
+    for r in CHECKPOINT_RACES:
+        found, start_label = resolve(r["start"])
+        target = found[1]
+        prev = pick(found, None)
+        nodes, labels = [], []
+        for spec in r["checkpoints"]:
+            found, label = resolve(spec)
+            nodes.append(pick(found, prev))
+            prev = nodes[-1]
+            labels.append(label)
+        gates = [(*pos[n], n in bridge_nodes) for n in nodes]
+        hits = race_lines.gate_hits(g, gates)
+        for k, label in enumerate(labels):
+            if not any(gi == k for h in hits.values() for gi, *_ in h):
+                raise SystemExit(f"{r['name']}: no traffic street goes through {label}")
+        s = race_lines.choose_start(g, *target, hits, len(gates), clear)
+        if s is None:
+            raise SystemExit(f"{r['name']}: no room for a starting grid near {start_label}")
+        lines = race_lines.build(g, *s, gates, narrow=[
+            (*lm["pos"], 20.0) for lm in info["landmarks"] if lm["key"] == "millennium_gate"])
+        if not lines:
+            raise SystemExit(f"{r['name']}: no route through every checkpoint")
+        first = lines[0]
+        cps, last = [], 0
+        for k, n in enumerate(nodes):
+            i = first["gates"][k]
+            L = first["points"]
+            d = L[min(i + 1, len(L) - 1)] - L[max(i - 1, 0)]
+            m = math.hypot(d[0], d[2])
+            seg = L[last:i + 1, :][:, [0, 2]]
+            leg = sum(math.dist(p, q) for p, q in zip(seg[:-1], seg[1:]))
+            cps.append({"pos": [round(pos[n][0], 1), round(pos[n][1], 1)],
+                        "dir": [round(d[0] / m, 4), round(d[2] / m, 4)], "label": labels[k],
+                        "leg_m": round(leg), "on_bridge": n in bridge_nodes})
+            last = i
+        spots = race_lines.grid(g, *s, GRID_PLACES)
+        versus.append({"id": r["id"], "name": r["name"], "blurb": r["blurb"], "time_of_day": r["time"],
+                       "start_label": start_label, "grid": spots, "checkpoints": cps,
+                       "route_m": round(first["metres"])})
+        with open(os.path.join(folder, "lines", r["id"] + ".json"), "w") as f:
+            json.dump([{"gates": ln["gates"], "points": [[round(float(v), 1 if k > 2 else 2) for k, v in enumerate(p)]
+                                                         for p in ln["points"]]} for ln in lines],
+                      f, separators=(",", ":"))
+        curv = race_lines.curvature(first["points"])
+        print(f"{r['name']:<22} {len(cps)} checkpoints, {first['metres'] / 1000:.1f} km, {len(lines)} lines "
+              f"({', '.join('%.1f' % (ln['metres'] / 1000) for ln in lines)} km), tightest bend "
+              f"{1 / max(curv.max(), 1e-6):.0f} m")
+    with open(os.path.join(folder, "checkpoint.json"), "w") as f:
+        json.dump(versus, f, indent=1)
 
 
 if __name__ == "__main__":

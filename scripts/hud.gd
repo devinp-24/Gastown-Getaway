@@ -40,6 +40,13 @@ var _race_dist: Label
 var _cp_marker: Polygon2D
 var _race_target := Vector3.ZERO
 var _in_race := false
+var _versus := false  # a race against opponents: positions, and them on the minimap
+var _place_label: Label
+var _place_of: Label
+var _place_box: Control
+var _rivals: Array = []
+var _rival_dots: Array[Polygon2D] = []
+var _map_overlay: Control
 var _map_viewport: SubViewport
 var _map_cam: Camera3D
 var _arrow: Polygon2D
@@ -81,7 +88,38 @@ func set_race(race: Dictionary) -> void:
 	_race_box.visible = _in_race
 	_race_arrow.visible = _in_race
 	_cp_marker.visible = _in_race
-	_mode.text = ("BLITZ  ·  " + String(race["name"]).to_upper()) if _in_race else "CRUISE"
+	_versus = _in_race and race.get("mode", "blitz") == "checkpoint"
+	_place_box.visible = _versus
+	_mode.text = ("%s  ·  %s" % ["CHECKPOINT" if _versus else "BLITZ", String(race["name"]).to_upper()]) if _in_race else "CRUISE"
+
+
+## Opponents (scripts/racer.gd) to show on the minimap.
+func set_rivals(list: Array) -> void:
+	_rivals = list.duplicate()
+	while _rival_dots.size() < _rivals.size():
+		var dot := Polygon2D.new()
+		dot.polygon = PackedVector2Array([Vector2(0, -8), Vector2(6, 6), Vector2(0, 3), Vector2(-6, 6)])
+		var edge := Line2D.new()
+		edge.points = dot.polygon
+		edge.closed = true
+		edge.width = 1.5
+		edge.default_color = Color(0, 0, 0, 0.85)
+		dot.add_child(edge)
+		_map_overlay.add_child(dot)
+		_rival_dots.append(dot)
+	for i in _rival_dots.size():
+		_rival_dots[i].visible = i < _rivals.size()
+		if i < _rivals.size():
+			_rival_dots[i].color = (_rivals[i] as Racer).colour.lightened(0.15)
+
+
+## The HUD in a Checkpoint race: time so far, your place, and the next checkpoint.
+func update_versus(seconds: float, place: int, total: int, done: int, count: int, label: String, target: Vector3) -> void:
+	update_race(seconds, done, count, label, target)
+	_race_timer.add_theme_color_override("font_color", Color(1, 1, 1))
+	_place_label.text = Versus.ordinal(place)
+	_place_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.15) if place == 1 else Color(1, 1, 1))
+	_place_of.text = "of %d" % total
 
 
 func update_race(time_left: float, done: int, total: int, label: String, target: Vector3) -> void:
@@ -158,6 +196,13 @@ func _process(delta: float) -> void:
 		if off.length() > half - 8.0:
 			off = off.normalized() * (half - 8.0)
 		_cp_marker.position = Vector2(half, half) + off
+		for i in _rivals.size():
+			var c: Node3D = (_rivals[i] as Racer).car
+			var away: Vector3 = c.model.global_position - p
+			var spot := Vector2(away.x, away.z) / _map_cam.size * MINIMAP_SIZE
+			_rival_dots[i].visible = maxf(absf(spot.x), absf(spot.y)) < half - 4.0
+			_rival_dots[i].position = Vector2(half, half) + spot
+			_rival_dots[i].rotation = -c.heading
 	_map_cam.global_position = Vector3(p.x, p.y + 400.0, p.z)
 	_arrow.rotation = -car.heading
 	_map_timer -= delta
@@ -239,6 +284,19 @@ func _build_race_hud(root: Control) -> void:
 	_race_box.add_child(_race_timer)
 	_race_info = _label("", 20, HORIZONTAL_ALIGNMENT_CENTER)
 	_race_box.add_child(_race_info)
+	# Your place, top right, big.
+	var pb := VBoxContainer.new()
+	pb.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	pb.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	pb.position = Vector2(-40, 14)
+	pb.add_theme_constant_override("separation", -10)
+	pb.visible = false
+	root.add_child(pb)
+	_place_box = pb
+	_place_label = _label("", 72, HORIZONTAL_ALIGNMENT_RIGHT)
+	pb.add_child(_place_label)
+	_place_of = _label("", 24, HORIZONTAL_ALIGNMENT_RIGHT)
+	pb.add_child(_place_of)
 	# Direction arrow under the timer.
 	var holder := Control.new()
 	holder.custom_minimum_size = Vector2(0, 70)
@@ -302,6 +360,7 @@ func _build_minimap(root: Control) -> void:
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	container.add_child(overlay)
+	_map_overlay = overlay
 	_arrow = Polygon2D.new()
 	_arrow.polygon = PackedVector2Array([Vector2(0, -10), Vector2(7, 8), Vector2(0, 4), Vector2(-7, 8)])
 	_arrow.color = Color(1.0, 0.2, 0.15)

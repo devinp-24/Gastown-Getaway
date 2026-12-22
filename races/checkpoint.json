@@ -1,0 +1,1003 @@
+[
+ {
+  "id": "harbour_dash",
+  "name": "Harbour Dash",
+  "blurb": "A quick sprint through the business district. Learn to share the road.",
+  "time_of_day": 0,
+  "start_label": "Canada Place",
+  "grid": [
+   [
+    930.66,
+    154.61,
+    1.0904
+   ],
+   [
+    935.28,
+    151.15,
+    1.0904
+   ],
+   [
+    937.76,
+    158.3,
+    1.0904
+   ],
+   [
+    942.38,
+    154.85,
+    1.0904
+   ],
+   [
+    944.85,
+    162.0,
+    1.0905
+   ],
+   [
+    949.47,
+    158.54,
+    1.0912
+   ],
+   [
+    951.95,
+    165.69,
+    1.0915
+   ],
+   [
+    956.57,
+    162.23,
+    1.0915
+   ]
+  ],
+  "checkpoints": [
+   {
+    "pos": [
+     692.2,
+     130.2
+    ],
+    "dir": [
+     0.9517,
+     0.3071
+    ],
+    "label": "Marine Building",
+    "leg_m": 604,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     430.4,
+     544.1
+    ],
+    "dir": [
+     0.6894,
+     0.7244
+    ],
+    "label": "Hotel Vancouver",
+    "leg_m": 600,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     855.0,
+     1035.4
+    ],
+    "dir": [
+     -0.6818,
+     0.7316
+    ],
+    "label": "Central Library",
+    "leg_m": 692,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     1049.3,
+     539.1
+    ],
+    "dir": [
+     0.722,
+     0.6919
+    ],
+    "label": "Harbour Centre",
+    "leg_m": 1092,
+    "on_bridge": false
+   }
+  ],
+  "route_m": 2987
+ },
+ {
+  "id": "robson_rumble",
+  "name": "Robson Rumble",
+  "blurb": "Across downtown at sunset, from the stadium to the sand at English Bay.",
+  "time_of_day": 1,
+  "start_label": "BC Place",
+  "grid": [
+   [
+    881.13,
+    1293.4,
+    2.3584
+   ],
+   [
+    879.63,
+    1288.39,
+    2.3584
+   ],
+   [
+    886.77,
+    1287.73,
+    2.3584
+   ],
+   [
+    885.28,
+    1282.72,
+    2.3584
+   ],
+   [
+    892.42,
+    1282.06,
+    2.3584
+   ],
+   [
+    890.92,
+    1277.05,
+    2.3584
+   ],
+   [
+    898.06,
+    1276.39,
+    2.3609
+   ],
+   [
+    896.52,
+    1271.38,
+    2.3741
+   ]
+  ],
+  "checkpoints": [
+   {
+    "pos": [
+     855.0,
+     1035.4
+    ],
+    "dir": [
+     0.6997,
+     -0.7144
+    ],
+    "label": "Central Library",
+    "leg_m": 588,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     411.7,
+     772.3
+    ],
+    "dir": [
+     -0.7085,
+     0.7057
+    ],
+    "label": "Robson Square",
+    "leg_m": 719,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -795.6,
+     -111.1
+    ],
+    "dir": [
+     -0.8103,
+     -0.586
+    ],
+    "label": "Denman Street",
+    "leg_m": 1739,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -1179.9,
+     495.0
+    ],
+    "dir": [
+     0.1723,
+     0.985
+    ],
+    "label": "English Bay",
+    "leg_m": 764,
+    "on_bridge": false
+   }
+  ],
+  "route_m": 3810
+ },
+ {
+  "id": "chinatown_charge",
+  "name": "Chinatown Charge",
+  "blurb": "Old Vancouver flat out: Gastown, Chinatown and round the hockey arena.",
+  "time_of_day": 0,
+  "start_label": "Waterfront Station",
+  "grid": [
+   [
+    1029.8,
+    377.24,
+    0.7916
+   ],
+   [
+    1035.24,
+    375.29,
+    0.7916
+   ],
+   [
+    1035.5,
+    382.86,
+    0.7916
+   ],
+   [
+    1040.93,
+    380.92,
+    0.7916
+   ],
+   [
+    1041.19,
+    388.48,
+    0.7916
+   ],
+   [
+    1046.62,
+    386.54,
+    0.7916
+   ],
+   [
+    1046.88,
+    394.1,
+    0.7916
+   ],
+   [
+    1052.31,
+    392.16,
+    0.7916
+   ]
+  ],
+  "checkpoints": [
+   {
+    "pos": [
+     1621.4,
+     618.7
+    ],
+    "dir": [
+     -0.903,
+     -0.4297
+    ],
+    "label": "Maple Tree Square",
+    "leg_m": 1483,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     1516.4,
+     913.6
+    ],
+    "dir": [
+     0.9806,
+     0.1962
+    ],
+    "label": "Chinatown",
+    "leg_m": 631,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     1540.0,
+     1158.1
+    ],
+    "dir": [
+     -0.8253,
+     0.5647
+    ],
+    "label": "Livingstone Park",
+    "leg_m": 327,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     1368.1,
+     1245.1
+    ],
+    "dir": [
+     -0.0055,
+     1.0
+    ],
+    "label": "Hockey Arena",
+    "leg_m": 291,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     1297.0,
+     870.0
+    ],
+    "dir": [
+     -0.6546,
+     0.756
+    ],
+    "label": "Sun Tower",
+    "leg_m": 723,
+    "on_bridge": false
+   }
+  ],
+  "route_m": 3455
+ },
+ {
+  "id": "west_end_weave",
+  "name": "West End Weave",
+  "blurb": "Sunrise corners. The West End is all side streets, so pick yours well.",
+  "time_of_day": 3,
+  "start_label": "English Bay",
+  "grid": [
+   [
+    -1169.53,
+    521.31,
+    -2.7883
+   ],
+   [
+    -1174.71,
+    520.55,
+    -2.7883
+   ],
+   [
+    -1172.13,
+    513.9,
+    -2.8514
+   ],
+   [
+    -1177.26,
+    512.8,
+    -2.8583
+   ],
+   [
+    -1174.35,
+    506.25,
+    -2.8667
+   ],
+   [
+    -1179.46,
+    505.09,
+    -2.8682
+   ],
+   [
+    -1176.52,
+    498.55,
+    -2.8683
+   ],
+   [
+    -1181.61,
+    497.37,
+    -2.8755
+   ]
+  ],
+  "checkpoints": [
+   {
+    "pos": [
+     -498.2,
+     797.6
+    ],
+    "dir": [
+     0.711,
+     0.7032
+    ],
+    "label": "Davie Village",
+    "leg_m": 971,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     491.3,
+     835.7
+    ],
+    "dir": [
+     0.703,
+     -0.7112
+    ],
+    "label": "Granville Strip",
+    "leg_m": 1396,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     699.7,
+     194.8
+    ],
+    "dir": [
+     0.7062,
+     -0.708
+    ],
+    "label": "Marine Building",
+    "leg_m": 884,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     156.0,
+     -90.9
+    ],
+    "dir": [
+     -0.6986,
+     0.7155
+    ],
+    "label": "Coal Harbour",
+    "leg_m": 731,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -796.8,
+     -112.2
+    ],
+    "dir": [
+     -0.7926,
+     -0.6097
+    ],
+    "label": "Denman Street",
+    "leg_m": 1287,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -773.8,
+     1071.1
+    ],
+    "dir": [
+     -0.9566,
+     -0.2913
+    ],
+    "label": "Sunset Beach",
+    "leg_m": 1523,
+    "on_bridge": false
+   }
+  ],
+  "route_m": 6792
+ },
+ {
+  "id": "midnight_strip",
+  "name": "Midnight Strip",
+  "blurb": "Neon, two bridges and the Strip after dark. Watch for taxis.",
+  "time_of_day": 2,
+  "start_label": "Science World",
+  "grid": [
+   [
+    1793.05,
+    1707.67,
+    3.1094
+   ],
+   [
+    1787.93,
+    1705.01,
+    3.1094
+   ],
+   [
+    1793.31,
+    1699.68,
+    3.1094
+   ],
+   [
+    1788.19,
+    1697.01,
+    3.1094
+   ],
+   [
+    1793.52,
+    1691.62,
+    3.1331
+   ],
+   [
+    1788.34,
+    1689.08,
+    3.1331
+   ],
+   [
+    1793.58,
+    1683.62,
+    3.1331
+   ],
+   [
+    1788.41,
+    1681.08,
+    3.1331
+   ]
+  ],
+  "checkpoints": [
+   {
+    "pos": [
+     1157.3,
+     1434.9
+    ],
+    "dir": [
+     0.7993,
+     -0.6009
+    ],
+    "label": "BC Place",
+    "leg_m": 2544,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     597.5,
+     729.7
+    ],
+    "dir": [
+     -0.7015,
+     0.7127
+    ],
+    "label": "Granville Strip",
+    "leg_m": 1703,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -896.9,
+     1563.4
+    ],
+    "dir": [
+     -0.8975,
+     0.4409
+    ],
+    "label": "Burrard Bridge",
+    "leg_m": 1960,
+    "on_bridge": true
+   },
+   {
+    "pos": [
+     -806.7,
+     2158.4
+    ],
+    "dir": [
+     0.5878,
+     -0.809
+    ],
+    "label": "Granville Bridge",
+    "leg_m": 2112,
+    "on_bridge": true
+   },
+   {
+    "pos": [
+     331.2,
+     997.4
+    ],
+    "dir": [
+     0.704,
+     -0.7102
+    ],
+    "label": "The Roxie",
+    "leg_m": 1624,
+    "on_bridge": false
+   }
+  ],
+  "route_m": 9943
+ },
+ {
+  "id": "park_stampede",
+  "name": "Stanley Park Stampede",
+  "blurb": "A full lap of the park with everyone fighting for the same road, then back to town.",
+  "time_of_day": 0,
+  "start_label": "Devonian Harbour Park",
+  "grid": [
+   [
+    -713.61,
+    -578.76,
+    -2.3527
+   ],
+   [
+    -719.05,
+    -576.83,
+    -2.3527
+   ],
+   [
+    -719.29,
+    -584.4,
+    -2.3527
+   ],
+   [
+    -724.72,
+    -582.47,
+    -2.3527
+   ],
+   [
+    -724.91,
+    -590.03,
+    -2.3701
+   ],
+   [
+    -730.38,
+    -588.22,
+    -2.3802
+   ],
+   [
+    -730.24,
+    -595.77,
+    -2.4303
+   ],
+   [
+    -735.83,
+    -594.32,
+    -2.4515
+   ]
+  ],
+  "checkpoints": [
+   {
+    "pos": [
+     381.3,
+     -1061.7
+    ],
+    "dir": [
+     0.9895,
+     -0.1444
+    ],
+    "label": "Totem Poles",
+    "leg_m": 1727,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -272.5,
+     -1526.4
+    ],
+    "dir": [
+     -0.9152,
+     -0.4031
+    ],
+    "label": "Lumberman's Arch",
+    "leg_m": 1020,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -979.7,
+     -2525.7
+    ],
+    "dir": [
+     -0.99,
+     0.1413
+    ],
+    "label": "Prospect Point",
+    "leg_m": 1280,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -1962.2,
+     -1711.8
+    ],
+    "dir": [
+     0.079,
+     0.9969
+    ],
+    "label": "Third Beach",
+    "leg_m": 2280,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -1179.9,
+     495.0
+    ],
+    "dir": [
+     0.166,
+     0.9861
+    ],
+    "label": "English Bay",
+    "leg_m": 3588,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     345.8,
+     552.4
+    ],
+    "dir": [
+     0.704,
+     -0.7102
+    ],
+    "label": "Hotel Vancouver",
+    "leg_m": 2228,
+    "on_bridge": false
+   }
+  ],
+  "route_m": 12122
+ },
+ {
+  "id": "bridge_brawl",
+  "name": "Bridge Brawl",
+  "blurb": "Three bridges, no mercy. Speed counts here: bring something quick.",
+  "time_of_day": 1,
+  "start_label": "Senakw",
+  "grid": [
+   [
+    -1329.85,
+    1797.69,
+    -0.6589
+   ],
+   [
+    -1327.26,
+    1802.85,
+    -0.6589
+   ],
+   [
+    -1334.74,
+    1804.02,
+    -0.6589
+   ],
+   [
+    -1332.16,
+    1809.18,
+    -0.6589
+   ],
+   [
+    -1339.63,
+    1810.41,
+    -0.6414
+   ],
+   [
+    -1336.96,
+    1815.53,
+    -0.6414
+   ],
+   [
+    -1344.41,
+    1816.82,
+    -0.6414
+   ],
+   [
+    -1341.74,
+    1821.94,
+    -0.6414
+   ]
+  ],
+  "checkpoints": [
+   {
+    "pos": [
+     -896.9,
+     1563.4
+    ],
+    "dir": [
+     0.8975,
+     -0.4409
+    ],
+    "label": "Burrard Bridge",
+    "leg_m": 488,
+    "on_bridge": true
+   },
+   {
+    "pos": [
+     -498.2,
+     797.6
+    ],
+    "dir": [
+     -0.2883,
+     -0.9576
+    ],
+    "label": "Davie Village",
+    "leg_m": 1272,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     837.1,
+     2032.5
+    ],
+    "dir": [
+     -0.0295,
+     0.9996
+    ],
+    "label": "Cambie Bridge",
+    "leg_m": 2427,
+    "on_bridge": true
+   },
+   {
+    "pos": [
+     776.1,
+     2516.9
+    ],
+    "dir": [
+     -0.8476,
+     0.5306
+    ],
+    "label": "Olympic Village",
+    "leg_m": 508,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -806.7,
+     2158.4
+    ],
+    "dir": [
+     0.6166,
+     -0.7872
+    ],
+    "label": "Granville Bridge",
+    "leg_m": 1876,
+    "on_bridge": true
+   },
+   {
+    "pos": [
+     1098.1,
+     1480.1
+    ],
+    "dir": [
+     0.7965,
+     -0.6046
+    ],
+    "label": "BC Place",
+    "leg_m": 2319,
+    "on_bridge": false
+   }
+  ],
+  "route_m": 8889
+ },
+ {
+  "id": "grand_tour",
+  "name": "Vancouver Grand Tour",
+  "blurb": "The whole city in one race: harbour, creek, bridges, beaches and park.",
+  "time_of_day": 0,
+  "start_label": "Canada Place",
+  "grid": [
+   [
+    930.66,
+    154.61,
+    1.0904
+   ],
+   [
+    935.28,
+    151.15,
+    1.0904
+   ],
+   [
+    937.76,
+    158.3,
+    1.0904
+   ],
+   [
+    942.38,
+    154.85,
+    1.0904
+   ],
+   [
+    944.85,
+    162.0,
+    1.0905
+   ],
+   [
+    949.47,
+    158.54,
+    1.0912
+   ],
+   [
+    951.95,
+    165.69,
+    1.0915
+   ],
+   [
+    956.57,
+    162.23,
+    1.0915
+   ]
+  ],
+  "checkpoints": [
+   {
+    "pos": [
+     1621.4,
+     618.7
+    ],
+    "dir": [
+     -0.9037,
+     -0.4282
+    ],
+    "label": "Maple Tree Square",
+    "leg_m": 1927,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     1790.9,
+     1693.6
+    ],
+    "dir": [
+     0.0215,
+     0.9998
+    ],
+    "label": "Science World",
+    "leg_m": 1612,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     776.1,
+     2516.9
+    ],
+    "dir": [
+     -0.8633,
+     0.5047
+    ],
+    "label": "Olympic Village",
+    "leg_m": 1552,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -1107.7,
+     1774.3
+    ],
+    "dir": [
+     0.9665,
+     -0.2568
+    ],
+    "label": "Senakw",
+    "leg_m": 2451,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -896.9,
+     1563.4
+    ],
+    "dir": [
+     0.8975,
+     -0.4409
+    ],
+    "label": "Burrard Bridge",
+    "leg_m": 1343,
+    "on_bridge": true
+   },
+   {
+    "pos": [
+     -1173.9,
+     516.1
+    ],
+    "dir": [
+     -0.313,
+     -0.9498
+    ],
+    "label": "English Bay",
+    "leg_m": 1632,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     -979.7,
+     -2525.7
+    ],
+    "dir": [
+     -0.9979,
+     0.0645
+    ],
+    "label": "Prospect Point",
+    "leg_m": 3551,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     668.5,
+     199.3
+    ],
+    "dir": [
+     0.9022,
+     0.4314
+    ],
+    "label": "Marine Building",
+    "leg_m": 4235,
+    "on_bridge": false
+   },
+   {
+    "pos": [
+     1028.0,
+     371.8
+    ],
+    "dir": [
+     0.74,
+     0.6726
+    ],
+    "label": "Waterfront Station",
+    "leg_m": 468,
+    "on_bridge": false
+   }
+  ],
+  "route_m": 18770
+ }
+]

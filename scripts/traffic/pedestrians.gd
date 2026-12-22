@@ -49,8 +49,8 @@ const SHIRTS := [Color(0.85, 0.15, 0.15), Color(0.15, 0.35, 0.8), Color(0.95, 0.
 var traffic: Traffic  # for the road network and the player
 var density := 1.0
 var people: Array = []  # Person
-## For tests: how many times someone had to leap out of the way, and the closest a car
-## ever got to anyone (metres).
+## For tests: how many times someone had to leap out of the way, and the closest the
+## bodywork of a moving car ever got to anyone (metres).
 var dives := 0
 var closest := INF
 var busy_usec := 0
@@ -228,10 +228,30 @@ func _process(delta: float) -> void:
 	var car_pos: Vector3 = traffic.player.ball.global_position
 	var car_vel: Vector3 = traffic.player.ball.linear_velocity
 	car_vel.y = 0.0
+	# Racing opponents near enough to matter: each person watches whoever is closest.
+	var others: Array[Node3D] = []
+	for r in traffic.racers:
+		if (r as Node3D).ball.global_position.distance_squared_to(car_pos) < 250.0 * 250.0:
+			others.append(r)
 	for i in people.size():
 		var p: Person = people[i]
 		p.slot = i
-		_update(p, delta, car_pos, car_vel)
+		var at := car_pos
+		var vel := car_vel
+		var best := p.pos.distance_squared_to(car_pos)
+		var who: Node3D = traffic.player
+		for b in others:
+			var d := p.pos.distance_squared_to(b.ball.global_position)
+			if d < best:
+				best = d
+				who = b
+				at = b.ball.global_position
+				vel = b.ball.linear_velocity
+				vel.y = 0.0
+		_update(p, delta, at, vel)
+		if best < 64.0:
+			_keep_clear(p, who, vel.length())
+			_draw(p)
 	_mm.visible_instance_count = people.size()
 	busy_usec += Time.get_ticks_usec() - t0
 	busy_frames += 1
@@ -241,8 +261,6 @@ func _update(p: Person, delta: float, car_pos: Vector3, car_vel: Vector3) -> voi
 	var net := traffic.net
 	var flat := Vector3(p.pos.x - car_pos.x, 0.0, p.pos.z - car_pos.z)
 	var dist := flat.length()
-	if dist < closest and car_vel.length() > 3.0:
-		closest = dist
 	match p.state:
 		0, 4:
 			if p.state == 4:
@@ -282,6 +300,31 @@ func _update(p: Person, delta: float, car_pos: Vector3, car_vel: Vector3) -> voi
 	if p.state != 1 and dist < 1.6 and car_vel.length() > 1.0:
 		_start_leap(p, car_pos, car_vel)
 	_draw(p)
+
+
+## The last word: nobody is ever under a car. If one gets right up to them anyway (it
+## swerved, or they'd just landed), they're bundled clear of its bodywork.
+func _keep_clear(p: Person, who: Node3D, speed: float) -> void:
+	var at: Vector3 = who.ball.global_position
+	if absf(at.y - p.pos.y) > 2.5:
+		return
+	var f: Vector3 = who.forward()
+	var r := Vector3(-f.z, 0.0, f.x)
+	var rel := p.pos - at
+	var along := rel.dot(f)
+	var side := rel.dot(r)
+	var half_w: float = who.stats.body_size.x * 0.5
+	var out := Vector2(maxf(absf(side) - half_w, 0.0), maxf(absf(along) - who.half_length(), 0.0)).length()
+	if out < 0.35 and speed > 0.5:
+		var push := r * (signf(side) if side != 0.0 else 1.0) * (half_w + 0.4 - absf(side))
+		if p.state == 1:
+			p.leap_from += push
+		else:
+			p.off += push
+		p.pos += push
+		out = 0.35
+	if speed > 3.0:
+		closest = minf(closest, out)
 
 
 ## A car coming at us: where it'll be in the next 0.8 s passes within 3.2 m.

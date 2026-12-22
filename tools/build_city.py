@@ -176,7 +176,8 @@ def quad_auto(mesh, layer, mat, a, b, c, d, n, uv=None, chunk=None):
 
 
 def flat_polygon(mesh, layer, mat, poly, h=0.0, chunk=None):
-    """Triangulate a shapely Polygon (holes allowed) into an upward-facing surface."""
+    """Triangulate a shapely Polygon (holes allowed) into an upward-facing surface.
+    `h` is its height, or a function of (x, y) for one that slopes."""
     if poly.is_empty or poly.area < 0.05:
         return
     poly = orient(poly, 1.0)
@@ -192,7 +193,7 @@ def flat_polygon(mesh, layer, mat, poly, h=0.0, chunk=None):
             continue
         if area < 0:
             p[1], p[2] = p[2], p[1]
-        a, b, c = (g3(q[0], q[1], h) for q in p)
+        a, b, c = (g3(q[0], q[1], h(q[0], q[1]) if callable(h) else h) for q in p)
         mesh.tri(layer, mat, a, b, c, (0.0, 1.0, 0.0), chunk=chunk)
 
 
@@ -401,7 +402,10 @@ def build(raw_path, out_dir):
     shop_zone = unary_union([LineString(P.pts(h["coords"])).buffer(road_width(h["tags"]) / 2 + 9.0)
                              for h in drivable if h["tags"].get("name") in SHOP_STREETS
                              and len(h["coords"]) >= 2]).buffer(0)
+    set_street_room(drivable, P)
     build_buildings(mesh, P, raw, land, heritage_pts, info, shop_zone)
+    print(f"  {len(CUT_BACK)} buildings cut back from a street ({sum(CUT_BACK):.0f} m2)")
+    fit_arena(info)
     build_strip(P, raw, drivable, info)
     build_lamps(P, drivable, land, info, R)
 
@@ -1065,6 +1069,86 @@ def build_bridges(mesh, P, bridges, drivable, land, R, info):
             nb = adj[n]
             new[n] = 0.5 * height[n] + 0.5 * sum(height[m] for m, _ in nb) / len(nb)
         height.update(new)
+    # Where a ramp's deck overlaps a wider one alongside (merging), bring it level with it,
+    # then ease the rest of the ramp to match: otherwise there's a ledge across the lane.
+    way_w = [road_width(h["tags"]) for h in bridges]
+    segs, seg_of = [], []
+    for wi, h in enumerate(bridges):
+        for a, b in zip(h["nodes"][:-1], h["nodes"][1:]):
+            segs.append(LineString([pos[a], pos[b]]))
+            seg_of.append((wi, a, b))
+    seg_tree = STRtree(segs)
+    main_at = defaultdict(list)  # node -> widths of the ways through it
+    for wi, h in enumerate(bridges):
+        for n in h["nodes"]:
+            main_at[n].append(way_w[wi])
+
+    def level_with(n, m, wi):
+        """Where on a wider deck alongside (going the same way) node n is, or None."""
+        pt = Point(pos[n])
+        ux, uy = pos[m][0] - pos[n][0], pos[m][1] - pos[n][1]
+        best = None
+        for j in seg_tree.query(pt.buffer(way_w[wi] / 2 + 9.0)):
+            wj, a, b = seg_of[j]
+            if way_w[wj] <= way_w[wi] or a in pinned or b in pinned:
+                continue
+            vx, vy = pos[b][0] - pos[a][0], pos[b][1] - pos[a][1]
+            if abs(ux * vx + uy * vy) < 0.8 * math.hypot(ux, uy) * math.hypot(vx, vy):
+                continue
+            d = segs[j].distance(pt)
+            if d < (way_w[wi] + way_w[wj]) / 2 - 0.2 and (best is None or d < best[0]):
+                t = segs[j].project(pt) / max(segs[j].length, 1e-6)
+                # (Beside the piece, not past its end: that's the same road carrying on.)
+                if 0.001 < t < 0.999 and abs(height[a] + (height[b] - height[a]) * t - height[n]) < 3.0:
+                    best = (d, a, b, t)
+        return best[1:] if best else None
+
+    # Only from where a ramp meets the wider road, outwards for as long as they overlap.
+    pinned, runs = {}, []
+    for wi, h in sorted(enumerate(bridges), key=lambda q: -way_w[q[0]]):
+        ids = h["nodes"]
+        for run in (ids, ids[::-1]):
+            if not any(w > way_w[wi] for w in main_at[run[0]]):
+                continue
+            runs.append({})
+            for k in range(1, len(run) - 1):
+                n = run[k]
+                spot = None if n in ground_nodes or len(adj[n]) != 2 else level_with(n, run[k - 1], wi)
+                if spot is None:
+                    break
+                pinned[n] = runs[-1][n] = spot
+    main_deck = {q for r in runs for spot in r.values() for q in spot[:2]}
+    # Keep only the runs that end up as gentle as the rest of the bridge.
+    before = dict(height)
+    runs = [r for r in runs if r]
+    while True:
+        pinned = {n: spot for r in runs for n, spot in r.items()}
+        height = dict(before)
+        # Ease only what's beyond the ramps' far ends: the main decks stay as they are.
+        easing, edge = set(), {m for n in pinned for m, _ in adj[n]}
+        for _ in range(45):
+            edge = {n for n in edge if n not in pinned and n not in easing and n not in ground_nodes
+                    and n not in main_deck}
+            easing |= edge
+            edge = {m for n in edge for m, _ in adj[n]}
+        for _ in range(200):
+            for n, (a, b, t) in pinned.items():
+                height[n] = height[a] + (height[b] - height[a]) * t
+            new = {}
+            for n in easing:
+                nb = adj[n]
+                new[n] = 0.5 * height[n] + 0.5 * sum(height[m] for m, _ in nb) / len(nb)
+            height.update(new)
+
+        def steep(n):
+            return any(L > 0.3 and abs(height[m] - height[n]) > max(0.15 * L, 0.15) for m, L in adj[n])
+        bad = [r for r in runs if any(steep(n) or any(steep(m) for m, _ in adj[n]) for n in r)]
+        if not bad:
+            break
+        for r in bad:      # let go of the far end and try again
+            r.pop(list(r)[-1])
+        runs = [r for r in runs if r]
+    print(f"  {len(pinned)} ramp points brought level with the deck they join")
     height = {n: v + DECK_LIFT for n, v in height.items()}
     BRIDGE_DATA.update(pos=pos, height=height, ways=bridges)
 
@@ -1122,6 +1206,7 @@ def build_bridges(mesh, P, bridges, drivable, land, R, info):
                             (x1 - ox1, y1 - oy1), (x0 - ox0, y0 - oy0)]).buffer(0)
             if not poly.is_empty:
                 deck_polys.append((poly, wi))
+                DECK_PIECES.append((poly, min(height[ids[k]], height[ids[k + 1]])))
     deck_tree = STRtree([d for d, _ in deck_polys])
     _ROAD_INDEX["polys"] = polygons(R)
     _ROAD_INDEX["tree"] = STRtree(_ROAD_INDEX["polys"])
@@ -1175,8 +1260,22 @@ def build_bridges(mesh, P, bridges, drivable, land, R, info):
             bl1, br1 = g3(x1 + ox1, y1 + oy1, h1 - thick), g3(x1 - ox1, y1 - oy1, h1 - thick)
             left = (-dy / L, 0.0, -dx / L)
             right = (-left[0], 0.0, -left[2])
-            quad_auto(mesh, "bridge", "asphalt", tr0, tr1, tl1, tl0, (0.0, 1.0, 0.0))
-            quad_auto(mesh, "world", "collision", tr0, tr1, tl1, tl0, (0.0, 1.0, 0.0), chunk=(0, 0))
+            if a in pinned or b in pinned:
+                # Level with a wider deck alongside: only lay what sticks out beyond it, so
+                # the two surfaces meet edge to edge (overlaps flicker and bump).
+                piece = Polygon([(x0 + ox0, y0 + oy0), (x1 + ox1, y1 + oy1),
+                                 (x1 - ox1, y1 - oy1), (x0 - ox0, y0 - oy0)]).buffer(0)
+                wider = [deck_polys[j][0] for j in deck_tree.query(piece)
+                         if way_w[deck_polys[j][1]] > w and abs(DECK_PIECES[j][1] - min(h0, h1)) < 1.0]
+                for part in polygons(piece.difference(unary_union(wider)) if wider else piece):
+                    def slope(px, py):
+                        t = ((px - x0) * dx + (py - y0) * dy) / (L * L)
+                        return h0 + (h1 - h0) * max(0.0, min(1.0, t))
+                    flat_polygon(mesh, "bridge", "asphalt", part, slope)
+                    flat_polygon(mesh, "world", "collision", part, slope, chunk=(0, 0))
+            else:
+                quad_auto(mesh, "bridge", "asphalt", tr0, tr1, tl1, tl0, (0.0, 1.0, 0.0))
+                quad_auto(mesh, "world", "collision", tr0, tr1, tl1, tl0, (0.0, 1.0, 0.0), chunk=(0, 0))
             if L > 0:
                 BRIDGE_SAMPLES.append(((x0 + x1) / 2, (y0 + y1) / 2, (h0 + h1) / 2, dx / L, dy / L, w))
             if min(h0, h1) > 2.0:
@@ -1217,6 +1316,10 @@ def build_bridges(mesh, P, bridges, drivable, land, R, info):
                 for side, out in ((1, left), (-1, right)):
                     if side in dressed:
                         continue  # has a sidewalk and parapet instead
+                    rail = LineString([(x0 + ox0 * side, y0 + oy0 * side), (x1 + ox1 * side, y1 + oy1 * side)]).buffer(0.15)
+                    if any(deck_polys[j][1] != wi and deck_polys[j][0].intersects(rail)
+                           and abs(DECK_PIECES[j][1] - min(h0, h1)) < 2.5 for j in deck_tree.query(rail)):
+                        continue  # it would run across the deck alongside
                     for inset, face in ((0.0, out), (0.3, (-out[0], 0.0, -out[2]))):
                         f = side * (1.0 - inset / (w / 2))
                         p0 = (x0 + ox0 * f, y0 + oy0 * f)
@@ -1312,6 +1415,22 @@ def near_road(pt, gap):
     return any(polys[j].distance(pt) < gap for j in tree.query(pt.buffer(gap)))
 
 
+# Every piece of bridge deck [(polygon, height)].
+DECK_PIECES = []
+
+
+def lower_deck(shape, top, clear=None):
+    """Whether another deck passes under `shape` below a pier whose top is at `top`
+    (with `clear`: only if it's within that many metres of the top)."""
+    if "decks" not in _ROAD_INDEX:
+        _ROAD_INDEX["decks"] = STRtree([d for d, _ in DECK_PIECES])
+    for j in _ROAD_INDEX["decks"].query(shape):
+        d, h = DECK_PIECES[j]
+        if h < top - 0.6 and (clear is None or h > top - clear) and d.intersects(shape):
+            return True
+    return False
+
+
 def bent_pier(mesh, R, x, y, w, top, fx, fy):
     """A bridge pier like the real concrete ones: a cap beam across under the deck on two
     columns (one, for narrow decks). Columns that would stand in a road below are left
@@ -1320,9 +1439,12 @@ def bent_pier(mesh, R, x, y, w, top, fx, fy):
     cap = 1.3
     offs = [0.0] if w < 11 else [-(w / 2 - 2.2), w / 2 - 2.2]
     cols = [(x + rx * o, y + ry * o) for o in offs]
-    cols = [c for c in cols if not near_road(Point(c), 1.2)]
+    cols = [c for c in cols if not near_road(Point(c), 1.2) and not lower_deck(Point(c).buffer(1.4), top)]
     if not cols or top - cap < 2.0:
         return
+    beam = LineString([(x - rx * (w / 2 + 0.5), y - ry * (w / 2 + 0.5)), (x + rx * (w / 2 + 0.5), y + ry * (w / 2 + 0.5))])
+    if lower_deck(beam.buffer(0.9), top, clear=cap + 4.5):
+        return  # the beam would hang too low over a road passing underneath
     pier_box(mesh, x, y, w + 1.0, 1.8, top - cap, top, fx, fy)
     for cx, cy in cols:
         pier_box(mesh, cx, cy, 1.7, 1.7, -SEAWALL_DEPTH, top - cap + 0.05, fx, fy, solid=True)
@@ -1599,9 +1721,80 @@ def under_deck_limit(poly):
 
 # Every extruded building [(polygon, base, top)], for sight lines (compute_views).
 BUILT = []
+CUT_BACK = []  # areas taken off buildings to clear a street
+
+
+# Streets traffic drives on, with a little room each side: buildings are cut back from them.
+_STREET_ROOM = {}
+
+
+def set_street_room(drivable, P):
+    polys = [LineString(P.pts(h["coords"])).buffer(road_width(h["tags"]) / 2 + 0.6, quad_segs=3, cap_style=2)
+             for h in drivable if h["tags"].get("highway") in TRAFFIC_ROADS
+             and h["tags"].get("covered", "no") == "no" and len(h["coords"]) >= 2]
+    _STREET_ROOM["polys"], _STREET_ROOM["tree"] = polys, STRtree(polys)
+
+
+def clear_of_streets(poly, base, top):
+    """The part of a building that doesn't stand in a street (some mapped buildings span
+    one, or overlap it a little), or in a bridge deck passing at its height."""
+    cut = []
+    if base < 5.0 and _STREET_ROOM:
+        cut += [_STREET_ROOM["polys"][j] for j in _STREET_ROOM["tree"].query(poly)]
+    if DECK_PIECES:
+        lower_deck(poly, 0.0)  # makes sure the index exists
+        for j in _ROAD_INDEX["decks"].query(poly):
+            d, h = DECK_PIECES[j]
+            if base < h + 5.0 and top > h - 1.6:
+                cut.append(d.buffer(0.8))
+    cut = [c for c in cut if c.intersects(poly)]
+    if not cut:
+        return poly
+    out = poly.difference(unary_union(cut)).buffer(-0.4).buffer(0.4, join_style=2)
+    return unary_union([g for g in polygons(out) if g.area > 12.0]) if not out.is_empty else out
+
+
+def fit_arena(info):
+    """How far the arena's oval model has to shrink to stand clear of the viaducts and
+    streets that hug the real building (scripts/landmarks.gd _arena uses "fit")."""
+    for lm in info["landmarks"]:
+        if lm["key"] != "arena" or len(lm.get("footprint", [])) < 3:
+            continue
+        fp = np.array(lm["footprint"], float)
+        seg = np.diff(fp, axis=0)
+        k = int(np.hypot(seg[:, 0], seg[:, 1]).argmax())
+        axis = seg[k] / np.hypot(*seg[k])
+        across = np.array([-axis[1], axis[0]])
+        c = np.array(lm["pos"])
+        rx, ry = np.abs((fp - c) @ axis).max(), np.abs((fp - c) @ across).max()
+        t = np.linspace(0, 2 * math.pi, 73)[:-1]
+        blocks = [q for q in _STREET_ROOM["polys"] if q.distance(Point(c[0], -c[1])) < 130] \
+            + [d.buffer(1.0) for d, _ in DECK_PIECES if d.distance(Point(c[0], -c[1])) < 130]
+        blocks = unary_union(blocks)
+        best = (0.0,)
+        for fx in np.arange(1.0, 0.58, -0.04):
+            for fy in np.arange(1.0, 0.58, -0.04):
+                if fx * fy <= best[0]:
+                    continue
+                for sx in range(-20, 21, 4):
+                    for sy in range(-20, 21, 4):
+                        pts = c + axis * sx + across * sy + np.outer(np.cos(t) * rx * fx, axis) + np.outer(np.sin(t) * ry * fy, across)
+                        if fx * fy > best[0] and not blocks.intersects(Polygon([(p[0], -p[1]) for p in pts])):
+                            best = (fx * fy, fx, fy, sx, sy)
+        if best[0]:
+            lm["fit"] = [round(float(best[1]), 2), round(float(best[2]), 2)]
+            lm["shift"] = [round(float(v), 1) for v in axis * best[3] + across * best[4]]
+            print(f"  arena fitted between the streets: {lm['fit']} of its size, moved {lm['shift']} m")
 
 
 def extrude(mesh, poly, base, top, wall_mat, roof_mat, shops=False, rooftop=False):
+    before = poly.area
+    lim0 = under_deck_limit(poly)
+    poly = clear_of_streets(poly, base, top if lim0 is None else min(top, lim0))
+    if poly.is_empty:
+        return
+    if before - poly.area > 1.0:
+        CUT_BACK.append(before - poly.area)
     lim = under_deck_limit(poly)
     if lim is not None and top > lim:
         if lim - base < 2.5:

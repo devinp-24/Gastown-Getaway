@@ -81,6 +81,9 @@ func open_pause(in_race: bool) -> void:
 ## After a race. info: {race, success, seconds, best, record, unlocked_next}
 func open_results(info: Dictionary) -> void:
 	var r: Dictionary = info["race"]
+	if info.has("standings"):
+		_versus_results(info)
+		return
 	_clear("FINISHED!" if info["success"] else "TIME'S UP")
 	_note(r["name"])
 	if info["success"]:
@@ -102,6 +105,49 @@ func open_results(info: Dictionary) -> void:
 	_show()
 
 
+## After a Checkpoint race. info also has: place, standings (Versus.standings()).
+func _versus_results(info: Dictionary) -> void:
+	var r: Dictionary = info["race"]
+	var place: int = info["place"]
+	_clear("YOU WIN!" if place == 1 else "%s Place" % Versus.ordinal(place))
+	# Up to eight rows: tighter than the other panels.
+	_panel.add_theme_constant_override("separation", 5)
+	_title.add_theme_font_size_override("font_size", 50)
+	_note(r["name"])
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 26)
+	grid.add_theme_constant_override("v_separation", 0)
+	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var n := 0
+	for s in info["standings"]:
+		n += 1
+		var col := UiKit.YELLOW if s["you"] else UiKit.WHITE
+		var font := UiKit.BOLD if s["you"] else UiKit.SEMI
+		for cell in [Versus.ordinal(n), s["name"], s["car"], clock(s["time"]) if s["place"] > 0 else "still racing"]:
+			grid.add_child(UiKit.label(cell, 23, col, font))
+	_panel.add_child(grid)
+	if info["record"]:
+		_note("NEW BEST TIME!", 20, Color(1.0, 0.85, 0.2))
+	elif info["best"] > 0.0:
+		_note("Best time  %s" % clock(info["best"]), 16)
+	var next := int(r["index"]) + 1
+	if info.get("unlocked_next", false):
+		_note("New race unlocked: %s" % info["races"][next]["name"], 18, Color(0.5, 1.0, 0.6))
+	elif not info["success"] and next < info["races"].size():
+		_note("Finish in the top three to open the next race.", 16)
+	if info["success"] and next < info["races"].size():
+		_button("Next race: %s" % info["races"][next]["name"], func(): race_chosen.emit(next))
+	_button("Retry", func(): restart_pressed.emit())
+	_button("Free roam", func(): leave_race_pressed.emit())
+	_button("Main menu", func(): main_menu_pressed.emit())
+	for c in _panel.get_children():
+		if c is Button:
+			(c as Button).custom_minimum_size.y = 40
+			(c as Button).add_theme_font_size_override("font_size", 21)
+	_show()
+
+
 ## 83.4 -> "1:23.4"
 static func clock(seconds: float) -> String:
 	var s := maxf(seconds, 0.0)
@@ -118,6 +164,7 @@ func _show() -> void:
 
 
 func _clear(title: String) -> void:
+	_panel.add_theme_constant_override("separation", 12)
 	for c in _panel.get_children():
 		c.queue_free()
 	_title = UiKit.title(title.capitalize() if title.length() > 3 else title, 64)

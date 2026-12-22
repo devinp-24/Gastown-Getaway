@@ -13,6 +13,8 @@ extends Node3D
 ##     --cam=X,Y,Z,LX,LY,LZ  free camera at X,Y,Z looking at LX,LY,LZ
 ##     --map              ...with the city map open
 ##     --race=N           ...a few seconds into Blitz race N
+##     --versus=N[,SECS]  ...SECS seconds (4) into Checkpoint race N, an AI driving for you
+##     --results          ...with the results screen of that race
 ##     --siren            ...with the police car's lights on
 ##     --traffic[=N]      ...with traffic and pedestrians (density N, default 1)
 ##     --perf             ...and print average render stats (draw calls, triangles) over 30 frames
@@ -33,7 +35,8 @@ const MPH := 2.23694
 var car_index := 0
 var time_of_day: Node
 var city_map: CanvasLayer
-var blitz: Node3D
+var blitz: Blitz
+var versus: Versus  # Checkpoint races
 var menu: CanvasLayer
 var sfx: Node
 var front_end: CanvasLayer
@@ -89,7 +92,7 @@ func _ready() -> void:
 	traffic.density = FrontEnd.DENSITIES[clampi(int(SaveData.setting("traffic_level", 2)), 0, 3)][1]
 	traffic.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(traffic)
-	car.on_traffic_hit = traffic.on_player_hit
+	car.on_traffic_hit = traffic.on_car_hit
 	people = Pedestrians.new()
 	people.name = "Pedestrians"
 	people.traffic = traffic
@@ -117,19 +120,31 @@ func _ready() -> void:
 	blitz.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(blitz)
 	blitz.finished.connect(_on_race_finished)
+	versus = Versus.new()
+	versus.name = "Versus"
+	versus.car = car
+	versus.hud = hud
+	versus.sfx = sfx
+	versus.time_of_day = time_of_day
+	versus.traffic = traffic
+	versus.roster = CARS
+	versus.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(versus)
+	versus.finished.connect(_on_race_finished)
 	menu = preload("res://scripts/menu.gd").new()
 	menu.races = blitz.races
 	add_child(menu)
 	menu.resume_pressed.connect(_resume)
 	menu.race_chosen.connect(_start_race)
-	menu.restart_pressed.connect(func(): _resume(); blitz.restart())
-	menu.leave_race_pressed.connect(func(): _resume(); blitz.stop())
+	menu.restart_pressed.connect(func(): _resume(); race_mode().restart())
+	menu.leave_race_pressed.connect(func(): _resume(); race_mode().stop())
 	menu.main_menu_pressed.connect(open_front_end.bind("main"))
 	menu.quit_pressed.connect(func(): get_tree().quit())
 
 	front_end = preload("res://scripts/front_end.gd").new()
 	front_end.cars = Array(CARS)
 	front_end.races = blitz.races
+	front_end.versus_races = versus.races
 	front_end.places = city.map_points()
 	front_end.sfx = sfx
 	add_child(front_end)
@@ -167,7 +182,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_resume()
 		else:
 			get_tree().paused = true
-			menu.open_pause(blitz.in_race())
+			menu.open_pause(race_mode().in_race())
 	elif get_tree().paused:
 		return
 	elif event.is_action_pressed("next_car"):
@@ -183,24 +198,36 @@ func _resume() -> void:
 	get_tree().paused = false
 
 
+## The race mode in use: Checkpoint while in one of its races, otherwise Blitz.
+func race_mode() -> Blitz:
+	return versus if versus and versus.in_race() else blitz
+
+
 func _start_race(i: int) -> void:
 	_resume()
-	blitz.start(i)
+	race_mode().time_choice = -1  # the next race's own time of day
+	race_mode().start(i)
 
 
 func _on_race_finished(race: Dictionary, success: bool, seconds: float) -> void:
+	var mode := race_mode()
 	var info := {"race": race, "success": success, "seconds": seconds, "record": false,
-			"best": SaveData.best_time(race["id"]), "unlocked_next": false}
+			"best": SaveData.best_time(race["id"]), "unlocked_next": false, "races": mode.races}
+	if mode == versus:
+		SaveData.record_place(race["id"], versus.player_place)
+		info["place"] = versus.player_place
 	if success:
 		info["record"] = SaveData.record_time(race["id"], seconds)
 		info["best"] = SaveData.best_time(race["id"])
-		var before := SaveData.unlocked()
-		SaveData.unlock(int(race["index"]) + 2)
-		info["unlocked_next"] = SaveData.unlocked() > before and int(race["index"]) + 1 < blitz.races.size()
+		var before := SaveData.unlocked(mode.mode_id())
+		SaveData.unlock(int(race["index"]) + 2, mode.mode_id())
+		info["unlocked_next"] = SaveData.unlocked(mode.mode_id()) > before and int(race["index"]) + 1 < mode.races.size()
 	# Let the finish sink in, then show the results.
 	await get_tree().create_timer(2.2, false).timeout
-	if blitz.race.get("id", "") != race["id"] or blitz.running:
+	if mode.race.get("id", "") != race["id"] or mode.running or not mode.at_finish():
 		return  # the player already restarted
+	if mode == versus:
+		info["standings"] = versus.standings()
 	get_tree().paused = true
 	menu.open_results(info)
 
@@ -243,7 +270,7 @@ func _travel_to(pos: Vector3, view := {}) -> void:
 
 
 func select_car(i: int) -> void:
-	if i == car_index or (blitz and blitz.running):
+	if i == car_index or (blitz and (blitz.running or versus.in_race())):
 		return
 	car_index = i
 	car.paint_override = front_end.paint_for(CARS[i]) if front_end else Color(0, 0, 0, 0)
@@ -264,8 +291,8 @@ func _people_centre() -> Vector3:
 
 ## The menus, with the city fly-by behind them. The game waits underneath.
 func open_front_end(at := "main") -> void:
-	if blitz.running or blitz.in_race():
-		blitz.stop()
+	if race_mode().in_race():
+		race_mode().stop()
 	menu.close()
 	if city_map.is_open():
 		city_map.toggle()
@@ -283,7 +310,7 @@ func _on_go(setup: Dictionary) -> void:
 	cam.make_current()
 	hud.visible = true
 	car.model.visible = true
-	blitz.stop()
+	race_mode().stop()
 	car_index = int(setup["car"])
 	car.paint_override = setup["paint"]
 	car.swap_stats(CARS[car_index])
@@ -294,7 +321,14 @@ func _on_go(setup: Dictionary) -> void:
 	if setup["mode"] == "blitz":
 		var r: Dictionary = blitz.races[int(setup["race"])]
 		SaveData.set_setting("last_race_name", r["name"])
+		blitz.time_choice = int(setup["time"])
 		blitz.start(int(setup["race"]))
+	elif setup["mode"] == "checkpoint":
+		SaveData.set_setting("last_race_name", versus.races[int(setup["race"])]["name"])
+		versus.time_choice = int(setup["time"])
+		versus.opponents = int(setup.get("opponents", 5))
+		versus.level = int(setup.get("level", 0))
+		versus.start(int(setup["race"]))
 	else:
 		hud.set_mode_text("CRUISE")
 		var at := int(setup["start"])
@@ -356,6 +390,10 @@ func _autotest() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--only="):
 			var fn := "_%s_test" % a.get_slice("=", 1).trim_suffix("s")
+			if not has_method(fn):
+				push_error("no check called " + fn)
+				get_tree().quit(1)
+				return
 			await call(fn)
 			print("AUTOTEST ", "PASSED" if _ok else "FAILED")
 			get_tree().quit(0 if _ok else 1)
@@ -440,6 +478,7 @@ func _autotest() -> void:
 	await _travel_test()
 
 	await _race_test()
+	await _checkpoint_test()
 
 	await _bounce_test()
 	await _bridge_test()
@@ -449,6 +488,7 @@ func _autotest() -> void:
 	await _fps_counter_test()
 	await _visual_integrity_test()
 	await _road_furniture_test()
+	await _lanes_clear_test()
 	await _menu_test()
 
 	print("AUTOTEST ", "PASSED" if _ok else "FAILED")
@@ -898,7 +938,7 @@ func _pedestrian_test() -> void:
 		car.controls_enabled = true
 		print("  pedestrians: %d leaps, closest a car got to anyone: %.1f m" % [people.dives, people.closest])
 		_check(people.dives > 0, "nobody leapt out of the way")
-		_check(people.closest > 1.2, "a car got within %.1f m of a pedestrian" % people.closest)
+		_check(people.closest > 0.2, "a car got within %.1f m of a pedestrian" % people.closest)
 	people.density = 0.0
 	people.reset_around()
 	_log("pedestrians checked")
@@ -1039,6 +1079,34 @@ func _visual_integrity_test() -> void:
 	people.density = 0.0
 	people.reset_around()
 	_log("visuals checked")
+
+
+## Every lane of every street, all over the map, can be driven: nothing solid in the way
+## (buildings, piers, kerbs, trees) and road underneath.
+func _lanes_clear_test() -> void:
+	var net := traffic.net
+	var space := car.get_world_3d().direct_space_state
+	var bad := {}  # edge -> [where, what]
+	for e in net.e_len.size():
+		for dir in [1, -1]:
+			for lane in net.lanes(e, dir):
+				var span := net.lane_span(e, dir)
+				var prev := net.lane_pose(e, dir, lane, span.x) + Vector3.UP * 0.9
+				var s := span.x
+				while s < span.y and not bad.has(e):
+					s = minf(s + 4.0, span.y)
+					var p := net.lane_pose(e, dir, lane, s) + Vector3.UP * 0.9
+					var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(prev, p, 1 | 4))
+					if not hit.is_empty():
+						bad[e] = [hit.position, (hit.collider as Node).get_parent().name + "/" + (hit.collider as Node).name]
+					elif space.intersect_ray(PhysicsRayQueryParameters3D.create(p, p - Vector3.UP * 2.4, 1)).is_empty():
+						bad[e] = [p, "no road underneath"]
+					prev = p
+	for e in bad:
+		print("    lane blocked: %s (%s, street %d, %s)" % [bad[e][0], bad[e][1], e, net.e_type[e]])
+	print("  lanes: %d of %d streets blocked somewhere" % [bad.size(), net.e_len.size()])
+	_check(bad.is_empty(), "%d streets have something solid in a lane" % bad.size())
+	_log("lanes checked")
 
 
 ## Things beside the road stay beside it, everywhere on the map: traffic light poles and
@@ -1220,6 +1288,38 @@ func _menu_test() -> void:
 	_check(time_of_day.index == 2 and car._headlights_on, "cruise did not start at night with headlights on")
 	_check(SaveData.setting("time", 0) == 2, "menu choices were not saved")
 	_log("menus: night cruise from Science World")
+	# A Checkpoint race from the menus, in the bus, against seven professionals.
+	open_front_end("main")
+	front_end.mode = "checkpoint"
+	front_end.show_screen("races")
+	await get_tree().create_timer(0.3).timeout
+	next = front_end._layer.find_child("Next", true, false) as ArrowButton
+	_check(next != null and not next.button().disabled, "Select Vehicle is not available for Checkpoint race 1")
+	front_end.versus_race = 0
+	front_end.opponents = 2
+	front_end.level = 1
+	front_end.car = CARS.size() - 1
+	front_end.time = 1
+	front_end.traffic = 2
+	front_end._go()
+	await get_tree().create_timer(0.6).timeout
+	_check(versus.in_race() and versus.racers.size() == 7 and versus.level == 1, "Checkpoint race did not start with 7 professionals")
+	_check(time_of_day.index == 1, "the time of day picked for the race was not used")
+	_check(versus.racers.all(func(r): return r.car.stats == CARS[-1]), "a bus driver should be racing buses")
+	var near_grid := 0
+	for c in traffic.cars:
+		for r in versus.racers:
+			if (c as Traffic.TrafficCar).pos.distance_to(r.position_now()) < 20.0:
+				near_grid += 1
+	_check(near_grid == 0, "traffic on the starting grid")
+	race_mode().restart()
+	await get_tree().create_timer(4.2).timeout
+	_check(versus.running and versus.racers.size() == 7, "restarting the race did not work")
+	_log("menus: Checkpoint race with %d buses" % versus.racers.size())
+	menu.leave_race_pressed.emit()
+	await get_tree().create_timer(0.3).timeout
+	_check(not versus.in_race() and versus.racers.is_empty() and car.controls_enabled and hud._place_box.visible == false,
+			"leaving a Checkpoint race did not go back to free roam")
 	time_of_day.apply(0)
 	SaveData.reset()
 	SaveData.path = "user://progress.cfg"
@@ -1338,6 +1438,194 @@ func _street_start(street: String) -> Dictionary:
 	return {}
 
 
+## An AI in your seat, for tests and screenshots of Checkpoint races.
+func _autopilot(line := 0) -> Racer:
+	var lines: Array = JSON.parse_string(FileAccess.get_file_as_string("res://races/lines/%s.json" % versus.race["id"]))
+	var bot := Racer.new()
+	bot.versus = versus
+	add_child(bot)
+	bot.adopt(car)
+	bot.skill = 0.7
+	bot.set_line(lines[line % lines.size()])
+	return bot
+
+
+func _end_autopilot(bot: Racer) -> void:
+	car.driver = null
+	bot.queue_free()
+
+
+## Checkpoint races: the racing lines are drivable, everyone starts on open road, the
+## opponents get to the finish through traffic without help, and places, unlocks and
+## records work. `--race=N` with --only=checkpoint checks just one race.
+func _checkpoint_test() -> void:
+	SaveData.path = "user://autotest_progress.cfg"
+	SaveData.reset()
+	var only := -1
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--race="):
+			only = int(a.get_slice("=", 1))
+	_check(versus.races.size() >= 8, "expected 8 Checkpoint races")
+	var space := get_world_3d().direct_space_state
+	for ri in versus.races.size():
+		var r: Dictionary = versus.races[ri]
+		var lines: Array = JSON.parse_string(FileAccess.get_file_as_string("res://races/lines/%s.json" % r["id"]))
+		_check(lines.size() >= 3, "%s: fewer than 3 routes" % r["name"])
+		var blocked := 0
+		var holes := 0
+		var first := Vector3.ZERO
+		for line in lines:
+			_check((line["gates"] as Array).size() == r["checkpoints"].size(), "%s: a line misses checkpoints" % r["name"])
+			var pts: Array = line["points"]
+			for i in pts.size() - 1:
+				var p := Vector3(pts[i][0], pts[i][1] + 0.9, pts[i][2])
+				var q := Vector3(pts[i + 1][0], pts[i + 1][1] + 0.9, pts[i + 1][2])
+				var ray := PhysicsRayQueryParameters3D.create(p, q, 1 | 4)
+				var bump := space.intersect_ray(ray)
+				if not bump.is_empty():
+					blocked += 1
+					print("    %s: line %d blocked at %s by %s (layer %d)" % [r["name"], lines.find(line), bump.position,
+							(bump.collider as Node).get_path(), (bump.collider as CollisionObject3D).collision_layer])
+					if first == Vector3.ZERO:
+						first = p
+				var down := PhysicsRayQueryParameters3D.create(p, p - Vector3.UP * 2.2, 1)
+				if space.intersect_ray(down).is_empty():
+					holes += 1
+					if first == Vector3.ZERO:
+						first = p
+		_check(blocked == 0 and holes == 0, "%s: racing lines blocked in %d places, no road under %d (first at %s)" % [r["name"], blocked, holes, first])
+		for g in r["grid"]:
+			_check(_clear_box(Vector3(g[0], 1.5, g[1]), Vector3(3.0, 2.0, 5.0)), "%s: a grid place is blocked at %s" % [r["name"], g])
+	# The autotest races a short one and one over the bridges; --all-races does the lot.
+	for ri in versus.races.size():
+		if only >= 0 and ri != only:
+			continue
+		if only < 0 and ri not in [0, 6] and "--all-races" not in OS.get_cmdline_user_args():
+			continue
+		await _run_versus(ri)
+	await _bump_check()
+	SaveData.reset()
+	SaveData.path = "user://progress.cfg"
+	time_of_day.apply(0)
+	_log("Checkpoint races checked")
+
+
+## Ram an opponent: both cars feel it, they don't end up inside each other, and a knock
+## on the back corner turns it.
+func _bump_check() -> void:
+	select_car(0)
+	versus.opponents = 1
+	versus.start(0)
+	await get_tree().create_timer(4.0).timeout
+	var foe: Node3D = versus.racers[0].car
+	foe.driver = null
+	foe.controls_enabled = false
+	car.controls_enabled = false
+	var d: Vector3 = foe.forward()
+	var side := Vector3(-d.z, 0.0, d.x)
+	var turned: float = foe.heading
+	car._teleport(foe.ball.global_position - Vector3.UP * foe.stats.ball_radius - d * 12.0 + side * 0.9, foe.heading)
+	car.ball.linear_velocity = d * 22.0
+	var closest := INF
+	var pushed := 0.0
+	for f in 90:
+		await get_tree().physics_frame
+		closest = minf(closest, car.ball.global_position.distance_to(foe.ball.global_position))
+		pushed = maxf(pushed, foe.ball.linear_velocity.length())
+	var turn := absf(rad_to_deg(angle_difference(turned, foe.heading)))
+	print("  bump: opponent shoved to %.0f mph and turned %.0f degrees; cars never closer than %.1f m (length %.1f m)" % [
+		pushed * MPH, turn, closest, foe.half_length() * 2.0])
+	_check(pushed > 5.0, "ramming an opponent did nothing")
+	_check(turn > 3.0, "a knock on the corner did not turn the opponent")
+	_check(closest > foe.half_length() * 2.0 - 1.2, "cars went through each other (%.1f m apart)" % closest)
+	versus.stop()
+
+
+func _run_versus(ri: int) -> void:
+	var r: Dictionary = versus.races[ri]
+	select_car(0)
+	versus.opponents = 5
+	versus.level = 0
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--level="):
+			versus.level = int(a.get_slice("=", 1))
+		elif a.begins_with("--car="):
+			select_car(int(a.get_slice("=", 1)))
+	versus.start(ri)
+	traffic.density = 1.0
+	traffic.reset_around()
+	people.density = 1.0
+	people.reset_around()
+	people.closest = INF
+	await get_tree().create_timer(2.0).timeout
+	for x in versus.racers:
+		_check(absf(x.car.speed) < 1.0, "an opponent moved during the countdown")
+	await get_tree().create_timer(2.0).timeout
+	_check(versus.running and versus.racers.size() == 5, "Checkpoint race did not start with 5 opponents")
+	var bot := _autopilot(1)
+	bot.top_cap = 32.0
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--bot="):  # drive as well as this: top speed in m/s
+			bot.top_cap = float(a.get_slice("=", 1))
+			bot.skill = 0.35
+	bot.set_line({"points": _points_of(bot), "gates": Array(bot.gates)})
+	var limit := float(r["route_m"]) / 7.0 + 60.0
+	var t := 0.0
+	var peak := 0.0
+	var places := {}
+	while t < limit and versus._finishers() < 6:
+		await get_tree().physics_frame
+		t += 1.0 / Engine.physics_ticks_per_second
+		if versus.running:
+			places[versus.player_place] = true
+		for x in versus.racers:
+			peak = maxf(peak, x.car.speed)
+		if get_tree().paused:
+			_resume()
+	var rescues := 0
+	var backups := 0
+	var slowest := 0.0
+	var fastest := INF
+	for x in versus.racers:
+		rescues += x.rescues
+		backups += x.backups
+		slowest = maxf(slowest, x.finish_time)
+		if x.finished:
+			fastest = minf(fastest, x.finish_time)
+	print("  %s: %d of 5 opponents finished, %s to %s (%.0f mph average), top %.0f mph; you %s in %s; places seen %s; %d stuck, %d put back on the road (you %d/%d)" % [
+		r["name"], versus._finishers() - (1 if versus.player_finished else 0), Menu.clock(fastest), Menu.clock(slowest),
+		float(r["route_m"]) / maxf(fastest, 1.0) * MPH, peak * MPH, Versus.ordinal(versus.player_place), Menu.clock(versus.elapsed),
+		places.keys(), backups, rescues, bot.backups, bot.rescues])
+	for x in versus.racers:
+		_check(x.finished, "%s: %s never finished (stopped at checkpoint %d, %s)" % [r["name"], x.racer_name, x.next_index, x.position_now()])
+	_check(versus.player_finished, "%s: the autopilot never finished" % r["name"])
+	_check(rescues <= 5, "%s: opponents had to be put back on the road %d times" % [r["name"], rescues])
+	if versus.player_finished:
+		_check(SaveData.best_place(r["id"]) == versus.player_place, "%s: finishing place not saved" % r["name"])
+		_check((SaveData.unlocked("checkpoint") >= ri + 2) == (versus.player_place <= 3) or ri + 1 < SaveData.unlocked("checkpoint"),
+				"%s: finishing %d did not set the unlock right" % [r["name"], versus.player_place])
+	print("    pedestrians: closest any racing car got %.1f m, %d leaps" % [people.closest, people.dives])
+	_check(people.closest > 0.2, "%s: a racing car got within %.1f m of a pedestrian" % [r["name"], people.closest])
+	people.density = 0.0
+	people.reset_around()
+	_end_autopilot(bot)
+	versus.stop()
+	_check(traffic.racers.is_empty() and versus.racers.is_empty() and car.controls_enabled, "leaving the race left opponents behind")
+	traffic.density = 0.0
+	traffic.reset_around()
+	_resume()
+	await get_tree().create_timer(2.5).timeout
+	_resume()
+
+
+func _points_of(bot: Racer) -> Array:
+	var out: Array = []
+	for i in bot.points.size():
+		var p := bot.points[i]
+		out.append([p.x, p.y, p.z, bot.room_left[i], bot.room_right[i]])
+	return out
+
+
 func _screenshot(path: String) -> void:
 	hud.toast("")
 	hud.hide_help()
@@ -1358,6 +1646,35 @@ func _screenshot(path: String) -> void:
 			blitz.start(int(a.get_slice("=", 1)))
 			await get_tree().create_timer(4.2).timeout
 			drive = 2.0
+		elif a.begins_with("--versus="):
+			var v := a.get_slice("=", 1).split(",")
+			get_viewport().disable_3d = true  # skip drawing until we get there
+			for b in OS.get_cmdline_user_args():
+				if b.begins_with("--opponents="):
+					versus.opponents = int(b.get_slice("=", 1))
+			versus.start(int(v[0]))
+			traffic.reset_around()
+			people.reset_around()
+			await get_tree().create_timer(3.9).timeout
+			var bot := _autopilot()
+			bot.top_cap = 24.0
+			bot.set_line({"points": _points_of(bot), "gates": Array(bot.gates)})
+			await get_tree().create_timer(float(v[1]) if v.size() > 1 else 4.0).timeout
+			hud.hide_help()
+			hud.toast("")
+			if "--results" in OS.get_cmdline_user_args():
+				versus._end(true)
+				await get_tree().create_timer(2.6).timeout
+			get_viewport().disable_3d = false
+			await get_tree().process_frame
+			await get_tree().process_frame
+			if "--perf" not in OS.get_cmdline_user_args():
+				await RenderingServer.frame_post_draw
+				get_viewport().get_texture().get_image().save_png(path)
+				print("saved ", path)
+				get_tree().quit()
+				return
+			drive = 0.0
 		elif a.begins_with("--time="):
 			time_of_day.apply(int(a.get_slice("=", 1)))
 			hud.toast("")
@@ -1409,6 +1726,8 @@ func _screenshot(path: String) -> void:
 		if a.begins_with("--menu="):
 			SaveData.path = "user://screenshot_progress.cfg"
 			SaveData.unlock(3)
+			SaveData.unlock(3, "checkpoint")
+			SaveData.set_setting("mode", "checkpoint" if "--versus-menu" in OS.get_cmdline_user_args() else "blitz")
 			var which := a.get_slice("=", 1)
 			if which == "pause":
 				get_tree().paused = true

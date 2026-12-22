@@ -367,10 +367,15 @@ func _arena(n: Node3D, lm: Dictionary) -> void:
 	var fp := _local_points(lm.get("footprint", []), n.position)
 	if fp.size() < 3:
 		return
-	var rad := _radii(fp)
+	# "fit" and "shift": sized and nudged so the oval clears the viaducts either side
+	# (tools/build_city.py fit_arena).
+	var fit: Array = lm.get("fit", [1.0, 1.0])
+	var shift: Array = lm.get("shift", [0.0, 0.0])
+	var rad := _radii(fp) * Vector2(fit[0], fit[1])
 	var axis := _long_axis(lm.get("footprint", []), Vector2(1, 0))
 	var holder := Node3D.new()
 	holder.rotation.y = -atan2(axis.y, axis.x)
+	holder.position = Vector3(shift[0], 0.0, shift[1])
 	n.add_child(holder)
 	var dark := _mat("arena_glass", Color(0.14, 0.18, 0.24), 0.25, 0.4)
 	var band := _mat("arena_band", Color(0.85, 0.86, 0.88), 0.6)
