@@ -1,6 +1,6 @@
-"""Builds races/blitz.json (Blitz) and races/checkpoint.json with races/lines/*.json
-(Checkpoint races and their opponents' racing lines, see race_lines.py), with every
-checkpoint snapped onto a real road.
+"""Builds races/blitz.json (Blitz), races/checkpoint.json (Checkpoint) and
+races/circuit.json (Circuit), with the opponents' racing lines in races/lines/*.json (see
+race_lines.py), and every checkpoint snapped onto a real road.
 
 For each race, checkpoints are named by landmark key (from map/vancouver.json) or by
 OpenStreetMap place name. Each one is moved to the nearest node of a proper street at
@@ -8,6 +8,13 @@ ground level with open space around it (see CHECKPOINT_ROADS and CLEARANCE). The
 shortest road route between consecutive checkpoints is measured to set a fair time limit.
 
 Usage:  python3 tools/make_races.py build/osm_raw.pkl map/vancouver.json races/blitz.json
+        (add --circuits to rebuild only the circuits, which takes half a minute)
+
+After changing the map or a circuit's corners, measure how much smooth, clear road the
+courses really have, so the barriers fit it (tools/course_room.json):
+        python3 tools/make_races.py ... --circuits --raw
+        godot --headless --path . -- --autotest --only=course_room
+        python3 tools/make_races.py ... --circuits
 """
 import heapq
 import json
@@ -154,7 +161,7 @@ CHECKPOINT_RACES = [
     },
     {
         "id": "park_stampede", "name": "Stanley Park Stampede", "time": 0,
-        "blurb": "A full lap of the park with everyone fighting for the same road, then back to town.",
+        "blurb": "A lap of the park, everyone fighting for one road, then back to town.",
         "start": ("area", "Devonian Harbour Park", "Devonian Harbour Park"),
         "checkpoints": [("landmark", "totems", "Totem Poles", "Stanley Park Drive"),
                         ("poi", "Lumberman's Arch", "Lumberman's Arch", "Stanley Park Drive"),
@@ -191,11 +198,151 @@ CHECKPOINT_RACES = [
 ]
 GRID_PLACES = 8
 
+# Circuits: laps of a closed course. Corners in driving order: where two streets cross, or
+# ("on", street, landmark key or place name) for the spot on a street nearest something, or
+# ("at", x, z) for a spot with no name (the foot of the Cambie Bridge).
+# "near": landmark key the start line should be close to.
+CIRCUITS = [
+    {
+        "id": "gastown_ring", "name": "Gastown Ring", "time": 0, "laps": 3, "near": "steam_clock",
+        "blurb": "Brick, steam and tight corners, round the oldest streets in town.",
+        "corners": [("Water Street", "Richards Street"), ("Water Street", "Carrall Street"),
+                    ("Carrall Street", "East Cordova Street"), ("West Cordova Street", "Cambie Street")],
+    },
+    {
+        "id": "georgia_flyer", "name": "Georgia Flyer", "time": 1, "laps": 3, "near": "hotel_vancouver",
+        "blurb": "Flat out along six lanes of Georgia, then squeeze back up Robson.",
+        "corners": [("Burrard Street", "West Georgia Street"), ("West Georgia Street", "Denman Street"),
+                    ("Robson Street", "Denman Street"), ("Burrard Street", "Robson Street")],
+    },
+    {
+        "id": "stadium_circuit", "name": "Stadium Circuit", "time": 0, "laps": 3, "near": "bc_place",
+        "blurb": "Round both stadiums, with every kind of corner on the way.",
+        "corners": [("Pacific Boulevard", "Griffiths Way"), ("Expo Boulevard", "Griffiths Way"),
+                    ("Expo Boulevard", "Smithe Street"), ("Pacific Boulevard", "Smithe Street")],
+    },
+    {
+        "id": "english_bay", "name": "English Bay Grand Prix", "time": 1, "laps": 2, "near": "inukshuk",
+        "blurb": "Ocean on one side, barriers on the other. Beach, Davie, Burrard, repeat.",
+        "corners": [("Beach Avenue", "Denman Street"), ("Denman Street", "Davie Street"),
+                    ("Davie Street", "Burrard Street"), ("Burrard Street", "Pacific Street")],
+    },
+    {
+        "id": "neon_loop", "name": "Neon Loop", "time": 2, "laps": 4, "near": "strip_banner",
+        "blurb": "Four hairy corners and two long blasts under the lights of the Strip.",
+        "corners": [("Granville Street", "Robson Street"), ("Granville Street", "Drake Street"),
+                    ("Seymour Street", "Drake Street"), ("Seymour Street", "Robson Street")],
+    },
+    {
+        "id": "park_raceway", "name": "Stanley Park Raceway", "time": 3, "laps": 2, "near": "totems",
+        "blurb": "A narrow ribbon through the trees at sunrise. Make your own room.",
+        "corners": [("on", "Stanley Park Drive", "totems"), ("on", "Stanley Park Drive", "Lumberman's Arch"),
+                    ("Stanley Park Drive", "Pipeline Road")],
+    },
+    {
+        "id": "twin_bridges", "name": "Twin Bridges", "time": 0, "laps": 2, "near": (-560, 1890),
+        "blurb": "Out over the Burrard, back over the Granville. Bring top speed.",
+        "corners": [("Burrard Street", "Pacific Street"), ("Burrard Street", "West 2nd Avenue"),
+                    ("Granville Street", "West 5th Avenue"), ("Howe Street", "Drake Street")],
+    },
+    {
+        "id": "false_creek_ring", "name": "False Creek Ring", "time": 2, "laps": 2, "near": "science_world",
+        "blurb": "The final, by night: both stadiums, Science World and the Cambie Bridge.",
+        "corners": [("at", 846, 2542), ("Yukon Street", "West 5th Avenue"), ("Quebec Street", "Terminal Avenue"),
+                    ("Pacific Boulevard", "Griffiths Way"), ("Expo Boulevard", "Griffiths Way"),
+                    ("Beatty Street", "Smithe Street"), ("Beatty Street", "Nelson Street")],
+    },
+]
 
-def main(raw_path, map_json, out_path):
+
+def make_circuits(raw, info, P, roads_path, folder, measure=False):
+    """races/circuit.json: each course's lap (checkpoints, grid, barriers, arrow boards) and
+    races/lines/<id>.json: the lap's centreline and racing lines."""
+    g = race_lines.OpenGraph(json.load(open(roads_path)))
+    streets, segs = {}, []
+    for h in raw["highways"]:
+        name = h["tags"].get("name")
+        if name and h["tags"].get("highway") in DRIVABLE_FOR_RACES:
+            pts = [(P.xy(*c)[0], -P.xy(*c)[1]) for c in h["coords"]]
+            streets.setdefault(name, []).extend(pts)
+            if len(pts) > 1:
+                segs.append((LineString(pts), name))
+    tree = STRtree([s for s, _ in segs])
+    marks = {lm["key"]: lm["pos"] for lm in info["landmarks"]}
+    for t, lon, lat in raw["pois"]:
+        if t.get("name"):
+            x, y = P.xy(lon, lat)
+            marks.setdefault(t["name"], (x, -y))
+
+    def corner(c):
+        if c[0] == "at":
+            return c[1:]
+        if c[0] == "on":
+            return min(streets[c[1]], key=lambda p: math.dist(p, marks[c[2]]))
+        a, b = streets[c[0]], streets[c[1]]
+        gap, p = min(((math.dist(p, q), p) for p in a for q in b), key=lambda k: k[0])
+        if gap > 60.0:
+            raise SystemExit(f"{c[0]} and {c[1]} don't meet ({gap:.0f} m apart)")
+        return p
+
+    def street_at(p, d):
+        """Name of the street under p that runs the way we're going."""
+        def off(j):
+            s = segs[j][0]
+            at = s.project(Point(p))
+            a, b = s.interpolate(max(at - 3, 0)), s.interpolate(min(at + 3, s.length))
+            m = math.dist((a.x, a.y), (b.x, b.y)) or 1.0
+            across = 1.0 - abs((b.x - a.x) * d[0] + (b.y - a.y) * d[1]) / m
+            return s.distance(Point(p)) + 20.0 * across
+        near = tree.query(Point(p).buffer(25.0))
+        return segs[min(near, key=off)][1] if len(near) else ""
+
+    room_file = os.path.join(os.path.dirname(__file__), "course_room.json")
+    room = {} if measure or not os.path.exists(room_file) else json.load(open(room_file))
+    out = []
+    for r in CIRCUITS:
+        try:
+            c = race_lines.circuit(g, [(*corner(k), None) for k in r["corners"]],
+                                   marks[r["near"]] if isinstance(r["near"], str) else r["near"], GRID_PLACES,
+                                   room.get(r["id"]))
+        except ValueError as e:
+            raise SystemExit(f"{r['name']}: {e}")
+        ring, n = c["ring"], len(c["ring"])
+        cps, last = [], 0
+        for i in c["gates"]:
+            p, d = ring[i % n], ring[(i + 1) % n] - ring[(i - 1) % n]
+            m = math.hypot(d[0], d[2])
+            d = (float(d[0] / m), float(d[2] / m))
+            cps.append({"pos": [round(float(p[0]), 1), round(float(p[2]), 1)], "y": round(float(p[1]), 2),
+                        "dir": [round(d[0], 4), round(d[1], 4)], "at": i,
+                        "label": "Start / Finish" if i == n else street_at((p[0], p[2]), d),
+                        "leg_m": round((i - last) * c["metres"] / n), "on_bridge": bool(p[1] > 1.5),
+                        "span": round(float(c["half"][i % n]) + 1.4, 1)})
+            last = i
+        out.append({"id": r["id"], "name": r["name"], "blurb": r["blurb"], "time_of_day": r["time"],
+                    "laps": r["laps"], "lap_m": round(c["metres"]), "grid": c["grid"], "checkpoints": cps,
+                    "walls": c["walls"], "turns": c["turns"]})
+        with open(os.path.join(folder, "lines", r["id"] + ".json"), "w") as f:
+            tidy = lambda L: [[round(float(v), 1 if k > 2 else 2) for k, v in enumerate(p)] for p in L]  # noqa: E731
+            json.dump({"ring": tidy(ring), "lines": [tidy(L) for L in c["lines"]]}, f, separators=(",", ":"))
+        bend = max(race_lines._ring_bend(L).max() for L in c["lines"])
+        print(f"{r['name']:<24} {c['metres'] / 1000:.2f} km lap x{r['laps']}, {len(cps)} checkpoints, "
+              f"{len(c['turns'])} sharp corners, road {2 * c['half'].min():.0f} to {2 * c['half'].max():.0f} m wide, "
+              f"tightest line {1 / bend:.0f} m; {', '.join(dict.fromkeys(k['label'] for k in cps))}")
+    with open(os.path.join(folder, "circuit.json"), "w") as f:
+        json.dump(out, f, separators=(",", ":"))
+
+
+def main(raw_path, map_json, out_path, only_circuits=False, measure=False):
     raw = pickle.load(open(raw_path, "rb"))
     info = json.load(open(map_json))
     P = Proj(raw["bbox"])
+    roads_path = os.path.join(os.path.dirname(map_json), "roads.json")
+    folder = os.path.dirname(out_path)
+    os.makedirs(os.path.join(folder, "lines"), exist_ok=True)
+    make_circuits(raw, info, P, roads_path, folder, measure)
+    if only_circuits:
+        return
 
     # Road graph in game coordinates (x, z).
     pos, adj, names, bridge_nodes = {}, {}, {}, set()
@@ -259,6 +406,11 @@ def main(raw_path, map_json, out_path):
 
     keep_out = [(lm["pos"], KEEP_OUT[lm["key"]]) for lm in info["landmarks"] if lm["key"] in KEEP_OUT]
 
+    # Streets that have begun to climb towards a bridge (map/roads.json) hold no gates.
+    climbing = STRtree(climbs := [LineString([(a[0], a[2]), (b[0], b[2])]) for e in json.load(open(roads_path))["edges"]
+                                  for a, b in zip(*(lambda q: (q[:-1], q[1:]))([e[7][i:i + 3] for i in range(0, len(e[7]), 3)]))
+                                  if 0.25 < max(a[1], b[1]) < 6.0 and (a[0], a[2]) != (b[0], b[2])])
+
     def roomy(n):
         half = gate_ok.get(n)
         if half is None or n in blocked:
@@ -266,13 +418,15 @@ def main(raw_path, map_json, out_path):
         if any(math.dist(pos[n], c) < r for c, r in keep_out):
             return False
         p = Point(pos[n])
+        if any(climbs[j].distance(p) < half + 6.0 for j in climbing.query(p.buffer(half + 6.0))):
+            return False
         need = half + CLEARANCE
         return not any(blds[j].distance(p) < need for j in bld_tree.query(p.buffer(need)))
 
     gate_nodes = {n for n in network if roomy(n)}
     print(f"  {len(gate_nodes)} of {len(network)} road nodes can hold a checkpoint")
 
-    g = race_lines.Graph(json.load(open(os.path.join(os.path.dirname(map_json), "roads.json"))))
+    g = race_lines.Graph(json.load(open(roads_path)))
     streets = [LineString([(p[0], p[2]) for p in e["pts"]]) for i, e in enumerate(g.e) if g.on_main(i)]
     street_tree = STRtree(streets)
     # Checkpoint races also need every gate on a street the opponents can drive.
@@ -412,8 +566,6 @@ def main(raw_path, map_json, out_path):
 
     # --- Checkpoint races ---
     allowed[0] = versus_nodes
-    folder = os.path.dirname(out_path)
-    os.makedirs(os.path.join(folder, "lines"), exist_ok=True)
 
     def clear(a, b, half):
         strip = LineString([a, b]).buffer(half, cap_style=2)
@@ -473,4 +625,4 @@ def main(raw_path, map_json, out_path):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:4], only_circuits="--circuits" in sys.argv, measure="--raw" in sys.argv)

@@ -88,9 +88,10 @@ func set_race(race: Dictionary) -> void:
 	_race_box.visible = _in_race
 	_race_arrow.visible = _in_race
 	_cp_marker.visible = _in_race
-	_versus = _in_race and race.get("mode", "blitz") == "checkpoint"
+	var kind := String(race.get("mode", "blitz"))
+	_versus = _in_race and kind != "blitz"
 	_place_box.visible = _versus
-	_mode.text = ("%s  ·  %s" % ["CHECKPOINT" if _versus else "BLITZ", String(race["name"]).to_upper()]) if _in_race else "CRUISE"
+	_mode.text = ("%s  ·  %s" % [kind.to_upper(), String(race["name"]).to_upper()]) if _in_race else "CRUISE"
 
 
 ## Opponents (scripts/racer.gd) to show on the minimap.
@@ -120,6 +121,13 @@ func update_versus(seconds: float, place: int, total: int, done: int, count: int
 	_place_label.text = Versus.ordinal(place)
 	_place_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.15) if place == 1 else Color(1, 1, 1))
 	_place_of.text = "of %d" % total
+
+
+## The HUD in a Circuit race: place, lap, this lap's time and your best.
+func update_circuit(seconds: float, place: int, total: int, lap: int, laps: int, lap_time: float, best: float, target: Vector3) -> void:
+	update_versus(seconds, place, total, 0, 1, "", target)
+	_race_info.text = "LAP %d / %d   ·   %s%s" % [lap, laps, Menu.clock(lap_time),
+			"   ·   BEST %s" % Menu.clock(best) if best > 0.0 else ""]
 
 
 func update_race(time_left: float, done: int, total: int, label: String, target: Vector3) -> void:

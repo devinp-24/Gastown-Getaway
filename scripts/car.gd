@@ -5,6 +5,10 @@ extends Node3D
 ## the world. We push it with forces each physics tick and cancel some of its
 ## sideways motion so it grips the road - less grip means more drift.
 ##
+## The ball never touches the road: it rides just above it, at the height a ray says the
+## road is (_ride). Rolling a ball over a mesh kicks it into the air at every seam, edge
+## and lip, which made cars leap wherever a slope began. It still hits walls.
+##
 ## Visuals: the car body (Model) is not simulated at all. It just sits on top of
 ## the ball, faces `heading`, leans into turns and spins its wheels.
 ##
@@ -31,6 +35,14 @@ var speed := 0.0
 ## 0..1, how hard the player is on the throttle (drives the engine sound).
 var throttle_amount := 0.0
 var grounded := false
+## Space between the ball and the road (the ball's centre stays ball_radius above it).
+@export var ride_gap := 0.14
+## How briskly it follows the road up: metres a second per metre too low, and the most.
+@export var ride_follow := 14.0
+@export var ride_climb := 3.0
+## Extra pull (m/s²) towards the road while the wheels are within reach of it.
+@export var hug := 25.0
+var _road_y := INF  # height of the road under us, if it's within reach
 var ground_normal := Vector3.UP
 var _steer := 0.0
 var _lean := 0.0
@@ -67,6 +79,9 @@ var display_only := false
 var driver: Node = null
 var in_throttle := 0.0
 var in_brake := 0.0
+## How fast (radians a second) steering turns the car when it's stuck against a wall.
+@export var wedged_turn := 1.3
+var _touching := 0.0  # > 0: the nose or tail is against a wall
 var in_steer := 0.0
 var in_handbrake := false
 var _yaw_kick := 0.0  # spin left over from being knocked (rad/s)
@@ -103,7 +118,7 @@ func set_stats(new_stats: CarStats) -> void:
 	stats = new_stats
 	siren_on = false
 	var sphere := SphereShape3D.new()
-	sphere.radius = stats.ball_radius
+	sphere.radius = stats.ball_radius - minf(ride_gap, stats.ball_radius * 0.3)
 	_shape.shape = sphere
 	ball.mass = stats.mass
 	_build_model()
@@ -137,7 +152,9 @@ func reset_upright() -> void:
 	if road_finder.is_valid():
 		var d: Dictionary = road_finder.call(pos, heading)
 		var p: Vector3 = d["pos"]
-		_teleport(_surface_below(Vector3(p.x, pos.y + 25.0, p.z)), d["heading"])
+		# "exact": p is on the road already, so don't land on a bridge above it.
+		var from := p.y + 2.0 if d.has("exact") else pos.y + 25.0
+		_teleport(_surface_below(Vector3(p.x, from, p.z)), d["heading"])
 	elif pos.y < -3.0:
 		respawn()
 	else:
@@ -268,7 +285,11 @@ func _physics_process(delta: float) -> void:
 		# Settle to a stop instead of creeping.
 		if throttle == 0.0 and brake == 0.0 and absf(speed) < 0.6:
 			force -= Vector3(vel.x, 0.0, vel.z) * 4.0
+	if _road_y < INF:
+		# The road's push on a slope: slower uphill, faster down.
+		force += Vector3(ground_normal.x, 0.0, ground_normal.z) * ground_normal.y * _gravity()
 	ball.apply_central_force(force * ball.mass)
+	_ride(delta)
 
 	# Steering turns the heading directly - classic arcade handling.
 	_steer = move_toward(_steer, steer_in, delta * 4.0)
@@ -279,6 +300,11 @@ func _physics_process(delta: float) -> void:
 	var yaw_rate := _steer * max_yaw
 	if speed < -0.1:
 		yaw_rate = -yaw_rate
+	_touching -= delta
+	if _touching > 0.0 and absf(speed) < 1.5 and (throttle > 0.0 or brake > 0.0):
+		# Up against a wall: steering still swings the car round, so it can't get wedged
+		# in a corner (between a circuit's barriers, say).
+		yaw_rate = _steer * wedged_turn * (-1.0 if brake > 0.0 else 1.0)
 	if handbrake:
 		yaw_rate *= 1.5
 	if not grounded:
@@ -298,11 +324,36 @@ func _physics_process(delta: float) -> void:
 func _check_ground() -> void:
 	var space := get_world_3d().direct_space_state
 	var from := ball.global_position
-	var query := PhysicsRayQueryParameters3D.create(from, from - UP * (stats.ball_radius + 0.35), 1 | TRAFFIC_LAYER)
+	var query := PhysicsRayQueryParameters3D.create(from, from - UP * (stats.ball_radius + 0.8), 1 | TRAFFIC_LAYER)
 	query.exclude = [ball.get_rid()]
 	var hit := space.intersect_ray(query)
-	grounded = not hit.is_empty()
+	grounded = not hit.is_empty() and from.y - hit.position.y < stats.ball_radius + 0.35
 	ground_normal = hit.normal if grounded else UP
+	_road_y = INF
+	if not hit.is_empty() and hit.normal.y > 0.6 and (hit.collider as CollisionObject3D).collision_layer & 1:
+		_road_y = hit.position.y
+
+
+func _gravity() -> float:
+	return 9.8 * ball.gravity_scale
+
+
+## Holds the ball at its height above the road: never lower, and free to leave it (over
+## a crest, off a ledge) as fast as gravity allows.
+func _ride(delta: float) -> void:
+	if _road_y == INF:
+		return
+	var v := ball.linear_velocity
+	var n := ground_normal
+	var along := -(n.x * v.x + n.z * v.z) / n.y if n.y > 0.6 else 0.0  # climbing with the slope
+	var low := _road_y + stats.ball_radius - ball.global_position.y
+	# Above it: may fall just far enough to land. Below it: come up briskly but smoothly.
+	if grounded and low < 0.0:
+		v.y -= hug * delta  # hug the road over crests and dips
+	var least := along + (low / delta if low < 0.0 else minf(low * ride_follow, ride_climb))
+	if v.y - _gravity() * delta < least:
+		v.y = least + _gravity() * delta
+	ball.linear_velocity = v
 
 
 ## Rays from the ball out to the ends of the car body. If the body would poke
@@ -327,6 +378,7 @@ func _apply_bumpers() -> void:
 		if other and other.collision_layer & TRAFFIC_LAYER:
 			_report_hit(other)  # traffic: a crash, not a wall
 			continue
+		_touching = 0.25
 		# Stop moving into the wall, and ease back out if the nose is inside it.
 		# (Moving the body directly here used to make the car jitter and hop.)
 		var into := ball.linear_velocity.dot(dir)

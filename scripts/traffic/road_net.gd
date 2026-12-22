@@ -23,6 +23,7 @@ var e_type: Array[String] = []
 var e_oneway := PackedInt32Array()
 var e_lanes_f := PackedInt32Array()
 var e_lanes_b := PackedInt32Array()
+var e_room := PackedFloat32Array()  # headroom under the lowest deck above
 var e_width := PackedFloat32Array()
 var e_pts: Array[PackedVector3Array] = []
 var e_cum: Array[PackedFloat32Array] = []
@@ -58,6 +59,7 @@ func load_file(path: String) -> bool:
 		e_lanes_f.append(int(e[4]))
 		e_lanes_b.append(int(e[5]))
 		e_width.append(float(e[6]))
+		e_room.append(float(e[8]) if e.size() > 8 else 99.0)
 		var flat: Array = e[7]
 		var pts := PackedVector3Array()
 		var cum := PackedFloat32Array()

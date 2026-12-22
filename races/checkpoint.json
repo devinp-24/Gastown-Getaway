@@ -509,11 +509,11 @@
      1434.9
     ],
     "dir": [
-     0.7993,
-     -0.6009
+     0.7999,
+     -0.6001
     ],
     "label": "BC Place",
-    "leg_m": 2544,
+    "leg_m": 2548,
     "on_bridge": false
    },
    {
@@ -526,7 +526,7 @@
      0.7127
     ],
     "label": "Granville Strip",
-    "leg_m": 1703,
+    "leg_m": 1700,
     "on_bridge": false
    },
    {
@@ -548,8 +548,8 @@
      2158.4
     ],
     "dir": [
-     0.5878,
-     -0.809
+     0.5877,
+     -0.8091
     ],
     "label": "Granville Bridge",
     "leg_m": 2112,
@@ -574,7 +574,7 @@
  {
   "id": "park_stampede",
   "name": "Stanley Park Stampede",
-  "blurb": "A full lap of the park with everyone fighting for the same road, then back to town.",
+  "blurb": "A lap of the park, everyone fighting for one road, then back to town.",
   "time_of_day": 0,
   "start_label": "Devonian Harbour Park",
   "grid": [
@@ -627,7 +627,7 @@
     ],
     "dir": [
      0.9895,
-     -0.1444
+     -0.1443
     ],
     "label": "Totem Poles",
     "leg_m": 1727,
@@ -635,15 +635,15 @@
    },
    {
     "pos": [
-     -272.5,
-     -1526.4
+     -233.0,
+     -1512.1
     ],
     "dir": [
-     -0.9152,
-     -0.4031
+     -0.949,
+     -0.3154
     ],
     "label": "Lumberman's Arch",
-    "leg_m": 1020,
+    "leg_m": 980,
     "on_bridge": false
    },
    {
@@ -652,11 +652,11 @@
      -2525.7
     ],
     "dir": [
-     -0.99,
-     0.1413
+     -0.9901,
+     0.1406
     ],
     "label": "Prospect Point",
-    "leg_m": 1280,
+    "leg_m": 1320,
     "on_bridge": false
    },
    {
@@ -678,7 +678,7 @@
      495.0
     ],
     "dir": [
-     0.166,
+     0.1659,
      0.9861
     ],
     "label": "English Bay",
@@ -769,8 +769,8 @@
      797.6
     ],
     "dir": [
-     -0.2883,
-     -0.9576
+     -0.2975,
+     -0.9547
     ],
     "label": "Davie Village",
     "leg_m": 1272,
@@ -795,8 +795,8 @@
      2516.9
     ],
     "dir": [
-     -0.8476,
-     0.5306
+     -0.8474,
+     0.5309
     ],
     "label": "Olympic Village",
     "leg_m": 508,
@@ -808,7 +808,7 @@
      2158.4
     ],
     "dir": [
-     0.6166,
+     0.6167,
      -0.7872
     ],
     "label": "Granville Bridge",
@@ -829,7 +829,7 @@
     "on_bridge": false
    }
   ],
-  "route_m": 8889
+  "route_m": 8890
  },
  {
   "id": "grand_tour",
@@ -913,7 +913,7 @@
     ],
     "dir": [
      -0.8633,
-     0.5047
+     0.5046
     ],
     "label": "Olympic Village",
     "leg_m": 1552,
@@ -925,8 +925,8 @@
      1774.3
     ],
     "dir": [
-     0.9665,
-     -0.2568
+     0.9685,
+     -0.2489
     ],
     "label": "Senakw",
     "leg_m": 2451,
@@ -951,8 +951,8 @@
      516.1
     ],
     "dir": [
-     -0.313,
-     -0.9498
+     -0.3132,
+     -0.9497
     ],
     "label": "English Bay",
     "leg_m": 1632,
@@ -964,8 +964,8 @@
      -2525.7
     ],
     "dir": [
-     -0.9979,
-     0.0645
+     -0.998,
+     0.0628
     ],
     "label": "Prospect Point",
     "leg_m": 3551,

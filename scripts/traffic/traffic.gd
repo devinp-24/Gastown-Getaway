@@ -426,10 +426,15 @@ func _pick_kind(edge: int) -> int:
 	for i in KINDS.size():
 		r -= float(KINDS[i][1])
 		if r <= 0.0:
-			if KINDS[i][3] and not major:
+			if KINDS[i][3] and (not major or not _fits(i, edge)):
 				return 0
 			return i
 	return 0
+
+
+## Whether this kind of vehicle fits under whatever crosses over a street.
+func _fits(kind: int, edge: int) -> bool:
+	return net.e_room[edge] > (_kinds[kind]["box"] as AABB).size.y + 0.3
 
 
 func _pick_paint() -> Color:
@@ -626,6 +631,8 @@ func _choose_next(c: TrafficCar) -> void:
 			continue  # no U-turns unless there's no other way
 		if KINDS[c.kind][3] and not net.e_type[e] in ["trunk", "primary", "secondary", "tertiary"] and opts.size() > 2:
 			continue  # buses keep to main roads
+		if not _fits(c.kind, e):
+			continue
 		var s1 := net.lane_span(e, d).x
 		var t1 := net.tangent_at(e, s1 if d > 0 else net.e_len[e] - s1, d)
 		var straight := Vector2(t0.x, t0.z).normalized().dot(Vector2(t1.x, t1.z).normalized())
@@ -637,9 +644,10 @@ func _choose_next(c: TrafficCar) -> void:
 		total += w
 	if best.is_empty():
 		for o in opts:
-			best.append(o)
-			weights.append(1.0)
-			total += 1.0
+			if _fits(c.kind, o[0]) or opts.size() == 1:
+				best.append(o)
+				weights.append(1.0)
+				total += 1.0
 	if best.is_empty():
 		return
 	var r := _rng.randf() * total

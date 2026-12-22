@@ -28,7 +28,8 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
       your own route. *(Milestone 3: six races, see below)*
 - [x] **Checkpoint**: race AI opponents to a finish through live traffic and pedestrians.
       *(Milestone 5: eight races, see "Checkpoint races" below; police join in Milestone 6)*
-- [ ] **Circuit**: barriers close off city streets to form a lap course, racing AI opponents.
+- [x] **Circuit**: barriers close off city streets to form a lap course, racing AI opponents.
+      *(Milestone 5: eight courses, see "Circuit races" below)*
 - [ ] **Cops & Robbers** (multiplayer): two teams each steal the other team's gold and bring it back to their own hideout.
 - [x] Each race mode is a list of missions; winning one unlocks the next. Best times saved.
 
@@ -112,8 +113,11 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 4. **Traffic** ✅ Lane graph built from the street data, AI cars and buses, traffic
    lights and stop signs, crashes, pedestrians, density settings. See "Traffic and
    pedestrians" below.
-5. **Checkpoint and Circuit races.** Checkpoint ✅: eight races against AI opponents, see
-   "Checkpoint races" below. Next: Circuit (barriers, laps), reusing the same opponents.
+5. **Checkpoint and Circuit races** ✅ Eight races through live traffic and eight closed
+   lap courses against AI opponents, at three skill levels. See "Checkpoint races" and
+   "Circuit races" below.
+   *Planned later:* cars that only appear in traffic. Racers and traffic share models for
+   now, so in a Checkpoint race it's hard to tell who you're racing.
 6. **Damage, police, pedestrians.**
 7. **Weather and time of day.**
 8. **Menus, the full car roster, sound and music.**
@@ -168,6 +172,37 @@ named landmarks for the downtown area out of an OpenStreetMap extract.
   `--all-races`, `--level=1`, `--bot=SPEED`, `--debug-racers`. Run it with
   `--fixed-fps 60` before the `--` and a 7 minute race takes about 40 seconds.
 
+## Circuit races (Milestone 5)
+
+- **Rules** (`scripts/circuit.gd`, extends `versus.gd`): 1 to 6 laps (each course has its
+  own number) of a closed course, no traffic or pedestrians. Top three opens the next one.
+  Records keep your best *lap*, whatever the number of laps.
+- **Courses** are listed in `CIRCUITS` in `tools/make_races.py` as street corners in driving
+  order. `race_lines.py` finds the loop (any street, either way: the traffic is out), puts
+  the start on a straight, spaces the checkpoints, and works out the barriers, arrow boards
+  and three racing lines that stay `CAR_ROOM` from the concrete. One lap is stored; the
+  game repeats it.
+- **The barriers fit the road the game really has.** `tools/course_room.json` holds how far
+  each side of a course is smooth and clear, measured by `--only=course_room`. Rebuild in
+  three steps (top of `make_races.py`) after changing the map or a course's corners.
+- **Barriers** (`scripts/barriers.gd`) are built at the start of the race and freed after:
+  concrete, red and white near sharp corners, tapered where the road narrows. You see 0.9 m;
+  the solid part is 9 m high so nobody flies over. The course also shows on the minimap
+  (its own render layer).
+- **Opponents** are `tidy` here (a little slower in corners, closer to their line) and keep
+  rolling at `COOL_DOWN` pace after the finish instead of parking on the track.
+- **Reset** puts you back on the course facing the right way. "WRONG WAY!" shows after a
+  second of driving backwards.
+- **Tests.** `--only=circuit` checks every course for obstacles, throws the car at the
+  barriers at 110 mph all the way round, wedges the car and the bus in a corner and drives
+  them out, counts laps, and races one. `--race=N`, `--all-races`, `--no-race`, `--level=N`.
+
+## Skill levels
+
+`SKILLS` in `versus.gd`: Amateur, Professional and Legendary. Legendary laps about 9%
+quicker than Professional (West End Weave: 3:32 against 3:54) and eases off less when it's
+ahead of you, so one mistake costs places. The first try was 19% quicker, which was too much.
+
 ## Streets, lanes and bridges
 
 - **Every lane is clear**: `_lanes_clear_test` drives a ray down every lane on the map.
@@ -195,7 +230,14 @@ named landmarks for the downtown area out of an OpenStreetMap extract.
 - **Bridges** have kerbs, 2 m sidewalks, concrete parapets with a metal cap, lamps every
   35 m, and two-column piers with cap beams (solid: you can't drive through them).
   Sidewalks and parapets are left off within 20 m of ramp junctions, where they'd overlap
-  another deck, and where they'd hang low over a road.
+  another deck, and where they'd hang low over a road; a plain concrete wall
+  (`rail_along`) takes over there, on every deck edge with a drop beside it.
+  `_bridge_edge_test` looks for gaps every 3 m along both sides of every raised road.
+- **Bridges start climbing a block early** (`climb_sooner`). OSM begins a bridge right
+  before the street it crosses, so decks crossed streets a metre up and buses drove through
+  them. Approaches boxed in by junctions climb more steeply instead (up to 14%). Each road
+  piece in `roads.json` carries its headroom, and buses keep off the ones they don't fit.
+  Low ends stand on solid ground, so nothing drives in underneath.
 - **Trees:** parks, green spaces and woods keep every OSM tree. City street trees keep
   one per 28 m and none at the kerb (OSM maps nearly every Vancouver street tree, far
   more than you notice downtown).
@@ -247,12 +289,18 @@ after, about 640 draw calls and 0.8 million. Rules that got it there:
 - **One ground collision body.** The ground and bridge decks are a single collision mesh
   (`world_collision` in the map). Separate pieces leave seams that kick the car into the air.
 - **No overlapping surfaces.** Every square metre of ground is drawn exactly once
-  (`build_city.py` asserts this). Lane lines float 5 cm up, bridge decks 4 cm up.
+  (`build_city.py` asserts this). Lane lines float 5 cm up, bridge decks 4 cm
+  up, but their first edge starts 3 cm *below* the street (`DECK_SINK`).
 - **No mesh LODs on the city.** Godot's automatic LODs simplify adjacent road and sidewalk
   pieces differently, which made them overlap and flicker at a distance
   (`map/vancouver.glb.import`: `generate_lods=false`).
 - **Night windows use multiply emission.** Godot's default emission mode adds the colour to
   the texture, which lights the whole wall.
+- **Cars don't touch the road.** See "How the handling works": the ball rides 14 cm above
+  it. Before that, every seam, edge or lip kicked the ball: a 4 cm lip at the foot of each
+  bridge threw cars 2.6 m into the air at 76 mph. `_slope_test` drives every slope in the
+  city up and down at three speeds. (The older bridge test ignored everything below 2 m,
+  which is exactly where slopes begin. Test the ends, not just the middle.)
 - **Bridge decks are one mitred strip with smooth vertical curves.** Separate rectangles per
   piece leave hairline wedge gaps on bends that jolt the car; flat "joint patches" on a slope
   stick up as speed bumps; and a ramp that starts or stops sloping abruptly launches the car.
@@ -290,9 +338,13 @@ of landmarks (`menu_camera.gd`), which also previews the time of day you pick.
   colours named after Vancouver, saved per car. Stat bars are relative to the roster.
 - **Races** also sets Traffic and Pedestrians: None, Light, Normal or Heavy (saved).
   Cop density joins them with the police.
-- **Checkpoint** adds Opponents (3, 5, 7) and Skill (Amateur, Professional). Picking a race
-  sets its own time of day, which you can then change.
-- Circuit races are listed as "soon".
+- **Checkpoint** and **Circuit** add Opponents (3, 5, 7) and Skill (Amateur, Professional,
+  Legendary). Circuit has Laps instead of Traffic and Pedestrians. Picking a race sets its
+  own time of day (and laps), which you can then change.
+- **Selectors** (`ui/menu_selector.gd`): the arrows, left/right or the wheel step; clicking
+  the value, Enter or A opens the whole list (`ui/drop_list.gd`). `_selector_test` clicks
+  every one with real mouse events in three window shapes: invisible boxes around other
+  controls can cover them (set those to `MOUSE_FILTER_IGNORE`).
 - Mouse, keyboard and gamepad everywhere. Esc / B goes back.
 - The autotest walks the whole flow (`_menu_test`).
 
@@ -341,6 +393,12 @@ car body sits on top of it and is never simulated. Each physics tick, the code:
    (`wheelbase × 2.2`) at low speed and by `steer_rate` at high speed.
 4. Casts short "bumper" rays from the sphere toward each end of the car body, so the long
    body can't slide into walls.
+
+5. Holds the sphere just above the road (`_ride`): a ray gives the road's height, and the
+   sphere follows it up briskly, hugs it over crests, and leaves it only when the ground
+   drops away. It never rolls on the mesh, so seams and edges can't kick it.
+6. When it's nearly stopped against a wall, steering still swings the car round
+   (`wedged_turn`), so it can't get stuck in a corner.
 
 Every number that shapes a car's feel lives in its `.tres` file in `cars/`.
 

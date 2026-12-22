@@ -1,7 +1,8 @@
 class_name MenuSelector
 extends Control
-## "‹ [ value ▾ ] ›": pick one of a list with the arrows, the mouse, left/right keys or
-## the gamepad. Items can be locked (shown, but marked and greyed).
+## "‹ [ value ▾ ] ›": pick one of a list. The arrows (or left/right, or the wheel) step
+## through it; clicking the value (or Enter / A) opens the whole list (drop_list.gd).
+## Items can be locked (shown, but marked and greyed).
 
 signal changed(index: int)
 
@@ -12,9 +13,10 @@ var _label: Label
 var _swatch: ColorRect
 var _style: StyleBoxFlat
 var _style_focus: StyleBoxFlat
+var _list: DropList
 
 
-## Narrow selectors (several in a row) leave out the drop-down mark.
+## Narrow selectors (several in a row) have a smaller drop-down mark.
 var compact := false
 
 
@@ -61,11 +63,11 @@ func _ready() -> void:
 	var drop := _Chevron.new()
 	drop.direction = 0
 	drop.colour = UiKit.INK
-	drop.custom_minimum_size = Vector2(22, 22)
+	drop.custom_minimum_size = Vector2(14, 14) if compact else Vector2(22, 22)
 	drop.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	inner.add_child(drop)
-	drop.visible = not compact
 	if compact:
+		inner.add_theme_constant_override("separation", 4)
 		for st in [_style, _style_focus]:
 			st.content_margin_left = 10
 			st.content_margin_right = 6
@@ -93,17 +95,50 @@ func step(d: int) -> void:
 	changed.emit(index)
 
 
+func choose(i: int) -> void:
+	if i == index or i < 0 or i >= items.size():
+		return
+	index = i
+	_refresh()
+	changed.emit(index)
+
+
+## Opens the whole list, over everything else on the screen.
+func open_list() -> DropList:
+	if items.size() < 2 or is_instance_valid(_list):
+		return _list
+	var top: Control = self
+	while top.get_parent_control():
+		top = top.get_parent_control()
+	_list = DropList.new(items, index, _field.get_global_rect())
+	_list.picked.connect(choose)
+	_list.closed.connect(func():
+		_list = null
+		if is_inside_tree():
+			grab_focus())
+	top.add_child(_list)
+	return _list
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(_list):
+		_list.queue_free()
+
+
 func _gui_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_left"):
 		step(-1)
 		accept_event()
-	elif event.is_action_pressed("ui_right") or event.is_action_pressed("ui_accept"):
+	elif event.is_action_pressed("ui_right"):
 		step(1)
+		accept_event()
+	elif event.is_action_pressed("ui_accept"):
+		open_list()
 		accept_event()
 	elif event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			grab_focus()
-			step(1)
+			open_list()
 			accept_event()
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			step(-1)

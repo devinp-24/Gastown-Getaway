@@ -105,7 +105,7 @@ func open_results(info: Dictionary) -> void:
 	_show()
 
 
-## After a Checkpoint race. info also has: place, standings (Versus.standings()).
+## After a Checkpoint or Circuit race. info also has: place, standings (Versus.standings()).
 func _versus_results(info: Dictionary) -> void:
 	var r: Dictionary = info["race"]
 	var place: int = info["place"]
@@ -127,10 +127,14 @@ func _versus_results(info: Dictionary) -> void:
 		for cell in [Versus.ordinal(n), s["name"], s["car"], clock(s["time"]) if s["place"] > 0 else "still racing"]:
 			grid.add_child(UiKit.label(cell, 23, col, font))
 	_panel.add_child(grid)
+	var lap := float(info.get("lap", 0.0))
+	var what := "lap" if lap > 0.0 else "time"
+	if lap > 0.0:
+		_note("Your best lap  %s" % clock(lap), 20)
 	if info["record"]:
-		_note("NEW BEST TIME!", 20, Color(1.0, 0.85, 0.2))
+		_note("NEW BEST %s!" % what.to_upper(), 20, Color(1.0, 0.85, 0.2))
 	elif info["best"] > 0.0:
-		_note("Best time  %s" % clock(info["best"]), 16)
+		_note("Best %s  %s" % [what, clock(info["best"])], 16)
 	var next := int(r["index"]) + 1
 	if info.get("unlocked_next", false):
 		_note("New race unlocked: %s" % info["races"][next]["name"], 18, Color(0.5, 1.0, 0.6))
@@ -150,7 +154,7 @@ func _versus_results(info: Dictionary) -> void:
 
 ## 83.4 -> "1:23.4"
 static func clock(seconds: float) -> String:
-	var s := maxf(seconds, 0.0)
+	var s := snappedf(maxf(seconds, 0.0), 0.1)  # first, so 59.96 is 1:00.0 and not 0:60.0
 	return "%d:%04.1f" % [int(s) / 60, fmod(s, 60.0)]
 
 

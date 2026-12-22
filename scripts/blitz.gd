@@ -195,6 +195,9 @@ func _build_gates() -> void:
 		var pos := Vector3(cp["pos"][0], 0.0, cp["pos"][1])
 		if cp.get("on_bridge", false):
 			pos = car._surface_below(pos + Vector3.UP * 60.0)
+		if cp.has("y"):
+			pos.y = cp["y"]
+		var half: float = cp.get("span", GATE_HALF_SPAN)
 		var dir := Vector3(cp["dir"][0], 0.0, cp["dir"][1]).normalized()
 		var gate := Node3D.new()
 		gate.name = "Gate%d" % (i + 1)
@@ -206,16 +209,16 @@ func _build_gates() -> void:
 		var last := i == cps.size() - 1
 		for side in [-1.0, 1.0]:
 			var pillar := _mesh_box(Vector3(0.6, GATE_HEIGHT, 0.6))
-			pillar.position = Vector3(side * GATE_HALF_SPAN, GATE_HEIGHT * 0.5, 0)
+			pillar.position = Vector3(side * half, GATE_HEIGHT * 0.5, 0)
 			pillar.name = "Pillar"
 			gate.add_child(pillar)
-		var banner := _mesh_box(Vector3(GATE_HALF_SPAN * 2.0 + 0.6, 1.4, 0.4))
+		var banner := _mesh_box(Vector3(half * 2.0 + 0.6, 1.4, 0.4))
 		banner.position = Vector3(0, GATE_HEIGHT, 0)
 		banner.name = "Banner"
 		gate.add_child(banner)
 		for face in [1.0, -1.0]:
 			var label := Label3D.new()
-			label.text = "FINISH" if last else "%d  %s" % [i + 1, String(cp["label"]).to_upper()]
+			label.text = _finish_text() if last else "%d  %s" % [i + 1, String(cp["label"]).to_upper()]
 			label.font_size = 90
 			label.pixel_size = 0.01
 			label.outline_size = 12
@@ -239,6 +242,10 @@ func _build_gates() -> void:
 		beam.position = Vector3(0, 80.0, 0)
 		beam.name = "Beam"
 		gate.add_child(beam)
+
+
+func _finish_text() -> String:
+	return "FINISH"
 
 
 func _update_gates() -> void:

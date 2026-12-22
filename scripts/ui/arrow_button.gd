@@ -16,6 +16,9 @@ func _init(text := "", is_forward := true) -> void:
 
 
 func _ready() -> void:
+	# Only the oval itself takes clicks: this box also spans the caption, and would
+	# swallow clicks meant for whatever is behind it (the Skill arrows, for one).
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var w := 190.0 if forward else 120.0
 	var h := 74.0 if forward else 58.0
 	custom_minimum_size = Vector2(w + 20, h + (46 if caption != "" else 0))

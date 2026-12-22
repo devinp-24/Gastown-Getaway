@@ -12,6 +12,7 @@ const NAMES := ["Priya", "Marcus", "Lena", "Diego", "Aiko", "Tomasz", "Zara", "O
 const SKILLS := [
 	{"name": "Amateur", "skill": 0.35, "top": 25.0, "behind": 0.08, "ahead": 0.42},
 	{"name": "Professional", "skill": 0.85, "top": 38.0, "behind": 0.12, "ahead": 0.16},
+	{"name": "Legendary", "skill": 0.94, "top": 42.0, "behind": 0.14, "ahead": 0.1},
 ]
 const PAINTS := [Color(0.74, 0.05, 0.07), Color(0.98, 0.76, 0.1), Color(0.08, 0.26, 0.62),
 	Color(0.09, 0.45, 0.2), Color(0.96, 0.42, 0.08), Color(0.92, 0.92, 0.9), Color(0.45, 0.16, 0.6),
@@ -50,8 +51,8 @@ func _line_up() -> void:
 	player_place = count + 1
 	player_finished = false
 	var mine: Array = grid[count]
-	car._teleport(car._surface_below(Vector3(mine[0], 3.0, mine[1])), mine[2])
-	var lines: Array = JSON.parse_string(FileAccess.get_file_as_string("res://races/lines/%s.json" % race["id"]))
+	car._teleport(car._surface_below(_grid_spot(mine) + Vector3.UP * 3.0), mine[2])
+	var routes := lines()
 	var pool := _pool(car.stats)
 	var names := NAMES.duplicate()
 	var paints := PAINTS.duplicate()
@@ -59,7 +60,7 @@ func _line_up() -> void:
 	_shuffle(paints)
 	var how: Dictionary = SKILLS[level]
 	for i in count:
-		var r := Racer.new()
+		var r := _new_racer()
 		r.name = "Racer%d" % (i + 1)
 		r.versus = self
 		add_child(r)
@@ -70,14 +71,28 @@ func _line_up() -> void:
 		r.skill = clampf(float(how["skill"]) + lerpf(0.06, -0.06, float(i) / maxf(count - 1, 1)), 0.0, 1.0)
 		r.top_cap = float(how["top"]) * lerpf(1.04, 0.97, float(i) / maxf(count - 1, 1))
 		r.habit = _rng.randf_range(-0.8, 1.0)
-		r.set_line(lines[i % lines.size()])
-		r.start_at(Vector3(grid[i][0], 0.0, grid[i][1]), grid[i][2])
+		r.set_line(routes[i % routes.size()])
+		r.start_at(_grid_spot(grid[i]), grid[i][2])
 		r.car.on_traffic_hit = traffic.on_car_hit
 		racers.append(r)
 	traffic.racers = racers.map(func(r): return r.car)
 	for g in grid:
-		traffic.clear_near(Vector3(g[0], 0.0, g[1]), 30.0)
+		traffic.clear_near(_grid_spot(g), 30.0)
 	hud.set_rivals(racers)
+
+
+## A grid place is [x, z, heading], plus its height if it's not on the ground.
+static func _grid_spot(g: Array) -> Vector3:
+	return Vector3(g[0], g[3] if g.size() > 3 else 0.0, g[1])
+
+
+## The opponents' racing lines for this race: [{points: [[x, y, z, left, right]], gates}].
+func lines() -> Array:
+	return JSON.parse_string(FileAccess.get_file_as_string("res://races/lines/%s.json" % race["id"]))
+
+
+func _new_racer() -> Racer:
+	return Racer.new()
 
 
 ## Cars that make a fair race with yours: the ones nearest in pace. Drive the bus and

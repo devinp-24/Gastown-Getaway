@@ -34,6 +34,12 @@ var speeds := PackedFloat32Array()  # target speed at each point
 var at := 0  # line point we're next to
 var next_index := 0
 var finished := false
+## If set: after the finish it carries on at this much of its pace (to the end of its line)
+## instead of parking just past it. Circuits use this, to keep the road clear.
+var cool_down := 0.0
+## Between barriers there's no sidewalk to run onto: keep closer to the line and leave a
+## little in hand in the corners (circuits).
+var tidy := false
 var finish_time := 0.0
 var place := 0
 ## For tests: how often it was put back on the road, and got itself unstuck.
@@ -46,6 +52,9 @@ var _follow := INF  # speed limit from something we can't get round
 var _think := 0.0
 var _slow := 0.0
 var _backing := 0.0
+var _careful := 0.0
+var _again := 0  # times stuck around the same spot
+var _stuck_at := Vector3.INF
 var _lost := 0.0
 var _boxed := 0.0  # time spent held up
 var _bold := 0.0  # while > 0: held up long enough, squeeze past on the sidewalk
@@ -97,7 +106,7 @@ func _plan_speeds() -> void:
 	var n := points.size()
 	speeds.resize(n)
 	# Sideways slip we're happy with (m/s) times grip is the cornering force.
-	var corner := s.grip * lerpf(1.6, 3.0, skill)
+	var corner := s.grip * lerpf(1.6, 3.0, skill) * (0.86 if tidy else 1.0)
 	var turn := s.steer_rate * 0.72
 	var cap := minf(car.top_speed() * 0.97, top_cap)
 	for i in n:
@@ -153,7 +162,8 @@ func drive(delta: float) -> void:
 	_follow_line(pos)
 	var v: float = car.speed
 	var last := points.size() - 1
-	if finished and at >= mini(gates[-1] + 5 + place * 5, last - 6):
+	var stop_at := last - 8 - place * 4 if cool_down > 0.0 else mini(gates[-1] + 5 + place * 5, last - 6)
+	if finished and at >= stop_at:
 		car.in_brake = 1.0 if v > 0.6 else 0.0  # park up, spread out
 		car.in_handbrake = v < 3.0
 		return
@@ -174,6 +184,8 @@ func drive(delta: float) -> void:
 
 	# Steer at a point ahead on the line (further ahead the faster we go).
 	var ahead := clampf(5.0 + absf(v) * 0.42, 7.0, 32.0)
+	if tidy:
+		ahead = clampf(4.0 + absf(v) * 0.36, 5.5, 26.0)
 	var f := minf(at + ahead / STEP, last - 0.01)
 	var i := int(f)
 	var d := line_dir(i)
@@ -188,6 +200,7 @@ func drive(delta: float) -> void:
 		car.in_steer = -signf(err) if absf(err) > 0.1 else 0.0
 		if _backing <= 0.0:
 			_slow = 0.0
+			_careful = 1.6
 		return
 	var s: CarStats = car.stats
 	var most := minf(s.steer_rate * lerpf(1.0, 0.55, clampf(absf(v) / car.top_speed(), 0.0, 1.0)),
@@ -197,6 +210,11 @@ func drive(delta: float) -> void:
 
 	# Speed: what the line allows here and just ahead, or whatever is in the way.
 	var want := minf(speeds[at], speeds[mini(at + 1, last)]) * pace
+	_careful -= delta
+	if _careful > 0.0:
+		want = minf(want, 7.0)  # just backed out of something: don't charge back into it
+	if finished and cool_down > 0.0:
+		want *= cool_down
 	want = minf(want, _follow if _bold <= 0.0 else maxf(_follow, 5.0))
 	if absf(err) > 0.5:
 		want = minf(want, lerpf(12.0, 5.0, clampf((absf(err) - 0.5) / 1.0, 0.0, 1.0)))
@@ -316,7 +334,10 @@ func _watch_progress(delta: float, pos: Vector3, v: float, want: float) -> void:
 	if _lost > give_up_time:
 		rescue()
 	elif _slow > stuck_time:
-		_backing = 1.1
+		# Stuck here just now as well? Back out further.
+		_again = _again + 1 if pos.distance_to(_stuck_at) < 12.0 else 0
+		_stuck_at = pos
+		_backing = 1.1 + minf(_again, 3) * 0.6
 		_slow = 0.0
 		backups += 1
 		if OS.is_debug_build() and "--debug-racers" in OS.get_cmdline_user_args():

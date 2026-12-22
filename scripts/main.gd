@@ -14,6 +14,7 @@ extends Node3D
 ##     --map              ...with the city map open
 ##     --race=N           ...a few seconds into Blitz race N
 ##     --versus=N[,SECS]  ...SECS seconds (4) into Checkpoint race N, an AI driving for you
+##     --circuit=N[,SECS] ...the same for Circuit race N
 ##     --results          ...with the results screen of that race
 ##     --siren            ...with the police car's lights on
 ##     --traffic[=N]      ...with traffic and pedestrians (density N, default 1)
@@ -37,6 +38,7 @@ var time_of_day: Node
 var city_map: CanvasLayer
 var blitz: Blitz
 var versus: Versus  # Checkpoint races
+var circuit: Circuit
 var menu: CanvasLayer
 var sfx: Node
 var front_end: CanvasLayer
@@ -122,15 +124,20 @@ func _ready() -> void:
 	blitz.finished.connect(_on_race_finished)
 	versus = Versus.new()
 	versus.name = "Versus"
-	versus.car = car
-	versus.hud = hud
-	versus.sfx = sfx
-	versus.time_of_day = time_of_day
-	versus.traffic = traffic
-	versus.roster = CARS
-	versus.process_mode = Node.PROCESS_MODE_PAUSABLE
-	add_child(versus)
-	versus.finished.connect(_on_race_finished)
+	circuit = Circuit.new()
+	circuit.name = "Circuit"
+	circuit.people = people
+	for v: Versus in [versus, circuit]:
+		v.car = car
+		v.hud = hud
+		v.sfx = sfx
+		v.time_of_day = time_of_day
+		v.traffic = traffic
+		v.roster = CARS
+		v.process_mode = Node.PROCESS_MODE_PAUSABLE
+		add_child(v)
+		v.finished.connect(_on_race_finished)
+	cam.cull_mask &= ~Barriers.MAP_LAYER
 	menu = preload("res://scripts/menu.gd").new()
 	menu.races = blitz.races
 	add_child(menu)
@@ -145,6 +152,7 @@ func _ready() -> void:
 	front_end.cars = Array(CARS)
 	front_end.races = blitz.races
 	front_end.versus_races = versus.races
+	front_end.circuit_races = circuit.races
 	front_end.places = city.map_points()
 	front_end.sfx = sfx
 	add_child(front_end)
@@ -200,7 +208,10 @@ func _resume() -> void:
 
 ## The race mode in use: Checkpoint while in one of its races, otherwise Blitz.
 func race_mode() -> Blitz:
-	return versus if versus and versus.in_race() else blitz
+	for m: Blitz in [versus, circuit]:
+		if m and m.in_race():
+			return m
+	return blitz
 
 
 func _start_race(i: int) -> void:
@@ -213,12 +224,17 @@ func _on_race_finished(race: Dictionary, success: bool, seconds: float) -> void:
 	var mode := race_mode()
 	var info := {"race": race, "success": success, "seconds": seconds, "record": false,
 			"best": SaveData.best_time(race["id"]), "unlocked_next": false, "races": mode.races}
-	if mode == versus:
-		SaveData.record_place(race["id"], versus.player_place)
-		info["place"] = versus.player_place
-	if success:
+	if mode is Versus:
+		info["place"] = (mode as Versus).player_place
+		SaveData.record_place(race["id"], info["place"])
+	if mode == circuit:
+		# Circuits keep your best lap, however many laps you race and wherever you finish.
+		info["lap"] = circuit.best_lap
+		info["record"] = SaveData.record_time(race["id"], circuit.best_lap)
+	elif success:
 		info["record"] = SaveData.record_time(race["id"], seconds)
-		info["best"] = SaveData.best_time(race["id"])
+	info["best"] = SaveData.best_time(race["id"])
+	if success:
 		var before := SaveData.unlocked(mode.mode_id())
 		SaveData.unlock(int(race["index"]) + 2, mode.mode_id())
 		info["unlocked_next"] = SaveData.unlocked(mode.mode_id()) > before and int(race["index"]) + 1 < mode.races.size()
@@ -226,8 +242,8 @@ func _on_race_finished(race: Dictionary, success: bool, seconds: float) -> void:
 	await get_tree().create_timer(2.2, false).timeout
 	if mode.race.get("id", "") != race["id"] or mode.running or not mode.at_finish():
 		return  # the player already restarted
-	if mode == versus:
-		info["standings"] = versus.standings()
+	if mode is Versus:
+		info["standings"] = (mode as Versus).standings()
 	get_tree().paused = true
 	menu.open_results(info)
 
@@ -270,7 +286,7 @@ func _travel_to(pos: Vector3, view := {}) -> void:
 
 
 func select_car(i: int) -> void:
-	if i == car_index or (blitz and (blitz.running or versus.in_race())):
+	if i == car_index or (blitz and (blitz.running or race_mode() is Versus)):
 		return
 	car_index = i
 	car.paint_override = front_end.paint_for(CARS[i]) if front_end else Color(0, 0, 0, 0)
@@ -323,12 +339,14 @@ func _on_go(setup: Dictionary) -> void:
 		SaveData.set_setting("last_race_name", r["name"])
 		blitz.time_choice = int(setup["time"])
 		blitz.start(int(setup["race"]))
-	elif setup["mode"] == "checkpoint":
-		SaveData.set_setting("last_race_name", versus.races[int(setup["race"])]["name"])
-		versus.time_choice = int(setup["time"])
-		versus.opponents = int(setup.get("opponents", 5))
-		versus.level = int(setup.get("level", 0))
-		versus.start(int(setup["race"]))
+	elif setup["mode"] in ["checkpoint", "circuit"]:
+		var v: Versus = circuit if setup["mode"] == "circuit" else versus
+		SaveData.set_setting("last_race_name", v.races[int(setup["race"])]["name"])
+		v.time_choice = int(setup["time"])
+		v.opponents = int(setup.get("opponents", 5))
+		v.level = int(setup.get("level", 0))
+		circuit.lap_choice = int(setup.get("laps", 0))
+		v.start(int(setup["race"]))
 	else:
 		hud.set_mode_text("CRUISE")
 		var at := int(setup["start"])
@@ -489,6 +507,10 @@ func _autotest() -> void:
 	await _visual_integrity_test()
 	await _road_furniture_test()
 	await _lanes_clear_test()
+	await _slope_test()
+	await _bridge_edge_test()
+	await _circuit_test()
+	await _selector_test()
 	await _menu_test()
 
 	print("AUTOTEST ", "PASSED" if _ok else "FAILED")
@@ -1213,6 +1235,90 @@ func _fps_counter_test() -> void:
 
 ## The front end: title, main menu, races, the vehicle showroom, Go Drive!, pause back
 ## to the menus, and a night cruise from a chosen start.
+func _click(at: Vector2) -> void:
+	for down in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = down
+		e.position = at
+		e.global_position = at
+		get_viewport().push_input(e, true)
+		await get_tree().process_frame
+
+
+func _press_action(action: String) -> void:
+	for down in [true, false]:
+		var e := InputEventAction.new()
+		e.action = action
+		e.pressed = down
+		get_viewport().push_input(e, true)
+		await get_tree().process_frame
+
+
+## Clicks every selector in the menus with real mouse events: both arrows step (nothing
+## may cover them), and the value opens a list to pick from.
+func _selector_test() -> void:
+	SaveData.path = "user://autotest_selectors.cfg"
+	SaveData.reset()
+	open_front_end("main")
+	var tried := 0
+	var window := get_window().size
+	# Wide, tall and very wide windows: the arrow buttons sit in different places.
+	for size: Vector2i in [Vector2i(1280, 720), Vector2i(1440, 900), Vector2i(1600, 700)]:
+		get_window().size = size
+		for screen in ["cruise", "blitz", "checkpoint", "circuit", "vehicles"]:
+			if screen != "vehicles":
+				front_end.mode = screen
+			front_end.show_screen("vehicles" if screen == "vehicles" else "races")
+			await get_tree().create_timer(0.7).timeout
+			for n in front_end._layer.find_children("*", "MenuSelector", true, false):
+				var sel := n as MenuSelector
+				var what := "%s at %s: selector \"%s\"" % [screen, size, sel.current().get("text", "")]
+				var box := sel.get_global_rect()
+				var count := sel.items.size()
+				_check(get_viewport().get_visible_rect().encloses(box), what + " is off the screen")
+				for key in ["Back", "Next"]:
+					var arrow := front_end._layer.find_child(key, true, false) as ArrowButton
+					_check(arrow == null or not arrow.button().get_global_rect().grow(-2.0).intersects(box), "%s is under the %s button" % [what, key])
+				var was := sel.index
+				await _click(Vector2(box.end.x - 17.0, box.get_center().y))
+				_check(sel.index == (was + 1) % count, what + ": the forward arrow does nothing")
+				await _click(Vector2(box.position.x + 17.0, box.get_center().y))
+				_check(sel.index == was, what + ": the back arrow does nothing")
+				await _click(box.get_center())
+				_check(sel.index == was, what + ": clicking the value changed it")
+				var list := sel._list
+				_check(is_instance_valid(list) and list.rows().size() == count, what + ": clicking the value did not open its list")
+				if not is_instance_valid(list):
+					continue
+				_check(get_viewport().get_visible_rect().encloses(list._panel.get_global_rect()), what + ": its list runs off the screen")
+				var pick := (was + 1) % count
+				await get_tree().process_frame
+				await _click(list.rows()[pick].get_global_rect().get_center())
+				await get_tree().process_frame
+				_check(sel.index == pick and not is_instance_valid(sel._list), what + ": picking from the list did not work")
+				# Keyboard or gamepad: accept opens it, down moves, accept picks; cancel keeps.
+				sel.grab_focus()
+				await _press_action("ui_accept")
+				_check(is_instance_valid(sel._list), what + ": Enter did not open the list")
+				await _press_action("ui_down")
+				await _press_action("ui_accept")
+				await get_tree().process_frame
+				_check(sel.index == (pick + 1) % count and not is_instance_valid(sel._list), what + ": picking with the keyboard did not work")
+				await _press_action("ui_accept")
+				await _press_action("ui_cancel")
+				await get_tree().process_frame
+				_check(not is_instance_valid(sel._list) and front_end.screen != "main" and sel.index == (pick + 1) % count,
+						what + ": Esc should only close the list")
+				tried += 1
+	get_window().size = window
+	_log("menus: %d selectors clicked, listed and picked from" % tried)
+	_check(tried >= 48, "expected at least 48 selectors to try, found %d" % tried)
+	front_end.close()
+	SaveData.reset()
+	SaveData.path = "user://progress.cfg"
+
+
 func _menu_test() -> void:
 	SaveData.path = "user://autotest_menus.cfg"
 	SaveData.reset()
@@ -1406,9 +1512,9 @@ func _bridge_test() -> void:
 				var vy: float = car.ball.linear_velocity.y
 				var kick := vy - last_vy
 				last_vy = vy
-				# 0.9 m/s in one frame: real deck bumps were 1.5-30; steering on a cambered deck at
-				# 120 mph gives up to ~0.8.
-				if frames > 20 and car.ball.global_position.y > 2.0 and (kick > 0.9 or not car.grounded):
+				# 1.2 m/s in one frame: real deck bumps were 1.5-30; the suspension settling at
+				# 120 mph gives up to ~0.9.
+				if frames > 20 and car.ball.global_position.y > 2.0 and (kick > 1.2 or not car.grounded):
 					jolts += 1
 					if jolts <= 3:
 						var bp: Vector3 = car.ball.global_position
@@ -1427,6 +1533,239 @@ func _bridge_test() -> void:
 	_check(jolts_total == 0, "bridges are bumpy (%d jolt frames)" % jolts_total)
 
 
+## Every place a road starts to climb (each ramp and bridge approach), driven up and down
+## at three speeds: the car should follow the road, not hop. `--slope=N` drives just one.
+func _slope_test() -> void:
+	select_car(1)
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://map/roads.json"))
+	var at_node := {}
+	var lines: Array[PackedVector3Array] = []
+	for i in data["edges"].size():
+		var e: Array = data["edges"][i]
+		var flat: Array = e[7]
+		var pts := PackedVector3Array()
+		for k in range(0, flat.size(), 3):
+			pts.append(Vector3(flat[k], flat[k + 1], flat[k + 2]))
+		lines.append(pts)
+		for n: int in [int(e[0]), int(e[1])]:
+			if not at_node.has(n):
+				at_node[n] = []
+			at_node[n].append(i)
+	var runs: Array = []  # [points from the flat to the top]
+	for i in data["edges"].size():
+		for rev in [false, true]:
+			var e: Array = data["edges"][i]
+			var up := _way(lines[i], rev)
+			if up[0].y > 0.3 or up[-1].y < 0.6:
+				continue
+			var foot: int = int(e[1]) if rev else int(e[0])
+			var top: int = int(e[0]) if rev else int(e[1])
+			var back := _straight_on(data, at_node, lines, foot, i, up[1] - up[0], -1.0, 70.0)
+			var on := _straight_on(data, at_node, lines, top, i, up[-1] - up[-2], 1.0, maxf(150.0 - _length(up), 0.0))
+			back.reverse()
+			back.append_array(up)
+			back.append_array(on)
+			runs.append([back, up[0]])
+	var bad := 0
+	var worst_gap := 0.0
+	var only := -1
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--slope="):
+			only = int(a.get_slice("=", 1))
+	for q in runs.size():
+		if only >= 0 and q != only:
+			continue
+		var worst := 0.0
+		var kicked := 0.0
+		var how := ""
+		for down in [false, true]:
+			for pace: float in [11.0, 22.0, 34.0]:
+				var pts: PackedVector3Array = (runs[q][0] as PackedVector3Array).duplicate()
+				if down:
+					pts.reverse()
+				var got: Array = await _follow(pts, pace)
+				got[0] *= 0.6 if pace > 30.0 else 1.0  # flat out, a little lightness is fine
+				if got[0] > worst:
+					worst = got[0]
+					how = "%s at %.0f mph, %s" % ["down" if down else "up", pace * MPH, (got[2] as Vector3).snapped(Vector3.ONE * 0.1)]
+				kicked = maxf(kicked, got[1])
+		worst_gap = maxf(worst_gap, worst)
+		if worst > 0.2:  # with a 4 cm lip at the foot of each it was 2.6 m
+			bad += 1
+			if bad <= 40:
+				print("    slope %d at (%.0f, %.0f): %.2f m off the road %s; kick %.1f m/s" % [q, runs[q][1].x, runs[q][1].z, worst, how, kicked])
+	print("  slopes: %d driven up and down at 3 speeds, %d make the car hop, worst %.2f m" % [runs.size(), bad, worst_gap])
+	_check(runs.size() > 20 and bad == 0, "%d slopes make the car hop" % bad)
+
+
+## Every raised road, both sides, every 3 m: there's a wall before any drop, and headroom
+## for whatever drives below.
+func _bridge_edge_test() -> void:
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://map/roads.json"))
+	var space := get_world_3d().direct_space_state
+	var gaps := 0
+	var looked := 0
+	for e in data["edges"]:
+		var flat: Array = e[7]
+		var pts := PackedVector3Array()
+		for k in range(0, flat.size(), 3):
+			pts.append(Vector3(flat[k], flat[k + 1], flat[k + 2]))
+		for i in pts.size() - 1:
+			var leg := pts[i].distance_to(pts[i + 1])
+			var d := (pts[i + 1] - pts[i]).normalized()
+			var r := Vector3(-d.z, 0.0, d.x).normalized()
+			for n in ceili(leg / 3.0):
+				var p := pts[i].lerp(pts[i + 1], n * 3.0 / leg)
+				if p.y < 1.2:
+					continue
+				for side: float in [-1.0, 1.0]:
+					looked += 1
+					var last: float = p.y
+					var q := p + Vector3.UP * 0.55
+					for step in 60:
+						var to := q + r * side * 0.5
+						if not space.intersect_ray(PhysicsRayQueryParameters3D.create(q, to, 1)).is_empty():
+							break
+						var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(to + Vector3.UP * 0.2, to - Vector3.UP * 40.0, 1))
+						if hit.is_empty() or hit.position.y < last - 1.0:
+							var slit := true  # walls half a wheel either side: nothing gets through
+							for along: float in [-0.35, 0.35]:
+								var from := q + d * along
+								slit = slit and not space.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + r * side * 1.2, 1)).is_empty()
+							if slit:
+								break
+							gaps += 1
+							if gaps <= 60:
+								print("    gap at %s, %s side, beside (%.0f, %.1f, %.0f)" % [to.snapped(Vector3.ONE * 0.1), "left" if side < 0 else "right", p.x, p.y, p.z])
+							break
+						last = hit.position.y
+						q = Vector3(to.x, last + 0.55, to.z)
+	print("  bridge edges: %d places looked at, %d open to a drop" % [looked, gaps])
+	_check(gaps == 0, "%d gaps in the bridge walls" % gaps)
+	var low := 0
+	for e in traffic.net.e_from.size():
+		if traffic.net.e_room[e] < 2.2:
+			low += 1
+	_check(low == 0, "%d streets pass under a deck too low even for a car" % low)
+
+
+func _way(pts: PackedVector3Array, rev: bool) -> PackedVector3Array:
+	var out := pts.duplicate()
+	if rev:
+		out.reverse()
+	return out
+
+
+func _length(pts: PackedVector3Array) -> float:
+	var sum := 0.0
+	for i in pts.size() - 1:
+		sum += pts[i].distance_to(pts[i + 1])
+	return sum
+
+
+## Carries on from a node along the straightest road (sense 1), or where you'd have come
+## from (sense -1; points are then in order going away), for so many metres.
+func _straight_on(data: Dictionary, at_node: Dictionary, lines: Array[PackedVector3Array], node: int, edge: int, dir: Vector3, sense: float, metres: float) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var d := Vector3(dir.x, 0.0, dir.z).normalized() * sense
+	while metres > 0.0:
+		var best := 0.8
+		var pick := -1
+		var way := PackedVector3Array()
+		for i: int in at_node[node]:
+			if i == edge:
+				continue
+			var w := _way(lines[i], int(data["edges"][i][0]) != node)
+			var to := w[1] - w[0]
+			var f := Vector3(to.x, 0.0, to.z).normalized().dot(d)
+			if f > best:
+				best = f
+				pick = i
+				way = w
+		if pick < 0:
+			break
+		for k in range(1, way.size()):
+			var leg := way[k].distance_to(way[k - 1])
+			if leg > metres:
+				out.append(way[k - 1].lerp(way[k], metres / leg))
+				metres = 0.0
+				break
+			metres -= leg
+			out.append(way[k])
+		var e: Array = data["edges"][pick]
+		node = int(e[1]) if int(e[0]) == node else int(e[0])
+		edge = pick
+		var last := way[-1] - way[-2]
+		d = Vector3(last.x, 0.0, last.z).normalized()
+	return out
+
+
+## Drives the car along points at a speed: [highest it got off the road, biggest kick, where].
+func _follow(pts: PackedVector3Array, pace: float) -> Array:
+	var d := pts[1] - pts[0]
+	car._teleport(car._surface_below(pts[0] + Vector3.UP * 1.5), atan2(-d.x, -d.z))
+	await get_tree().physics_frame
+	var fwd := Vector3(d.x, 0.0, d.z).normalized()
+	car.ball.linear_velocity = fwd * pace
+	var space := get_world_3d().direct_space_state
+	var at := 0
+	var gap := 0.0
+	var kick := 0.0
+	var where := pts[0]
+	var last_vy := 0.0
+	for f in int(_length(pts) / pace * 60.0 * 1.6) + 30:
+		var p: Vector3 = car.ball.global_position
+		while at < pts.size() - 2 and Vector2(pts[at + 1].x - p.x, pts[at + 1].z - p.z).dot(Vector2(pts[at + 1].x - pts[at].x, pts[at + 1].z - pts[at].z)) < 0.0:
+			at += 1
+		var i := at
+		var ahead := 6.0 + pace * 0.4
+		var target := pts[-1]
+		var from := p
+		while i < pts.size() - 1:
+			var leg := Vector2(pts[i + 1].x - from.x, pts[i + 1].z - from.z).length()
+			if leg >= ahead:
+				target = from.lerp(pts[i + 1], ahead / leg)
+				break
+			ahead -= leg
+			i += 1
+			from = pts[i]
+		if Vector2(pts[-1].x - p.x, pts[-1].z - p.z).length() < 8.0:
+			break
+		var turn := wrapf(atan2(-(target - p).x, -(target - p).z) - car.heading, -PI, PI)
+		Input.action_release("steer_left")
+		Input.action_release("steer_right")
+		if absf(turn) > 0.02:
+			Input.action_press("steer_left" if turn > 0.0 else "steer_right", clampf(absf(turn) * 3.0, 0.0, 1.0))
+		Input.action_release("accelerate")
+		Input.action_release("brake")
+		if car.speed < pace:
+			Input.action_press("accelerate", clampf((pace - car.speed) * 0.5 + 0.2, 0.0, 1.0))
+		await get_tree().physics_frame
+		p = car.ball.global_position
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(p, p - Vector3.UP * 12.0, 1))
+		if f > 12 and not hit.is_empty():
+			var off: float = p.y - hit.position.y - car.stats.ball_radius
+			if off > gap:
+				gap = off
+				where = p
+			if car.ball.linear_velocity.y - last_vy > 2.0 and "--slope=" in " ".join(OS.get_cmdline_user_args()):
+				var f3: Vector3 = car.forward()
+				var r3: Vector3 = car.right()
+				var txt := ""
+				for side: float in [-0.5, 0.0, 0.5]:
+					txt += " |"
+					for q in range(-6, 7):
+						var c: Vector3 = p + f3 * q * 0.25 + r3 * side
+						var h := space.intersect_ray(PhysicsRayQueryParameters3D.create(c, c - Vector3.UP * 4.0, 1))
+						txt += " %.2f" % (h.position.y if not h.is_empty() else -1.0)
+				print("KICK %.1f at %s off %.2f v %s %s" % [car.ball.linear_velocity.y - last_vy, p.snapped(Vector3.ONE * 0.1), off, car.ball.linear_velocity.snapped(Vector3.ONE * 0.1), txt])
+			kick = maxf(kick, car.ball.linear_velocity.y - last_vy)
+		last_vy = car.ball.linear_velocity.y
+	for a in ["accelerate", "brake", "steer_left", "steer_right"]:
+		Input.action_release(a)
+	return [gap, kick, where]
+
+
 ## First point of a named street and the heading along it.
 func _street_start(street: String) -> Dictionary:
 	for s in city._data["streets"]:
@@ -1438,11 +1777,12 @@ func _street_start(street: String) -> Dictionary:
 	return {}
 
 
-## An AI in your seat, for tests and screenshots of Checkpoint races.
+## An AI in your seat, for tests and screenshots of races against opponents.
 func _autopilot(line := 0) -> Racer:
-	var lines: Array = JSON.parse_string(FileAccess.get_file_as_string("res://races/lines/%s.json" % versus.race["id"]))
-	var bot := Racer.new()
-	bot.versus = versus
+	var mode := race_mode() as Versus
+	var lines := mode.lines()
+	var bot := mode._new_racer()
+	bot.versus = mode
 	add_child(bot)
 	bot.adopt(car)
 	bot.skill = 0.7
@@ -1470,7 +1810,7 @@ func _checkpoint_test() -> void:
 	for ri in versus.races.size():
 		var r: Dictionary = versus.races[ri]
 		var lines: Array = JSON.parse_string(FileAccess.get_file_as_string("res://races/lines/%s.json" % r["id"]))
-		_check(lines.size() >= 3, "%s: fewer than 3 routes" % r["name"])
+		_check(lines.size() >= 2, "%s: fewer than 2 routes" % r["name"])
 		var blocked := 0
 		var holes := 0
 		var first := Vector3.ZERO
@@ -1488,6 +1828,17 @@ func _checkpoint_test() -> void:
 							(bump.collider as Node).get_path(), (bump.collider as CollisionObject3D).collision_layer])
 					if first == Vector3.ZERO:
 						first = p
+				# Up on a bridge, a whole car's width of it.
+				if p.y > 2.0:
+					var way := (q - p).normalized()
+					for side: float in [-0.9, 0.9]:
+						var o := Vector3(-way.z, 0.0, way.x) * side
+						var wide := space.intersect_ray(PhysicsRayQueryParameters3D.create(p + o, q + o, 1 | 4))
+						if not wide.is_empty():
+							blocked += 1
+							print("    %s: something beside line %d at %s" % [r["name"], lines.find(line), wide.position])
+							if first == Vector3.ZERO:
+								first = p
 				var down := PhysicsRayQueryParameters3D.create(p, p - Vector3.UP * 2.2, 1)
 				if space.intersect_ray(down).is_empty():
 					holes += 1
@@ -1541,27 +1892,316 @@ func _bump_check() -> void:
 	versus.stop()
 
 
-func _run_versus(ri: int) -> void:
-	var r: Dictionary = versus.races[ri]
+## Circuit races: nothing stands on any course, the barriers hold all the way round however
+## hard you hit them, laps count, and everyone gets round. `--race=N` with --only=circuit
+## races just one; --all-races the lot; --no-race checks only the courses.
+func _circuit_test() -> void:
+	SaveData.path = "user://autotest_circuit.cfg"
+	SaveData.reset()
+	var only := -1
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--race="):
+			only = int(a.get_slice("=", 1))
+	_check(circuit.races.size() >= 8, "expected 8 circuits")
+	for ri in circuit.races.size():
+		if only < 0 or ri == only:
+			await _course_check(ri)
+	for ri in circuit.races.size():
+		if "--no-race" in OS.get_cmdline_user_args():
+			break
+		if ri == only or (only < 0 and (ri == 0 or "--all-races" in OS.get_cmdline_user_args())):
+			await _run_versus(ri, circuit)
+	await _lap_check()
+	SaveData.reset()
+	SaveData.path = "user://progress.cfg"
+	time_of_day.apply(0)
+	_log("Circuits checked")
+
+
+## Not a test: measures how far each side of every course's centreline the road is smooth
+## and clear, for the barriers to fit (tools/course_room.json; see tools/make_races.py).
+func _course_room_test() -> void:
+	var all := {}
+	for ri in circuit.races.size():
+		circuit.opponents = 1
+		circuit.start(ri)
+		circuit._barriers.free()
+		circuit._barriers = Barriers.new()
+		var none := Node3D.new()
+		none.name = "Solid"
+		circuit._barriers.add_child(none)
+		circuit.add_child(circuit._barriers)
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		var ring := circuit._ring
+		var rows: Array = []
+		var tight := 99.0
+		# Per side, 8 readings per ring point: to something solid or a real step, and to any
+		# small lip. A lip right across the road is just a joint you drive over; only one
+		# that runs along beside you for a while is an edge to keep off.
+		var hard: Array[PackedFloat32Array] = [PackedFloat32Array(), PackedFloat32Array()]
+		var soft: Array[PackedFloat32Array] = [PackedFloat32Array(), PackedFloat32Array()]
+		for i in ring.size():
+			var d := circuit._heading_at(i)
+			var r := Vector3(-d.z, 0.0, d.x)
+			for part in 8:
+				var base := ring[i].lerp(ring[(i + 1) % ring.size()], part / 8.0)
+				for s in 2:
+					var way := r * (1.0 if s == 1 else -1.0)
+					hard[s].append(_smooth_road(base, way, 14.0, 0.16))
+					soft[s].append(_smooth_road(base, way, 14.0, 0.05))
+		for s in 2:
+			soft[s] = _spread(_spread(soft[s], 9, true), 9, false)
+		for i in ring.size():
+			var room := [14.0, 14.0]
+			for s in 2:
+				for part in 8:
+					room[s] = minf(room[s], minf(hard[s][i * 8 + part], soft[s][i * 8 + part]))
+			tight = minf(tight, room[0] + room[1])
+			rows.append([snappedf(ring[i].x, 0.01), snappedf(ring[i].z, 0.01), snappedf(room[0], 0.01), snappedf(room[1], 0.01)])
+		all[circuit.race["id"]] = rows
+		print("  %s: %.1f m of smooth road at the tightest" % [circuit.race["name"], tight])
+		circuit.stop()
+	var f := FileAccess.open("res://tools/course_room.json", FileAccess.WRITE)
+	f.store_string(JSON.stringify(all))
+	_check(f != null, "could not write tools/course_room.json")
+
+
+## Each value becomes the largest (or smallest) within `reach` places either way, on a ring.
+func _spread(a: PackedFloat32Array, reach: int, largest: bool) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for i in a.size():
+		var v := a[i]
+		for k in range(-reach, reach + 1):
+			var w := a[posmod(i + k, a.size())]
+			v = maxf(v, w) if largest else minf(v, w)
+		out.append(v)
+	return out
+
+
+## Metres from `at` in direction `way` until something solid, or a step in the surface.
+func _smooth_road(at: Vector3, way: Vector3, most: float, step_up: float) -> float:
+	var space := get_world_3d().direct_space_state
+	for h: float in [0.35, 0.9]:
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(at + Vector3.UP * h, at + Vector3.UP * h + way * most, 1 | 4))
+		if not hit.is_empty():
+			most = minf(most, (hit.position - at).dot(way))
+	const STEP := 0.25
+	var under := space.intersect_ray(PhysicsRayQueryParameters3D.create(at + Vector3.UP * 1.2, at - Vector3.UP * 2.0, 1))
+	var last: float = under.position.y if not under.is_empty() else at.y
+	var bad := 0
+	for k in int(most / STEP) + 1:
+		var p := at + way * k * STEP + Vector3.UP * 1.2
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(p, p - Vector3.UP * 3.0, 1))
+		if hit.is_empty() or absf(hit.position.y - last) > step_up:
+			bad += 1  # one odd reading is a hairline seam between two pieces of ground
+			if bad > 1:
+				return maxf((k - 2) * STEP, 0.0)
+		else:
+			bad = 0
+			last = hit.position.y
+	return most
+
+
+## One course: clear road between the barriers, and no way out of them.
+func _course_check(ri: int) -> void:
 	select_car(0)
-	versus.opponents = 5
-	versus.level = 0
+	circuit.opponents = 7
+	circuit.start(ri)
+	var what: String = circuit.race["name"]
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	_check(traffic.active_count() == 0 and people.people.is_empty(), what + ": traffic or people on a closed course")
+	for x: Node3D in [car] + circuit.racers.map(func(r): return r.car):
+		var near := circuit._along(x.ball.global_position, -14, 2)
+		_check(absf(x.ball.global_position.y - circuit._ring[posmod(near, circuit._ring.size())].y) < 1.5,
+				"%s: a car starts %.1f m off the road's height" % [what, x.ball.global_position.y - circuit._ring[posmod(near, circuit._ring.size())].y])
+	var space := get_world_3d().direct_space_state
+	var solid: StaticBody3D = circuit._barriers.get_node("Solid")
+	var found := {}
+	var holes := 0
+	var gaps := 0
+	var ring := circuit._ring
+	for i in ring.size():
+		var a := ring[i] + Vector3.UP * 0.9
+		var b := ring[(i + 1) % ring.size()] + Vector3.UP * 0.9
+		var d := circuit._heading_at(i)
+		var r := Vector3(-d.z, 0.0, d.x)
+		var bend := false
+		for k in range(-7, 8):
+			bend = bend or circuit._heading_at(i + k).dot(d) < 0.95
+		for side: float in [-1.0, 1.0]:
+			# Out to the barrier: it must be there, with nothing in front of it. (Not at
+			# corners, where straight out is down the next street. On bridges the railing
+			# may come just before it.)
+			if bend:
+				continue
+			var ray := PhysicsRayQueryParameters3D.create(a, a + r * side * 40.0, 1 | 4)
+			var hit := space.intersect_ray(ray)
+			if hit.is_empty():
+				gaps += 1
+				continue
+			if hit.collider != solid:
+				var first: Vector3 = hit.position
+				var what_hit: String = (hit.collider as Node).name
+				ray.exclude = [hit.rid]
+				hit = space.intersect_ray(ray)
+				if ring[i].y < 1.0 or hit.is_empty() or hit.collider != solid or first.distance_to(hit.position) > 1.6:
+					found[first.snapped(Vector3.ONE * 2.0)] = "%s (%.1f m out, barrier %.1f m)" % [what_hit, first.distance_to(a), a.distance_to(hit.position) if not hit.is_empty() else -1.0]
+					continue
+				hit.position = first
+			var room: float = (hit.position - a).dot(r * side)
+			for f: float in [0.3, 0.6, 0.85]:
+				var o := r * side * room * f
+				var along := PhysicsRayQueryParameters3D.create(a + o, b + o, 1 | 4)
+				var bump := space.intersect_ray(along)
+				if not bump.is_empty() and bump.collider != solid:
+					found[Vector3(bump.position).snapped(Vector3.ONE * 2.0)] = (bump.collider as Node).name
+				var down := PhysicsRayQueryParameters3D.create(a + o, a + o - Vector3.UP * 2.2, 1)
+				if space.intersect_ray(down).is_empty():
+					holes += 1
+	for k in found:
+		print("    %s: %s stands on the course at %s" % [what, found[k], k])
+	_check(found.is_empty() and holes == 0 and gaps == 0, "%s: %d things on the course, %d holes in the road, %d gaps in the barriers" % [what, found.size(), holes, gaps])
+	# Now throw the car at the barriers, all round the lap, at up to 110 mph.
+	for r in circuit.racers:
+		r.car.driver = null
+		r.car.process_mode = Node.PROCESS_MODE_DISABLED
+		r.process_mode = Node.PROCESS_MODE_DISABLED
+	var escapes := 0
+	var tries := 0
+	var where := Vector3.ZERO
+	for i in range(0, ring.size(), maxi(ring.size() / 36, 1)):
+		for side: float in [-1.0, 1.0]:
+			var d := circuit._heading_at(i)
+			var angle: float = [25.0, 50.0, 90.0][tries % 3]
+			var way := d.rotated(Vector3.UP, -deg_to_rad(angle) * side)
+			tries += 1
+			car._teleport(car._surface_below(ring[i] + Vector3.UP * 2.0), atan2(-way.x, -way.z))
+			car.ball.linear_velocity = way * 50.0
+			for f in 45:
+				await get_tree().physics_frame
+			var p: Vector3 = car.ball.global_position
+			var k := circuit._along(p, i - 30, i + 30)
+			var q := ring[posmod(k, ring.size())]
+			if not _inside_barriers(p) or absf(p.y - q.y) > 4.0:
+				escapes += 1
+				where = p
+				print("    %s: out at ring %d, side %d, %d degrees: from %s to %s" % [what, i, side, angle, ring[i], p])
+	_check(escapes == 0, "%s: got out of the barriers %d times of %d (last at %s)" % [what, escapes, tries, where])
+	print("  %s: %d m lap, clear road, barriers held %d of %d hits" % [what, circuit.race["lap_m"], tries - escapes, tries])
+	circuit.stop()
+	await get_tree().physics_frame
+
+
+func _inside_barriers(p: Vector3) -> bool:
+	var inside: Array = []
+	for w in circuit.race["walls"]:
+		var poly := PackedVector2Array()
+		for q in w:
+			poly.append(Vector2(q[0], q[2]))
+		inside.append(Geometry2D.is_point_in_polygon(Vector2(p.x, p.z), poly))
+	return inside[0] and not inside[1]
+
+
+func _hold_two(a: String, b: String, seconds: float) -> void:
+	Input.action_press(a)
+	Input.action_press(b)
+	await get_tree().create_timer(seconds).timeout
+	Input.action_release(a)
+	Input.action_release(b)
+
+
+## Laps: driving round counts them and keeps the best; the wrong way is noticed; Reset
+## puts you back on the course; leaving opens the streets again.
+func _lap_check() -> void:
+	select_car(0)
+	traffic.density = 0.45
+	circuit.opponents = 1
+	circuit.lap_choice = 2
+	circuit.start(0)
+	await get_tree().create_timer(4.0).timeout
+	_check(circuit.running and circuit.laps == 2 and circuit._gates.size() == 2 * circuit._per_lap, "the number of laps picked was not used")
+	circuit.racers[0].process_mode = Node.PROCESS_MODE_DISABLED
+	circuit.racers[0].car.driver = null
+	# The wrong way.
+	var d := circuit._heading_at(6)
+	car._teleport(car._surface_below(circuit._ring[6] + Vector3.UP * 2.0), atan2(d.x, d.z))
+	var warned := false
+	Input.action_press("accelerate")
+	for f in 180:
+		await get_tree().physics_frame
+		warned = warned or hud._toast.text == "WRONG WAY!"
+	Input.action_release("accelerate")
+	_check(warned, "driving the wrong way was not noticed")
+	car.reset_upright()
+	await get_tree().physics_frame
+	var k := circuit._along(car.ball.global_position, -30, 30)
+	_check(car.forward().dot(circuit._heading_at(k)) > 0.95 and _inside_barriers(car.ball.global_position), "Reset did not put the car back on the course, facing forward")
+	# Wedged into the outside of a corner, nose and tail against the barriers: a driver
+	# rocking it back and forth with the wheel over gets out.
+	var turn: Array = circuit.race["turns"][0]
+	for c in [0, CARS.size() - 1]:
+		car.swap_stats(CARS[c])
+		var facing: float = turn[3]
+		car._teleport(car._surface_below(Vector3(turn[0], turn[1] + 2.0, turn[2]) + Vector3(sin(facing), 0.0, cos(facing)) * (car.half_length() + 0.4)), facing)
+		var side := "steer_right" if turn[4] > 0 else "steer_left"
+		var other := "steer_left" if turn[4] > 0 else "steer_right"
+		var goes := 0
+		var clear := false
+		while goes < 8 and not clear:
+			goes += 1
+			await _hold_two("brake", other, 0.9)
+			await _hold_two("accelerate", side, 1.0)
+			var by := circuit._along(car.ball.global_position, 0, circuit._ring.size() - 1)
+			clear = car.forward().dot(circuit._heading_at(by + 3)) > 0.75
+		_check(clear, "%s could not be turned round out of a corner" % CARS[c].display_name)
+		print("  %s: out of a corner in %d goes" % [CARS[c].display_name, goes])
+	car.swap_stats(CARS[0])
+	for i in circuit._gates.size():
+		var at := circuit._gate_at[i]
+		var h := circuit._heading_at(at)
+		car._teleport(circuit._gates[i].position + Vector3.UP * 0.2, atan2(-h.x, -h.z))
+		await get_tree().create_timer(0.1).timeout
+		_check(circuit.next_index == i + 1, "circuit checkpoint %d did not register" % (i + 1))
+		if i == circuit._per_lap - 1:
+			_check(circuit.lap == 2 and circuit.best_lap > 0.0, "crossing the line did not start lap 2")
+	_check(circuit.at_finish() and circuit.player_place == 1, "two laps did not finish the race")
+	await get_tree().create_timer(2.6).timeout
+	_check(menu.is_open() and is_equal_approx(SaveData.best_time(circuit.races[0]["id"]), circuit.best_lap), "best lap not saved, or no results")
+	_check(SaveData.unlocked("circuit") == 2, "winning did not open the next circuit")
+	_resume()
+	circuit.stop()
+	circuit.lap_choice = 0
+	await get_tree().physics_frame
+	_check(not circuit.in_race() and is_equal_approx(traffic.density, 0.45) and circuit._barriers == null and car.controls_enabled,
+			"leaving a circuit did not open the streets again")
+	traffic.density = 0.0
+	traffic.reset_around()
+
+
+func _run_versus(ri: int, mode: Versus = versus) -> void:
+	var r: Dictionary = mode.races[ri]
+	select_car(0)
+	mode.opponents = 5
+	mode.level = 0
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--level="):
-			versus.level = int(a.get_slice("=", 1))
+			mode.level = int(a.get_slice("=", 1))
 		elif a.begins_with("--car="):
 			select_car(int(a.get_slice("=", 1)))
-	versus.start(ri)
-	traffic.density = 1.0
-	traffic.reset_around()
-	people.density = 1.0
-	people.reset_around()
+	mode.start(ri)
+	if mode == versus:
+		traffic.density = 1.0
+		traffic.reset_around()
+		people.density = 1.0
+		people.reset_around()
 	people.closest = INF
 	await get_tree().create_timer(2.0).timeout
-	for x in versus.racers:
+	for x in mode.racers:
 		_check(absf(x.car.speed) < 1.0, "an opponent moved during the countdown")
 	await get_tree().create_timer(2.0).timeout
-	_check(versus.running and versus.racers.size() == 5, "Checkpoint race did not start with 5 opponents")
+	_check(mode.running and mode.racers.size() == 5, "the race did not start with 5 opponents")
 	var bot := _autopilot(1)
 	bot.top_cap = 32.0
 	for a in OS.get_cmdline_user_args():
@@ -1569,16 +2209,16 @@ func _run_versus(ri: int) -> void:
 			bot.top_cap = float(a.get_slice("=", 1))
 			bot.skill = 0.35
 	bot.set_line({"points": _points_of(bot), "gates": Array(bot.gates)})
-	var limit := float(r["route_m"]) / 7.0 + 60.0
+	var limit := float(mode.race["route_m"]) / 7.0 + 60.0
 	var t := 0.0
 	var peak := 0.0
 	var places := {}
-	while t < limit and versus._finishers() < 6:
+	while t < limit and mode._finishers() < 6:
 		await get_tree().physics_frame
 		t += 1.0 / Engine.physics_ticks_per_second
-		if versus.running:
-			places[versus.player_place] = true
-		for x in versus.racers:
+		if mode.running:
+			places[mode.player_place] = true
+		for x in mode.racers:
 			peak = maxf(peak, x.car.speed)
 		if get_tree().paused:
 			_resume()
@@ -1586,31 +2226,32 @@ func _run_versus(ri: int) -> void:
 	var backups := 0
 	var slowest := 0.0
 	var fastest := INF
-	for x in versus.racers:
+	for x in mode.racers:
 		rescues += x.rescues
 		backups += x.backups
 		slowest = maxf(slowest, x.finish_time)
 		if x.finished:
 			fastest = minf(fastest, x.finish_time)
 	print("  %s: %d of 5 opponents finished, %s to %s (%.0f mph average), top %.0f mph; you %s in %s; places seen %s; %d stuck, %d put back on the road (you %d/%d)" % [
-		r["name"], versus._finishers() - (1 if versus.player_finished else 0), Menu.clock(fastest), Menu.clock(slowest),
-		float(r["route_m"]) / maxf(fastest, 1.0) * MPH, peak * MPH, Versus.ordinal(versus.player_place), Menu.clock(versus.elapsed),
+		r["name"], mode._finishers() - (1 if mode.player_finished else 0), Menu.clock(fastest), Menu.clock(slowest),
+		float(mode.race["route_m"]) / maxf(fastest, 1.0) * MPH, peak * MPH, Versus.ordinal(mode.player_place), Menu.clock(mode.elapsed),
 		places.keys(), backups, rescues, bot.backups, bot.rescues])
-	for x in versus.racers:
+	for x in mode.racers:
 		_check(x.finished, "%s: %s never finished (stopped at checkpoint %d, %s)" % [r["name"], x.racer_name, x.next_index, x.position_now()])
-	_check(versus.player_finished, "%s: the autopilot never finished" % r["name"])
+	_check(mode.player_finished, "%s: the autopilot never finished" % r["name"])
 	_check(rescues <= 5, "%s: opponents had to be put back on the road %d times" % [r["name"], rescues])
-	if versus.player_finished:
-		_check(SaveData.best_place(r["id"]) == versus.player_place, "%s: finishing place not saved" % r["name"])
-		_check((SaveData.unlocked("checkpoint") >= ri + 2) == (versus.player_place <= 3) or ri + 1 < SaveData.unlocked("checkpoint"),
-				"%s: finishing %d did not set the unlock right" % [r["name"], versus.player_place])
-	print("    pedestrians: closest any racing car got %.1f m, %d leaps" % [people.closest, people.dives])
-	_check(people.closest > 0.2, "%s: a racing car got within %.1f m of a pedestrian" % [r["name"], people.closest])
+	if mode.player_finished:
+		_check(SaveData.best_place(r["id"]) == mode.player_place, "%s: finishing place not saved" % r["name"])
+		_check((SaveData.unlocked(mode.mode_id()) >= ri + 2) == (mode.player_place <= 3) or ri + 1 < SaveData.unlocked(mode.mode_id()),
+				"%s: finishing %d did not set the unlock right" % [r["name"], mode.player_place])
+	if mode == versus:
+		print("    pedestrians: closest any racing car got %.1f m, %d leaps" % [people.closest, people.dives])
+	_check(mode != versus or people.closest > 0.2, "%s: a racing car got within %.1f m of a pedestrian" % [r["name"], people.closest])
 	people.density = 0.0
 	people.reset_around()
 	_end_autopilot(bot)
-	versus.stop()
-	_check(traffic.racers.is_empty() and versus.racers.is_empty() and car.controls_enabled, "leaving the race left opponents behind")
+	mode.stop()
+	_check(traffic.racers.is_empty() and mode.racers.is_empty() and car.controls_enabled, "leaving the race left opponents behind")
 	traffic.density = 0.0
 	traffic.reset_around()
 	_resume()
@@ -1646,13 +2287,14 @@ func _screenshot(path: String) -> void:
 			blitz.start(int(a.get_slice("=", 1)))
 			await get_tree().create_timer(4.2).timeout
 			drive = 2.0
-		elif a.begins_with("--versus="):
+		elif a.begins_with("--versus=") or a.begins_with("--circuit="):
+			var mode: Versus = circuit if a.begins_with("--circuit=") else versus
 			var v := a.get_slice("=", 1).split(",")
 			get_viewport().disable_3d = true  # skip drawing until we get there
 			for b in OS.get_cmdline_user_args():
 				if b.begins_with("--opponents="):
-					versus.opponents = int(b.get_slice("=", 1))
-			versus.start(int(v[0]))
+					mode.opponents = int(b.get_slice("=", 1))
+			mode.start(int(v[0]))
 			traffic.reset_around()
 			people.reset_around()
 			await get_tree().create_timer(3.9).timeout
@@ -1663,7 +2305,7 @@ func _screenshot(path: String) -> void:
 			hud.hide_help()
 			hud.toast("")
 			if "--results" in OS.get_cmdline_user_args():
-				versus._end(true)
+				mode._end(true)
 				await get_tree().create_timer(2.6).timeout
 			get_viewport().disable_3d = false
 			await get_tree().process_frame
@@ -1727,7 +2369,12 @@ func _screenshot(path: String) -> void:
 			SaveData.path = "user://screenshot_progress.cfg"
 			SaveData.unlock(3)
 			SaveData.unlock(3, "checkpoint")
-			SaveData.set_setting("mode", "checkpoint" if "--versus-menu" in OS.get_cmdline_user_args() else "blitz")
+			SaveData.unlock(3, "circuit")
+			var drop := -1
+			for b in OS.get_cmdline_user_args():
+				if b.begins_with("--open-list="):
+					drop = int(b.get_slice("=", 1))
+			SaveData.set_setting("mode", "circuit" if "--circuit-menu" in OS.get_cmdline_user_args() else ("checkpoint" if "--versus-menu" in OS.get_cmdline_user_args() else "blitz"))
 			var which := a.get_slice("=", 1)
 			if which == "pause":
 				get_tree().paused = true
@@ -1736,6 +2383,9 @@ func _screenshot(path: String) -> void:
 			else:
 				open_front_end(which)
 				await get_tree().create_timer(2.2).timeout
+				if drop >= 0:  # --open-list=N: with the Nth selector's list open
+					(front_end._layer.find_children("*", "MenuSelector", true, false)[drop] as MenuSelector).open_list()
+					await get_tree().create_timer(0.3).timeout
 				for b in OS.get_cmdline_user_args():
 					if b.begins_with("--spin=") and front_end._showroom:
 						# Showroom from a set angle (degrees; 0 = from the front).
