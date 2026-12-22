@@ -140,6 +140,34 @@ named landmarks for the downtown area out of an OpenStreetMap extract.
 - **Landmarks**: special buildings are matched by OSM name. Some are re-skinned, and some
   are hidden and rebuilt as hand-made models in `scripts/landmarks.gd`.
 
+## Streets, lanes and bridges
+
+- **Lane markings come from the traffic road graph** (`build_markings` in
+  `tools/build_city.py`), with the same lane maths as `RoadNet.lane_offset` and
+  `node_trim`, so traffic drives exactly between the lines. Lanes share the road's width
+  equally; the other direction's lanes take the left side (so the centre line is off
+  middle when the counts differ). Double yellow centre lines on main roads and bridges,
+  dashed yellow on smaller ones, dashed white between lanes going the same way, white
+  edge lines on bridges, stop lines at lights and stop signs (4 m before the lanes end),
+  zebra crosswalks at lights. Residential streets are unmarked, like the real ones.
+- **Traffic waits at the stop line** (`Traffic.STOP_BACK`), not with its nose in the
+  junction.
+- The graph splits roads only where they meet or end (not at signal-tagged nodes, which
+  OSM often puts a few metres before the junction).
+- **Traffic lights** attach only to ground-level junctions. Each pole looks for a clear
+  kerb spot (`TrafficLights.pole_for`): no road within 0.8 m, no deck over the pole or
+  its arm; if no corner is clear the pole is left out (the light still works).
+- **Street lamps** are dropped if they'd stand in a road or under a deck
+  (`clear_lamps_off_roads`).
+- **Bridges** have kerbs, 2 m sidewalks, concrete parapets with a metal cap, lamps every
+  35 m, and two-column piers with cap beams (solid: you can't drive through them).
+  Sidewalks and parapets are left off within 20 m of ramp junctions, where they'd overlap
+  another deck, and where they'd hang low over a road.
+- **Trees:** parks, green spaces and woods keep every OSM tree. City street trees keep
+  one per 28 m and none at the kerb (OSM maps nearly every Vancouver street tree, far
+  more than you notice downtown).
+- `_road_furniture_test` checks all of this map-wide.
+
 ## Keeping it fast (performance rules)
 
 Measured at Hotel Vancouver with full traffic (`--screenshot=... --at=hotel_vancouver

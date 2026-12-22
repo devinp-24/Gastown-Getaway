@@ -1,3 +1,4 @@
+class_name TrafficLights
 extends Node3D
 ## Traffic lights you can see, Vancouver style: a post on the right at each approach into
 ## a junction with lights, a mast arm out over the lanes with a big yellow head hanging
@@ -47,6 +48,74 @@ func _ready() -> void:
 		m.vertex_color_use_as_albedo = true
 		lamp.material = m
 		_lamps.append(_mm(lamp, true, 2))
+
+
+const POLE_HEIGHT := 6.0
+const ARM_HEIGHT := 5.75
+const KERB_GAP := 1.6  # pole this far beyond the road's edge
+const CLEAR := 0.8  # and at least this far from any road's edge
+
+
+## Where the pole for traffic arriving along edge `e` in direction `dir` goes: at the kerb
+## on the right just before the junction, clear of every road (a junction's other streets,
+## ramps, slip lanes) and with no bridge deck over the pole or its arm. Tries stepping
+## further out; returns {} if no spot is clear. Keys: base, right, along, reach.
+static func pole_for(net: RoadNet, e: int, dir: int) -> Dictionary:
+	var span := net.lane_span(e, dir)
+	var n := net.lanes(e, dir)
+	if n == 0:
+		return {}
+	var at := net.lane_pose(e, dir, n - 1, span.y)  # outermost lane, end of the lanes
+	var t := net.pose_tangent
+	var right := Vector3(-t.z, 0.0, t.x).normalized()
+	var lane_w := net.e_width[e] / float(maxi(n + net.lanes(e, -dir), 1))
+	var edge_off := lane_w * 0.5  # from the outer lane's middle to the road's edge
+	for extra: float in [0.0, 1.2, 2.4, 3.6]:
+		for back: float in [0.0, 3.0]:
+			var base := at + right * (edge_off + KERB_GAP + extra) - t * back
+			base.y = at.y
+			var reach := edge_off + KERB_GAP + extra + lane_w * (float(n) * 0.5 - 0.5)
+			var arm_end := base - right * reach
+			if clear_of_roads(net, base) and open_above(net, base) and open_above(net, arm_end):
+				return {"base": base, "right": right, "along": t, "reach": reach}
+	return {}
+
+
+## No road surface within CLEAR of this ground spot (roads at about this height only).
+static func clear_of_roads(net: RoadNet, p: Vector3) -> bool:
+	for e in net.edges_near(p, 40.0):
+		var q := _closest(net.e_pts[e], p)
+		if absf(q.y - p.y) < 2.5 and Vector2(q.x - p.x, q.z - p.z).length() < net.e_width[e] * 0.5 + CLEAR:
+			return false
+	return true
+
+
+## Nothing overhead (a bridge deck) lower than the top of a light.
+static func open_above(net: RoadNet, p: Vector3) -> bool:
+	for e in net.edges_near(p, 40.0):
+		var q := _closest(net.e_pts[e], p)
+		if q.y > p.y + 1.0 and q.y < p.y + POLE_HEIGHT + 4.0 \
+				and Vector2(q.x - p.x, q.z - p.z).length() < net.e_width[e] * 0.5 + 2.5:
+			return false
+	return true
+
+
+## Closest point of a polyline to p, in plan (with the polyline's height there).
+static func _closest(pts: PackedVector3Array, p: Vector3) -> Vector3:
+	var best := pts[0]
+	var best_d := INF
+	for i in pts.size() - 1:
+		var a := pts[i]
+		var b := pts[i + 1]
+		var ab := Vector2(b.x - a.x, b.z - a.z)
+		var l2 := ab.length_squared()
+		var k := 0.0 if l2 < 1e-6 else clampf(Vector2(p.x - a.x, p.z - a.z).dot(ab) / l2, 0.0, 1.0)
+		var q := a.lerp(b, k)
+		var d := Vector2(q.x - p.x, q.z - p.z).length_squared()
+		if d < best_d:
+			best_d = d
+			best = q
+	return best
 
 
 func _mat(c: Color) -> StandardMaterial3D:
@@ -112,20 +181,18 @@ func _rebuild(p: Vector3) -> void:
 				continue
 			if net.node_pos[node].distance_to(p) > RADIUS:
 				continue
-			var span := net.lane_span(e, dir)
-			var n := net.lanes(e, dir)
-			var at := net.lane_pose(e, dir, n - 1, span.y)
-			var t := net.pose_tangent
-			var right := Vector3(-t.z, 0.0, t.x).normalized()
-			var lane_w := net.e_width[e] / float(maxi(n + net.lanes(e, -dir), 1))
-			var base := at + right * (lane_w * 0.5 + 1.6) + t * 0.5
-			base.y = at.y
+			var pole := pole_for(net, e, dir)
+			if pole.is_empty():
+				continue  # no clear spot at this corner: better no light than one in the road
+			var base: Vector3 = pole["base"]
+			var right: Vector3 = pole["right"]
+			var t: Vector3 = pole["along"]
+			var reach: float = pole["reach"]
 			var flat := Vector3(t.x, 0.0, t.z).normalized()
 			# Facing the traffic that's coming toward it (quads and boxes face +Z).
 			var facing := Basis.looking_at(flat, Vector3.UP)
-			var reach := lane_w * (float(n) * 0.5 + 0.5) + 1.6  # out to the middle of the lanes
-			_poles.set_instance_transform(i, Transform3D(Basis(), base + Vector3.UP * 3.0))
-			var arm_mid := base - right * reach * 0.5 + Vector3.UP * 5.75
+			_poles.set_instance_transform(i, Transform3D(Basis(), base + Vector3.UP * POLE_HEIGHT * 0.5))
+			var arm_mid := base - right * reach * 0.5 + Vector3.UP * ARM_HEIGHT
 			_arms.set_instance_transform(i, Transform3D(Basis(right * reach, Vector3.UP, right.cross(Vector3.UP)), arm_mid))
 			var heads := [base - right * reach + Vector3.UP * 5.0, base + Vector3.UP * 3.4 - t * 0.2]
 			for h in 2:

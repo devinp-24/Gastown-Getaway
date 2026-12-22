@@ -164,13 +164,48 @@ func lane_pose(edge: int, dir: int, lane: int, s: float) -> Vector3:
 
 
 ## Sideways offset of a lane from the centreline (metres, to the right of travel).
+## How far right of the centreline (looking along `dir`) a lane's middle is. The road's
+## width is shared equally between all lanes; the other direction's lanes take the left
+## side, so the dividing line is not in the middle when the counts differ. The painted
+## lines (tools/build_city.py build_markings) use exactly this.
 func lane_offset(edge: int, dir: int, lane: int) -> float:
 	var mine := lanes(edge, dir)
 	var other := lanes(edge, -dir)
 	var lw := e_width[edge] / float(maxi(mine + other, 1))
-	if other == 0:
-		return (float(lane) + 0.5) * lw - e_width[edge] * 0.5
-	return (float(lane) + 0.5) * lw
+	return -e_width[edge] * 0.5 + (float(other) + float(lane) + 0.5) * lw
+
+
+## The right-hand lane nearest `pos` for driving roughly along `facing`: {point, along}
+## or {} if no road is within `reach` metres (at about this height).
+func nearest_lane(pos: Vector3, facing: Vector3, reach: float) -> Dictionary:
+	var best := {}
+	var best_d := reach
+	for e in edges_near(pos, reach + 20.0):
+		var pts := e_pts[e]
+		var run := 0.0
+		for i in pts.size() - 1:
+			var a := pts[i]
+			var b := pts[i + 1]
+			var ab := Vector2(b.x - a.x, b.z - a.z)
+			var seg := ab.length()
+			if seg < 0.01:
+				continue
+			var k := clampf(Vector2(pos.x - a.x, pos.z - a.z).dot(ab) / (seg * seg), 0.0, 1.0)
+			var q := a.lerp(b, k)
+			var d := Vector2(q.x - pos.x, q.z - pos.z).length()
+			if d < best_d and absf(q.y - pos.y) < 4.0:
+				var fwd := Vector3(ab.x, 0.0, ab.y) / seg
+				var dir := 1 if fwd.dot(facing) >= 0.0 else -1
+				if lanes(e, dir) == 0:
+					dir = -dir
+				var along := run + seg * k  # from the `from` end
+				var s := along if dir > 0 else e_len[e] - along
+				var span := lane_span(e, dir)
+				s = clampf(s, span.x, maxf(span.x, span.y))
+				best_d = d
+				best = {"point": lane_pose(e, dir, lanes(e, dir) - 1, s), "along": pose_tangent}
+			run += seg
+	return best
 
 
 ## Where a car is: `s` metres travelled along the edge in direction `dir`, in `lane`.

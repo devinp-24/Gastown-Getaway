@@ -806,7 +806,8 @@ func _build_lamps() -> void:
 		mm.instance_count = list.size()
 		for i in list.size():
 			var l: Array = list[i]
-			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, l[2]), Vector3(l[0], 0, l[1])))
+			var lh: float = l[3] if l.size() > 3 else 0.0  # bridge lamps stand on the deck
+			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, l[2]), Vector3(l[0], lh, l[1])))
 		var mmi := MultiMeshInstance3D.new()
 		# The engine's interpolation blends each instance slot between ticks; slots here get
 		# reused for other things, so blending would draw ghosts. Smoothing is done per object.

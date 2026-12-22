@@ -28,6 +28,9 @@ const PAINTS := [
 ]
 const ACCEL := 2.6
 const BRAKE := 5.0
+## Cars wait with their nose at the stop line, which is painted 4 m before the end of the
+## lane (tools/build_city.py STOP_LINE_BACK), so their middle is about 6.5 m back.
+const STOP_BACK := 6.5
 const HARD_BRAKE := 9.0
 
 ## Most cars at once (at full density in a busy area).
@@ -517,9 +520,14 @@ func _drive(c: TrafficCar, delta: float, ppos: Vector3, pvel: Vector3) -> void:
 			# Slow for the corner, and stop at the line if we may not go.
 			var corner := lerpf(limit, 5.5, clampf(c.bend / (PI * 0.5), 0.0, 1.0))
 			want = minf(want, sqrt(corner * corner + 2.0 * BRAKE * maxf(to_end, 0.0)))
-			if not _may_enter(c, to_end):
-				want = minf(want, sqrt(2.0 * BRAKE * maxf(to_end - 0.5, 0.0)))
-				if to_end < 3.0 and c.speed < 0.8:
+			# Where to wait: behind the painted stop line at lights and stop signs.
+			var end := net.end_node(c.edge, c.dir)
+			var hold := STOP_BACK if net.is_junction(end) \
+					and net.node_flags[end] & (RoadNet.FLAG_LIGHTS | RoadNet.FLAG_STOP) else 0.5
+			hold = minf(hold, maxf(span.y - span.x - 1.0, 0.5))
+			if not _may_enter(c, to_end - hold + 0.5):
+				want = minf(want, sqrt(2.0 * BRAKE * maxf(to_end - hold, 0.0)))
+				if to_end - hold < 2.5 and c.speed < 0.8:
 					c.stop_time += delta
 			elif to_end < 1.0:
 				c.stop_time = 0.0

@@ -217,9 +217,23 @@ func _on_time_changed(preset: String, night: float) -> void:
 ## failing that the nearest road.
 func _travel_to(pos: Vector3, view := {}) -> void:
 	if not view.is_empty():
-		var spot := Vector3(view["pos"][0], 0.0, view["pos"][1])
-		var from := spot + Vector3.UP * (float(view.get("deck", 0.0)) + 5.0)
-		car._teleport(car._surface_below(from), float(view["heading"]))
+		var spot := Vector3(view["pos"][0], float(view.get("deck", 0.0)), view["pos"][1])
+		var heading := float(view["heading"])
+		# Arrive in the right-hand lane (not on the centre line), facing the same way.
+		# Only if the place is still in view from the lane (a few metres to the side).
+		if traffic and traffic.net:
+			var lane := traffic.net.nearest_lane(spot, Vector3(-sin(heading), 0.0, -cos(heading)), 10.0)
+			if not lane.is_empty() and view.has("aim"):
+				var aim := Vector3(view["aim"][0], view["aim"][1], view["aim"][2])
+				var eye: Vector3 = lane["point"] + Vector3.UP * 3.0
+				var q := PhysicsRayQueryParameters3D.create(eye, aim)
+				q.collision_mask = 1
+				var hit := get_world_3d().direct_space_state.intersect_ray(q)
+				if hit.is_empty() or Vector2(hit.position.x, hit.position.z).distance_to(Vector2(aim.x, aim.z)) \
+						< float(view.get("radius", 0.0)) + 12.0:
+					spot = lane["point"]
+		var from := spot + Vector3.UP * 5.0
+		car._teleport(car._surface_below(from), heading)
 		cam.snap()
 		return
 	var road: Dictionary = city.road_point_near(pos + Vector3(25, 0, 25), car.heading)
@@ -434,6 +448,7 @@ func _autotest() -> void:
 	await _pedestrian_test()
 	await _fps_counter_test()
 	await _visual_integrity_test()
+	await _road_furniture_test()
 	await _menu_test()
 
 	print("AUTOTEST ", "PASSED" if _ok else "FAILED")
@@ -859,7 +874,9 @@ func _pedestrian_test() -> void:
 	var target: Pedestrians.Person = null
 	for pp in people.people:
 		var pe := pp as Pedestrians.Person
-		if traffic.net.e_len[pe.edge] > 70.0 and pe.s > 40.0 and pe.state == 0:
+		# Someone near the car, so moving the car to them doesn't refill the crowd elsewhere.
+		if traffic.net.e_len[pe.edge] > 70.0 and pe.s > 40.0 and pe.state == 0 \
+				and pe.pos.distance_to(car.ball.global_position) < 80.0:
 			target = pe
 			break
 	_check(target != null, "no pedestrian on a long enough sidewalk")
@@ -1024,6 +1041,86 @@ func _visual_integrity_test() -> void:
 	_log("visuals checked")
 
 
+## Things beside the road stay beside it, everywhere on the map: traffic light poles and
+## street lamps clear of every road and with no bridge deck through them; every lane
+## inside its road; traffic cars driving in their lanes.
+func _road_furniture_test() -> void:
+	var net := traffic.net
+	var space := car.get_world_3d().direct_space_state
+	var placed := 0
+	var skipped := 0
+	var bad_lights := 0
+	for e in net.e_len.size():
+		for dir in [1, -1]:
+			if net.lanes(e, dir) == 0:
+				continue
+			var node := net.end_node(e, dir)
+			if not (net.node_flags[node] & RoadNet.FLAG_LIGHTS) or not net.is_junction(node):
+				continue
+			var pole := TrafficLights.pole_for(net, e, dir)
+			if pole.is_empty():
+				skipped += 1
+				continue
+			placed += 1
+			var base: Vector3 = pole["base"]
+			# A real ray up the pole: a bridge deck above would be hit.
+			var q := PhysicsRayQueryParameters3D.create(base + Vector3.UP * 0.4, base + Vector3.UP * (TrafficLights.POLE_HEIGHT + 1.0))
+			q.collision_mask = 1
+			var hit := space.intersect_ray(q)
+			if not hit.is_empty() or not TrafficLights.clear_of_roads(net, base):
+				bad_lights += 1
+				if bad_lights <= 3:
+					print("    light pole at %s: %s" % [base, "something overhead" if not hit.is_empty() else "on a road"])
+	var bad_lamps := 0
+	for l in city._data.get("lamps", []):
+		var lp := Vector3(l[0], l[3] if (l as Array).size() > 3 else 0.0, l[1])
+		for e in net.edges_near(lp, 30.0):
+			var cq := TrafficLights._closest(net.e_pts[e], lp)
+			if absf(cq.y - lp.y) < 2.0 and Vector2(cq.x - lp.x, cq.z - lp.z).length() < net.e_width[e] * 0.5 - 0.2:
+				bad_lamps += 1
+				if bad_lamps <= 3:
+					print("    lamp in the road at %s" % lp)
+				break
+	var bad_lanes := 0
+	for e in net.e_len.size():
+		for dir in [1, -1]:
+			var n := net.lanes(e, dir)
+			var lw := net.e_width[e] / float(maxi(n + net.lanes(e, -dir), 1))
+			for lane in n:
+				if absf(net.lane_offset(e, dir, lane)) > net.e_width[e] * 0.5 - lw * 0.5 + 0.01:
+					bad_lanes += 1
+	print("  furniture: %d light poles placed, %d left out (no clear corner), %d bad; %d lamps in roads; %d lanes outside roads" % [
+		placed, skipped, bad_lights, bad_lamps, bad_lanes])
+	# Traffic drives in its lanes.
+	var spot: Dictionary = {}
+	for lm in city._data["landmarks"]:
+		if lm["key"] == "hotel_vancouver":
+			spot = lm["view"]
+	_travel_to(Vector3.ZERO, spot)
+	traffic.density = 1.0
+	traffic.reset_around()
+	await get_tree().create_timer(4.0).timeout
+	var checked := 0
+	var off_lane := 0
+	for c in traffic.cars:
+		var tc := c as Traffic.TrafficCar
+		if tc.turning or tc.knocked or tc.s < tc.span.x + 4.0 or tc.s > tc.span.y - 4.0:
+			continue
+		checked += 1
+		var want := net.lane_point(tc.edge, tc.dir, tc.lane, tc.s)
+		if Vector2(want.x - tc.pos.x, want.z - tc.pos.z).length() > 0.6:
+			off_lane += 1
+	print("  furniture: %d traffic cars checked, %d out of their lane" % [checked, off_lane])
+	traffic.density = 0.0
+	traffic.reset_around()
+	_check(bad_lights == 0, "%d traffic light poles on roads or under decks" % bad_lights)
+	_check(placed > skipped * 3, "too many traffic lights left out (%d of %d)" % [skipped, placed + skipped])
+	_check(bad_lamps == 0, "%d street lamps stand in roads" % bad_lamps)
+	_check(bad_lanes == 0, "%d lanes lie outside their road" % bad_lanes)
+	_check(checked > 10 and off_lane == 0, "%d of %d traffic cars out of their lane" % [off_lane, checked])
+	_log("road furniture checked")
+
+
 ## F3 shows the frame rate counter and hides it again.
 func _fps_counter_test() -> void:
 	var was: bool = hud._fps.visible
@@ -1144,7 +1241,8 @@ func _travel_test() -> void:
 		var aim := Vector3(view["aim"][0], view["aim"][1], view["aim"][2])
 		var to := Vector3(aim.x - p.x, 0, aim.z - p.z)
 		_check(car.grounded, what + ": not on the ground after travelling")
-		_check(Vector2(p.x, p.z).distance_to(Vector2(view["pos"][0], view["pos"][1])) < 3.0,
+		# Travel puts the car in the right-hand lane, a few metres from the viewpoint.
+		_check(Vector2(p.x, p.z).distance_to(Vector2(view["pos"][0], view["pos"][1])) < 10.0,
 				what + ": car did not stay at the viewpoint")
 		var sky: Vector3 = car._surface_below(p + Vector3.UP * 190.0)
 		_check(absf(sky.y - p.y) < 1.5, what + ": viewpoint is under something")
