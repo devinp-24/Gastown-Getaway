@@ -14,14 +14,16 @@ const LAYER := 8
 const CAR_SCRIPT := preload("res://scripts/car.gd")
 ## Kinds of traffic: car settings, how common, repaint with traffic colours, main roads only.
 const KINDS := [
-	["res://cars/traffic/kerrisdale.tres", 0.37, true, false],
-	["res://cars/traffic/lonsdale.tres", 0.34, true, false],
-	["res://cars/traffic/capilano.tres", 0.2, true, false],
-	["res://cars/metro_bus.tres", 0.09, false, true],
+	["res://cars/traffic/kerrisdale.tres", 0.27, true, false],
+	["res://cars/traffic/lonsdale.tres", 0.23, true, false],
+	["res://cars/traffic/fraser.tres", 0.21, true, false],
+	["res://cars/traffic/capilano.tres", 0.11, true, false],
+	["res://cars/traffic/taxi.tres", 0.1, false, false],
+	["res://cars/metro_bus.tres", 0.08, false, true],
 	["res://cars/cruiser.tres", 0.0, false, false],
 ]
 ## The police car's place in that list: `patrols` says how many, not chance.
-const POLICE := 4
+const POLICE := 6
 ## Everyday car colours: mostly white, black, silver and grey.
 const PAINTS := [
 	[Color(0.92, 0.92, 0.9), 22], [Color(0.05, 0.05, 0.06), 20], [Color(0.62, 0.64, 0.67), 17],
@@ -54,6 +56,10 @@ const MAX_DENSITY := 1.4
 ## waiting `give_way_most` seconds it goes in the first gap between cars already crossing.
 @export var give_way_time := 2.6
 @export var give_way_most := 5.0
+## A car waits to enter a junction until there's this much clear road (m) beyond it, but
+## not longer than `exit_wait_most` seconds.
+@export var exit_room := 11.0
+@export var exit_wait_most := 15.0
 
 ## 0 = no traffic, 1 = normal, 1.5 = heavy. Set from the Races screen.
 var density := 1.0
@@ -279,7 +285,7 @@ func _build_kind(stats: CarStats, recolour: bool) -> Dictionary:
 					rest[key] = [st, _traffic_material(mat, mi.mesh, si)]
 				(rest[key][0] as SurfaceTool).append_from(mi.mesh, si, xf)
 	if stats.emergency_lights or stats.door_text != "":
-		for bit in CAR_SCRIPT.police_bits(inst, stats.door_text):
+		for bit in CAR_SCRIPT.police_bits(inst, stats):
 			var st := SurfaceTool.new()
 			st.begin(Mesh.PRIMITIVE_TRIANGLES)
 			st.append_from(bit[0], 0, bit[1])
@@ -547,6 +553,7 @@ func _physics_process(delta: float) -> void:
 	var ppos: Vector3 = player.ball.global_position
 	var pvel: Vector3 = player.ball.linear_velocity
 	var frame := Engine.get_physics_frames() % 4
+	_survey_lanes()
 	for c in cars:
 		(c as TrafficCar).prev_xf = (c as TrafficCar).xf
 	for c in cars:
@@ -564,6 +571,41 @@ func _physics_process(delta: float) -> void:
 		car.skipped = 0.0
 	busy_usec += Time.get_ticks_usec() - started
 	busy_frames += 1
+
+
+## Once a tick: how many cars are in (or turning into) each lane, and where the last one is.
+## Cars about to turn look their lane up here instead of searching through everyone.
+var _lane_cars := PackedInt32Array()
+var _lane_tail := PackedFloat32Array()  # distance along the lane
+var _lane_tail_speed := PackedFloat32Array()
+var _lanes_used := PackedInt32Array()
+
+
+static func _lane_key(edge: int, dir: int, lane: int) -> int:
+	return (edge * 2 + (1 if dir > 0 else 0)) * 8 + mini(lane, 7)
+
+
+func _survey_lanes() -> void:
+	if _lane_cars.is_empty():
+		_lane_cars.resize(net.e_len.size() * 16)
+		_lane_tail.resize(_lane_cars.size())
+		_lane_tail_speed.resize(_lane_cars.size())
+	for k in _lanes_used:
+		_lane_cars[k] = 0
+	_lanes_used.clear()
+	for u in cars:
+		var c := u as TrafficCar
+		if c.knocked:
+			continue
+		var k := _lane_key(c.next_edge, c.next_dir, c.next_lane) if c.turning else _lane_key(c.edge, c.dir, c.lane)
+		if _lane_cars[k] == 0:
+			_lanes_used.append(k)
+			_lane_tail[k] = INF
+			_lane_tail_speed[k] = INF
+		_lane_cars[k] += 1
+		if not c.turning and c.s < _lane_tail[k]:
+			_lane_tail[k] = c.s
+			_lane_tail_speed[k] = c.speed
 
 
 func _drive(c: TrafficCar, delta: float, ppos: Vector3, pvel: Vector3) -> void:
@@ -722,7 +764,7 @@ func _may_enter(c: TrafficCar, to_end: float) -> bool:
 					and (o.next_lane == c.next_lane and (o.edge != c.edge or o.lane != c.lane)
 					or o.edge == c.edge and o.dir == c.dir and (o.lane - c.lane) * (o.next_lane - c.next_lane) < 0):
 				return false
-	if c.next_edge >= 0 and to_end < 14.0 and _way_crossed(c, node):
+	if c.next_edge >= 0 and to_end < 14.0 and (_way_crossed(c, node) or _exit_full(c)):
 		return false
 	var flags := net.node_flags[node]
 	if flags & RoadNet.FLAG_LIGHTS:
@@ -773,6 +815,20 @@ func _way_crossed(c: TrafficCar, node: int) -> bool:
 		if not o.left and _routes_cross(c.route, o.route, 0):
 			return true
 	return false
+
+
+## No room for us on the far side: someone's standing just inside the lane we'd turn into,
+## or it's a short block that would be full once everyone in it has stopped.
+## (After a long wait we go anyway, so nothing locks up for good.)
+func _exit_full(c: TrafficCar) -> bool:
+	if c.wait > exit_wait_most:
+		return false
+	var lane := net.lane_span(c.next_edge, c.next_dir)
+	var k := _lane_key(c.next_edge, c.next_dir, c.next_lane)
+	var there := _lane_cars[k]
+	if there > 0 and _lane_tail_speed[k] < 4.0 and _lane_tail[k] - lane.x < exit_room:
+		return true
+	return there > 0 and lane.y - lane.x - STOP_BACK - 7.5 * there < 2.0
 
 
 const ROUTE_STEPS := 9
@@ -839,6 +895,13 @@ func _release(c: TrafficCar) -> void:
 func _gap_ahead(c: TrafficCar, _ppos: Vector3) -> float:
 	var best := INF
 	var right := Vector3(-c.fwd.z, 0.0, c.fwd.x)
+	# Round the corner: we also watch the last car in the lane we're turning into, along our
+	# way there.
+	if c.next_edge >= 0 and (c.turning or c.span.y - c.s < 25.0):
+		var k := _lane_key(c.next_edge, c.next_dir, c.next_lane)
+		if _lane_cars[k] > 0 and _lane_tail[k] < INF:
+			var to_go := (1.0 - c.t) * c.bez_len if c.turning else c.span.y - c.s + 12.0
+			best = maxf(to_go + _lane_tail[k] - net.lane_span(c.next_edge, c.next_dir).x, 0.5)
 	for o in cars:
 		var other := o as TrafficCar
 		if other == c:

@@ -40,6 +40,10 @@ the content rule.
   and `--only=pace --weather=2` or `3`.
 - Traffic uses only `cars/traffic/*.tres`, the bus and patrols, never a car people race. A new
   playable car gets `in_opponent_pool = false` unless Dev wants the races to change.
+- `sounds/` and `music/` come from `tools/make_sounds.py` and `tools/make_music.py`; never edit the
+  files. No recordings of real cars or songs. A new car needs an `engine_sound` that exists in
+  `sounds/engines.json`; check with `--only=sound`. See "Sound and music" in `docs/DESIGN.md`.
+- Which cars start locked is in `scripts/garage.gd`; check with `--only=garage`.
 - After changing damage or police numbers, run `--only=damage`, `--only=police` and a few
   `--only=chase` runs (see "Police" in `docs/DESIGN.md`), plus `--only=checkpoint --all-races`:
   opponents mustn't wreck themselves.

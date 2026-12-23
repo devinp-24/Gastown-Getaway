@@ -1,0 +1,33 @@
+[gd_resource type="Resource" script_class="CarStats" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/car_stats.gd" id="1_stats"]
+[ext_resource type="PackedScene" path="res://cars/models/electric_pickup.glb" id="2_model"]
+
+[resource]
+script = ExtResource("1_stats")
+display_name = "Blackcomb"
+description = "Three tonnes of electric pickup. It launches like a sports car, shrugs off crashes, and takes a while to agree to a corner."
+top_speed_mph = 125.0
+acceleration = 17.5
+brake_strength = 23.5
+reverse_speed_mph = 24.0
+steer_rate = 2.05
+grip = 5.9
+handbrake_grip = 0.9
+ball_radius = 0.7
+mass = 3050.0
+toughness = 1.8
+model = ExtResource("2_model")
+recolor_paint = false
+in_opponent_pool = false
+body_size = Vector3(2.03, 1.0, 5.68)
+cabin_size = Vector3(0, 0, 0)
+cabin_offset_z = 0.0
+ground_clearance = 0.26
+wheel_radius = 0.439
+wheel_width = 0.29
+wheelbase = 3.635
+body_color = Color(0.6, 0.6, 0.57, 1)
+camera_scale = 1.22
+engine_sound = "blackcomb"
+gears = 1

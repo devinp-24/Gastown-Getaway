@@ -56,9 +56,15 @@ extends Resource
 @export var emergency_lights := false
 ## Lettering the game adds down both sides (e.g. "POLICE"), in its own font.
 @export var door_text := ""
+## Lettering on both faces of a roof sign (e.g. "TAXI"), the middle of the sign, and how far
+## from it each face is.
+@export var roof_sign := ""
+@export var roof_sign_at := Vector3.ZERO
+@export var roof_sign_depth := 0.13
 @export_group("Feel")
 ## Multiplies the chase camera distance. Big vehicles need more.
 @export var camera_scale := 1.0
-## Engine sound pitch. Lower is a bigger engine.
-@export var engine_pitch := 1.0
+## Which engine it sounds like: a name in sounds/engines.json.
+@export var engine_sound := "cascade"
+## Gears you can hear it change through (1: electric).
 @export var gears := 5

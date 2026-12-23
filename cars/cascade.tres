@@ -28,5 +28,5 @@ wheel_width = 0.24
 wheelbase = 2.825
 body_color = Color(0.93, 0.95, 0.97, 1)
 camera_scale = 1.08
-engine_pitch = 1.0
+engine_sound = "cascade"
 gears = 6

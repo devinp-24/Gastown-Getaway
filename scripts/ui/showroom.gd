@@ -19,6 +19,7 @@ var _rim: StandardMaterial3D
 var _dragging := false
 var _idle := 0.0
 var _env: Environment
+static var _dark: StandardMaterial3D
 
 
 func _ready() -> void:
@@ -140,6 +141,22 @@ func show_car(stats: CarStats, paint := Color(0, 0, 0, 0)) -> void:
 func set_paint(paint: Color) -> void:
 	if _car:
 		_car.set_paint(paint)
+
+
+## Just its shape, in the dark: a car you haven't earned yet.
+func set_locked(on: bool) -> void:
+	if _car == null or not on:
+		return
+	if _dark == null:
+		_dark = StandardMaterial3D.new()
+		_dark.albedo_color = Color(0.02, 0.025, 0.03)
+		_dark.roughness = 0.35
+		_dark.metallic_specular = 0.5
+	for m in _car.model.find_children("*", "MeshInstance3D", true, false):
+		var mi := m as MeshInstance3D
+		for i in mi.mesh.get_surface_count():
+			mi.set_surface_override_material(i, _dark)
+	_car.set_headlights(false)
 
 
 ## Fit the platform and camera to the car's size (a bus needs a lot more room).

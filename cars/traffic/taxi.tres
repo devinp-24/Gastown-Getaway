@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="CarStats" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/car_stats.gd" id="1_stats"]
+[ext_resource type="PackedScene" path="res://cars/models/taxi.glb" id="2_model"]
+
+[resource]
+script = ExtResource("1_stats")
+display_name = "City Taxi"
+description = "Traffic only: hybrid taxi."
+top_speed_mph = 110.0
+mass = 1420.0
+model = ExtResource("2_model")
+recolor_paint = false
+body_size = Vector3(1.75, 0.75, 4.44)
+ground_clearance = 0.14
+wheel_radius = 0.311
+wheelbase = 2.7
+body_color = Color(1, 0.62, 0, 1)
+door_text = "TAXI"
+roof_sign = "TAXI"
+roof_sign_at = Vector3(0, 1.545, 0.265)
+roof_sign_depth = 0.132

@@ -26,15 +26,18 @@ extends Node3D
 ##     --menu=NAME        ...with a menu open: title, main, races, vehicles, controls,
 ##                        options, records (the front end), or pause
 
-## The roster, slowest to fastest after the default; the bus last. Keys 1-7 in Cruise.
+## The roster: five to start with, then five to unlock (see garage.gd). Keys 1-9 and 0 in Cruise.
 const CARS: Array[CarStats] = [
 	preload("res://cars/cascade.tres"),
+	preload("res://cars/kits.tres"),
 	preload("res://cars/cruiser.tres"),
 	preload("res://cars/cypress.tres"),
+	preload("res://cars/metro_bus.tres"),
 	preload("res://cars/tantalus.tres"),
+	preload("res://cars/blackcomb.tres"),
+	preload("res://cars/galvani.tres"),
 	preload("res://cars/fiamma.tres"),
 	preload("res://cars/velox.tres"),
-	preload("res://cars/metro_bus.tres"),
 ]
 const MPH := 2.23694
 
@@ -52,6 +55,7 @@ var menu_cam: Camera3D
 var traffic: Traffic
 var people: Pedestrians
 var police: Police
+var music: Music
 var weather: Weather
 var props: StreetProps
 
@@ -59,7 +63,7 @@ var props: StreetProps
 @onready var car: Node3D = $Car
 @onready var cam: Camera3D = $ChaseCamera
 @onready var hud: CanvasLayer = $HUD
-@onready var engine: AudioStreamPlayer = $EngineAudio
+@onready var engine: Node = $EngineAudio
 @onready var sun: DirectionalLight3D = $Sun
 
 
@@ -153,6 +157,10 @@ func _ready() -> void:
 	props.camera = cam
 	props.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(props)
+	music = Music.new()
+	music.name = "Music"
+	add_child(music)
+	music.now_playing.connect(hud.show_track)
 	car.crashed.connect(sfx.crash)
 	car.crashed.connect(cam.shake)
 	car.broke_down.connect(_on_wrecked)
@@ -245,13 +253,29 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif get_tree().paused:
 		return
 	elif event.is_action_pressed("next_car"):
-		select_car((car_index + 1) % CARS.size())
+		for step in range(1, CARS.size() + 1):
+			if Garage.is_open(CARS[(car_index + step) % CARS.size()]):
+				select_car((car_index + step) % CARS.size())
+				break
+	elif event.is_action_pressed("next_track"):
+		music.skip()
 	elif event.is_action_pressed("weather") and not race_mode().in_race():
 		weather.apply(Weather.index + 1)  # not in a race: everyone's grip is settled at the start
 	elif event is InputEventKey and event.pressed and not event.echo:
 		var k: int = event.physical_keycode
-		if k >= KEY_1 and k < KEY_1 + CARS.size():
-			select_car(k - KEY_1)
+		var pick := 9 if k == KEY_0 else k - KEY_1
+		if pick >= 0 and pick < CARS.size():
+			if Garage.is_open(CARS[pick]):
+				select_car(pick)
+			else:
+				hud.toast("%s IS LOCKED" % CARS[pick].display_name.to_upper(), 1.6)
+
+
+func _car_named(who: String) -> int:
+	for i in CARS.size():
+		if CARS[i].display_name == who:
+			return i
+	return 0
 
 
 func _resume() -> void:
@@ -291,6 +315,7 @@ func _on_race_finished(race: Dictionary, success: bool, seconds: float) -> void:
 		info["record"] = SaveData.record_time(race["id"], seconds)
 	info["best"] = SaveData.best_time(race["id"])
 	if success:
+		info["new_cars"] = Garage.record(race["id"], info.get("place", 0), Array(CARS))
 		var before := SaveData.unlocked(mode.mode_id())
 		SaveData.unlock(int(race["index"]) + 2, mode.mode_id())
 		info["unlocked_next"] = SaveData.unlocked(mode.mode_id()) > before and int(race["index"]) + 1 < mode.races.size()
@@ -394,12 +419,14 @@ func open_front_end(at := "main") -> void:
 	hud.visible = false
 	car.model.visible = false
 	menu_cam.start()
+	music.menus()
 	front_end.open(at)
 
 
 ## "Go Drive!": set up the car, paint, time of day and mode from the menus, and go.
 func _on_go(setup: Dictionary) -> void:
 	front_end.close()
+	music.drive()
 	menu_cam.stop()
 	cam.make_current()
 	hud.visible = true
@@ -536,7 +563,7 @@ func _autotest() -> void:
 		Input.action_release("accelerate")
 		_log("car %s (peak %.0f mph)" % [CARS[i].display_name, peak])
 		_check(peak > CARS[i].top_speed_mph * 0.25, "%s too slow" % CARS[i].display_name)
-	select_car(1)
+	select_car(_car_named("Cruiser"))
 
 	# Drive up the Burrard Bridge from one end.
 	var bridge := _street_start("Burrard Street Bridge")
@@ -589,6 +616,8 @@ func _autotest() -> void:
 	await _police_test()
 	await _prop_test()
 	await _weather_test()
+	await _garage_test()
+	await _sound_test()
 
 	await _bounce_test()
 	await _bridge_test()
@@ -689,7 +718,7 @@ func _bounce_test() -> void:
 			if a.distance_to(b) > 160.0 and city.bounds.grow(-30.0).has_point(a) and city.bounds.grow(-30.0).has_point(b):
 				segs.append([a.distance_to(b), a, b, s["name"]])
 	segs.sort_custom(func(x, y): return x[0] > y[0])
-	select_car(1)
+	select_car(_car_named("Cruiser"))
 	var total_bumps := 0
 	var worst := 0.0
 	var tested := 0
@@ -850,7 +879,7 @@ func _performance_test() -> void:
 	var a: Vector2 = best[1]
 	var b: Vector2 = best[2]
 	var d := (b - a).normalized()
-	var order := [6, 0, 1, 2, 3, 4, 5]  # slowest to fastest: the bus, then the roster in order
+	var order: Array = ["Metro Bus", "Cascade", "Kits", "Cruiser", "Cypress", "Tantalus", "Fiamma", "Velox"].map(_car_named)
 	var results := {}
 	# An empty road, whatever ran before.
 	var density := [traffic.density, traffic.patrols, people.density]
@@ -878,9 +907,15 @@ func _performance_test() -> void:
 		_check(results[fast][1] > results[slow][1], "%s should out-drag %s" % [CARS[fast].display_name, CARS[slow].display_name])
 		_check(CARS[fast].top_speed_mph > CARS[slow].top_speed_mph, "%s should have a higher top speed than %s" % [
 			CARS[fast].display_name, CARS[slow].display_name])
+	# Electric cars launch hardest, but run out of speed sooner.
+	var quick := _car_named("Galvani")
+	_check(CARS.all(func(c: CarStats) -> bool: return c.acceleration <= CARS[quick].acceleration), "something launches harder than the Galvani")
+	_check(results[quick][1] > results[_car_named("Fiamma")][1] and CARS[quick].top_speed_mph < CARS[_car_named("Fiamma")].top_speed_mph,
+			"the Galvani should beat the Fiamma off the line and lose to it flat out")
+	_check(results[_car_named("Blackcomb")][1] > results[_car_named("Cypress")][1], "the Blackcomb should launch harder than the Cypress")
 	select_car(0)
 	# The police car's siren and flashers.
-	select_car(1)
+	select_car(_car_named("Cruiser"))
 	await get_tree().physics_frame
 	_check(not car._flashers.is_empty(), "the Cruiser has no flashers")
 	car.toggle_siren()
@@ -911,7 +946,8 @@ func _traffic_test() -> void:
 	# Who you race against decides how hard the races are: adding cars mustn't change it.
 	for want: Array in [["Cascade", ["Cascade", "Cypress"]], ["Cypress", ["Cascade", "Cypress", "Fiamma"]],
 			["Fiamma", ["Cypress", "Fiamma", "Velox"]], ["Velox", ["Fiamma", "Velox"]],
-			["Tantalus", ["Cascade", "Cypress", "Fiamma"]]]:
+			["Tantalus", ["Cascade", "Cypress", "Fiamma"]], ["Kits", ["Cascade", "Cypress"]],
+			["Blackcomb", ["Cascade", "Cypress"]], ["Galvani", ["Cypress", "Fiamma", "Velox"]]]:
 		for c in CARS:
 			if c.display_name == want[0]:
 				var got := versus._pool(c).map(func(o: CarStats) -> String: return o.display_name)
@@ -982,7 +1018,7 @@ func _traffic_test() -> void:
 			var tc := c as Traffic.TrafficCar
 			var span := t.net.lane_span(tc.edge, tc.dir)
 			if not tc.turning and not tc.knocked and span.y - tc.s > 42.0 and tc.speed > 3.0 \
-					and tc.pos.distance_to(car.ball.global_position) < 150.0:
+					and tc.pos.distance_to(car.ball.global_position) < 150.0 and t._gap_ahead(tc, tc.pos) > 45.0:  # not in a queue
 				victim = tc
 				break
 		if victim:
@@ -1527,14 +1563,14 @@ func _menu_test() -> void:
 	front_end.versus_race = 0
 	front_end.opponents = 2
 	front_end.level = 1
-	front_end.car = CARS.size() - 1
+	front_end.car = _car_named("Metro Bus")
 	front_end.time = 1
 	front_end.traffic = 2
 	front_end._go()
 	await get_tree().create_timer(0.6).timeout
 	_check(versus.in_race() and versus.racers.size() == 7 and versus.level == 1, "Checkpoint race did not start with 7 professionals")
 	_check(time_of_day.index == 1, "the time of day picked for the race was not used")
-	_check(versus.racers.all(func(r): return r.car.stats == CARS[-1]), "a bus driver should be racing buses")
+	_check(versus.racers.all(func(r): return r.car.stats.display_name == "Metro Bus"), "a bus driver should be racing buses")
 	var near_grid := 0
 	for c in traffic.cars:
 		for r in versus.racers:
@@ -1592,7 +1628,7 @@ func _travel_test() -> void:
 ## Drives the False Creek bridges end to end, both ways. The deck should be smooth:
 ## no sudden upward jolts and no leaving the ground.
 func _bridge_test() -> void:
-	select_car(1)
+	select_car(_car_named("Cruiser"))
 	var jolts_total := 0
 	for street in ["Burrard Street Bridge", "Granville Bridge", "Cambie Street Bridge"]:
 		var pts: Array = []
@@ -1659,7 +1695,7 @@ func _bridge_test() -> void:
 ## Every place a road starts to climb (each ramp and bridge approach), driven up and down
 ## at three speeds: the car should follow the road, not hop. `--slope=N` drives just one.
 func _slope_test() -> void:
-	select_car(1)
+	select_car(_car_named("Cruiser"))
 	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://map/roads.json"))
 	var at_node := {}
 	var lines: Array[PackedVector3Array] = []
@@ -2276,7 +2312,7 @@ func _lap_check() -> void:
 	# Wedged into the outside of a corner, nose and tail against the barriers: a driver
 	# rocking it back and forth with the wheel over gets out.
 	var turn: Array = circuit.race["turns"][0]
-	for c in [0, CARS.size() - 1]:
+	for c in [0, _car_named("Metro Bus")]:
 		car.swap_stats(CARS[c])
 		var facing: float = turn[3]
 		car._teleport(car._surface_below(Vector3(turn[0], turn[1] + 2.0, turn[2]) + Vector3(sin(facing), 0.0, cos(facing)) * (car.half_length() + 0.4)), facing)
@@ -2462,7 +2498,7 @@ func _damage_test() -> void:
 		_check(took[[i, 15.0]] < 0.08 and took[[i, 35.0]] > took[[i, 15.0]] and took[[i, 60.0]] > took[[i, 35.0]], "damage doesn't grow with speed")
 		_check(car._looks.dents > 0, "no dents after a 60 mph crash")
 		_check(took[[i, 60.0]] < 0.6, "one crash nearly wrecks the %s" % CARS[i].display_name)
-	_check(took[[CARS.size() - 1, 60.0]] < took[[4, 60.0]], "the bus isn't tougher than the sports car")
+	_check(took[[_car_named("Metro Bus"), 60.0]] < took[[_car_named("Fiamma"), 60.0]], "the bus isn't tougher than the sports car")
 	select_car(0)
 	# Along a wall at a shallow angle: noise, not harm.
 	car.respawn()
@@ -2625,7 +2661,7 @@ func _police_test() -> void:
 		_check(ended == ["wrecked"], "being wrecked didn't end the chase")
 
 	# None in a police car, on a circuit, or when they're turned off.
-	select_car(1)
+	select_car(_car_named("Cruiser"))
 	traffic.reset_around()
 	_check(traffic.patrols == 0 and not police.on_duty(), "police after a police car")
 	select_car(0)
@@ -2902,6 +2938,7 @@ func _screenshot(path: String) -> void:
 		if a.begins_with("--menu="):
 			SaveData.path = "user://screenshot_progress.cfg"
 			SaveData.unlock(3)
+			SaveData.set_setting("unlock_all_cars", not "--locked" in OS.get_cmdline_user_args())
 			for b in OS.get_cmdline_user_args():
 				if b.begins_with("--car="):
 					SaveData.set_setting("car_name", CARS[int(b.get_slice("=", 1))].display_name)
@@ -2917,8 +2954,15 @@ func _screenshot(path: String) -> void:
 				get_tree().paused = true
 				menu.open_pause(blitz.in_race())
 				await get_tree().create_timer(0.4).timeout
+			elif which == "newcar":  # what you see after earning --car=N
+				get_tree().paused = true
+				menu._new_car(CARS[FrontEnd.saved_car(CARS)], func() -> void: pass)
+				await get_tree().create_timer(1.0).timeout
 			else:
 				open_front_end(which)
+				if "--locked" in OS.get_cmdline_user_args():
+					for i in 9:
+						(front_end._layer.find_children("*", "MenuSelector", true, false)[0] as MenuSelector).step(1)
 				await get_tree().create_timer(2.2).timeout
 				if drop >= 0:  # --open-list=N: with the Nth selector's list open
 					(front_end._layer.find_children("*", "MenuSelector", true, false)[drop] as MenuSelector).open_list()
@@ -3104,7 +3148,7 @@ func _slab(size: Vector3, at: Vector3) -> StaticBody3D:
 func _pace_test() -> void:
 	var mode: Versus = circuit
 	var ri := 0
-	var seat := 4
+	var seat := _car_named("Fiamma")
 	circuit.level = 2
 	versus.level = 2
 	for a in OS.get_cmdline_user_args():
@@ -3300,7 +3344,7 @@ func _prop_test() -> void:
 ## Sunny changes nothing; rain and snow lengthen braking and widen corners, in that order;
 ## the city gets wet or white and dries again; and the menu's choice reaches the game.
 func _weather_test() -> void:
-	select_car(4)
+	select_car(_car_named("Fiamma"))
 	traffic.density = 0.0
 	traffic.reset_around()
 	_check(Weather.STATES[0]["grip"] == 1.0 and Weather.STATES[0]["brake"] == 1.0 and Weather.STATES[0]["power"] == 1.0
@@ -3349,3 +3393,158 @@ func _weather_test() -> void:
 	_check(Weather.grip == 1.0, "it's still slippery after the snow")
 	car.respawn()
 	_log("weather checked")
+
+
+## Cars are earned: locked ones can't be picked, each opens when its rule is met and is shown
+## off, old results don't count, and Options can open the lot.
+func _garage_test() -> void:
+	var keep := SaveData.path
+	SaveData.path = "user://garage_test.cfg"
+	SaveData.reset()
+	var shut := func() -> Array:
+		return Array(CARS).filter(func(c: CarStats) -> bool: return not Garage.is_open(c)).map(func(c: CarStats) -> String: return c.display_name)
+	_check(shut.call() == ["Tantalus", "Blackcomb", "Galvani", "Fiamma", "Velox"], "wrong cars locked at the start: %s" % [shut.call()])
+	SaveData.record_place("old_race", 1)
+	SaveData.record_time("old_race", 60.0)
+	_check((shut.call() as Array).size() == 5, "results from before the garage opened a car")
+	var names := func(list: Array) -> Array: return list.map(func(c: CarStats) -> String: return c.display_name)
+	var all := Array(CARS)
+	_check(Garage.record("a", 0, all).is_empty() and Garage.record("a", 0, all).is_empty(), "the same race counted twice")
+	_check(Garage.record("b", 4, all).is_empty(), "fourth place counted")
+	_check(names.call(Garage.record("b", 3, all)) == ["Tantalus"], "two top threes didn't open the Tantalus")
+	Garage.record("c", 1, all)
+	_check(names.call(Garage.record("d", 1, all)) == ["Blackcomb"], "four top threes didn't open the Blackcomb")
+	_check(names.call(Garage.record("b", 1, all)) == ["Galvani"], "three wins didn't open the Galvani")
+	Garage.record("e", 2, all)
+	_check(names.call(Garage.record("f", 2, all)) == ["Fiamma"], "six top threes didn't open the Fiamma")
+	Garage.record("e", 1, all)
+	Garage.record("f", 1, all)
+	_check(names.call(Garage.record("g", 1, all)) == ["Velox"] and shut.call() == [], "six wins didn't open the Velox")
+	SaveData.reset()
+	# The menu, the Tab key and a saved choice all respect it.
+	SaveData.set_setting("car_name", "Velox")
+	_check(FrontEnd.saved_car(CARS) == 0, "the menu starts on a locked car")
+	get_tree().paused = false
+	menu.close()
+	select_car(_car_named("Metro Bus"))
+	var tab := InputEventAction.new()
+	tab.action = "next_car"
+	tab.pressed = true
+	_unhandled_input(tab)
+	_check(car.stats.display_name == "Cascade", "Tab went from the last open car to the %s" % car.stats.display_name)
+	SaveData.set_setting("unlock_all_cars", true)
+	_check(shut.call() == [], "Unlock all cars didn't")
+	SaveData.reset()
+	var first_race := (blitz.races[0] as Dictionary).duplicate()
+	first_race["index"] = 0
+	menu.open_results({"race": first_race, "success": true, "seconds": 60.0, "best": 60.0, "record": true, "new_cars": [CARS[_car_named("Galvani")]]})
+	await get_tree().process_frame
+	_check(menu._title.text.to_lower().begins_with("new car"), "a new car isn't shown off")
+	var go_on: Array = menu._panel.get_children().filter(func(n: Node) -> bool: return n is Button and not n.is_queued_for_deletion())
+	(go_on[0] as Button).pressed.emit()
+	await get_tree().process_frame
+	_check(menu._title.text.to_lower().begins_with("finished"), "the results didn't follow")
+	menu.close()
+	SaveData.reset()
+	SaveData.path = keep
+	select_car(0)
+	_log("garage checked")
+
+
+## Every car has its engine's loops, the gears behave, only two loops are heard at a time,
+## the music changes between menus and driving, and N skips.
+func _sound_test() -> void:
+	for c in CARS:
+		var d := EngineVoice.info(c.engine_sound)
+		_check((d["speeds"] as Array).size() == 5 and EngineVoice._info.has(c.engine_sound), "%s has no engine sound" % c.display_name)
+		_check(d.get("electric", false) == (c.gears == 1), "%s: one gear should mean electric" % c.display_name)
+		for i in 5:
+			for on: bool in [true, false]:
+				var w := EngineVoice.loop(c.engine_sound, i, on) as AudioStreamWAV
+				_check(w != null and w.loop_mode == AudioStreamWAV.LOOP_FORWARD and w.get_length() > 1.0, "%s loop %d doesn't loop" % [c.display_name, i])
+	for n: int in [1, 5, 8]:
+		var g := Gearbox.new()
+		var top := 0
+		var ups := 0
+		for f in 1200:
+			g.update(1.0 / 60.0, f / 1200.0, 1.0, n)
+			top = maxi(top, g.gear)
+			ups += 1 if g.went_up else 0
+			_check(g.revs <= 1.04, "revs past the red line")
+		_check(top == n - 1 and ups == n - 1, "%d gears: reached gear %d in %d shifts" % [n, top + 1, ups])
+		var hunting := 0
+		for f in 300:  # holding a steady speed
+			g.update(1.0 / 60.0, 0.5, 0.6, n)
+			if f > 120 and g.shifting > 0.0:
+				hunting += 1
+		_check(hunting == 0, "%d gears: keeps changing gear at a steady speed" % n)
+		for f in 1200:
+			g.update(1.0 / 60.0, 1.0 - f / 1200.0, 0.0, n)
+		_check(g.gear == 0, "%d gears: stopped in gear %d" % [n, g.gear + 1])
+	for i in CARS.size():
+		select_car(i)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var heard: int = (engine._on + engine._off).filter(func(p: AudioStreamPlayer) -> bool: return p.volume_db > -70.0).size()
+		_check(heard <= 4, "%s: %d engine loops at once" % [CARS[i].display_name, heard])
+		_check(engine._on.all(func(p: AudioStreamPlayer) -> bool: return p.playing), "%s: an engine loop stopped" % CARS[i].display_name)
+	select_car(0)
+	music.menus()
+	_check(music.current == Music.MENU, "no music in the menus")
+	music.drive()
+	var first := music.current
+	_check(first in Music.DRIVING, "no driving music")
+	music.drive()
+	_check(music.current == first, "the song changed though we were already driving")
+	var seen := {}
+	for i in Music.DRIVING.size():
+		var was := music.current
+		music.skip()
+		_check(music.current != was, "skipping played the same song again")
+		seen[music.current] = true
+		_check((music._players[music._use].stream as AudioStreamOggVorbis).loop, "%s doesn't loop" % music.current)
+	_log("sound checked")
+
+
+## Tool, not a check: records what each car sounds like (in real time: leave out --fixed-fps).
+## `--only=listen [--car=N] [--out=folder]`: idle, flat out through the gears, lift, slide.
+func _listen_test() -> void:
+	if not "--only=listen" in OS.get_cmdline_user_args():
+		return
+	var out := "/tmp/listen"
+	var only := -1
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--out="):
+			out = a.get_slice("=", 1)
+		elif a.begins_with("--car="):
+			only = int(a.get_slice("=", 1))
+	DirAccess.make_dir_recursive_absolute(out)
+	var rec := AudioEffectRecord.new()
+	AudioServer.add_bus_effect(0, rec)
+	Settings.set_volume("Music", 0.0)
+	var floor_ := _slab(Vector3(6000, 1, 6000), Vector3(0, 299.5, 0))
+	traffic.density = 0.0
+	traffic.reset_around()
+	for i in CARS.size():
+		if only >= 0 and i != only:
+			continue
+		select_car(i)
+		car._teleport(Vector3(0, 300, 0), 0.0)
+		await get_tree().create_timer(0.6).timeout
+		rec.set_recording_active(true)
+		await get_tree().create_timer(1.0).timeout
+		Input.action_press("accelerate")
+		await get_tree().create_timer(9.0).timeout
+		Input.action_release("accelerate")
+		await get_tree().create_timer(1.6).timeout
+		Input.action_press("steer_left")
+		Input.action_press("handbrake")
+		await get_tree().create_timer(1.4).timeout
+		Input.action_release("steer_left")
+		Input.action_release("handbrake")
+		rec.set_recording_active(false)
+		var wav := rec.get_recording()
+		wav.save_to_wav("%s/%s.wav" % [out, CARS[i].display_name.to_snake_case()])
+		print("  recorded %s" % CARS[i].display_name)
+	floor_.queue_free()
+	car.respawn()

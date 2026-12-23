@@ -34,9 +34,9 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 - [x] Each race mode is a list of missions; winning one unlocks the next. Best times saved.
 
 ### Cars
-- [x] Several cars with very different handling, from a compact to a city bus. *(7 so far)*
+- [x] Several cars with very different handling, from a compact to a city bus.
 - [x] Custom `.glb` car models: see `cars/models/README.md`.
-- [ ] 10 total: 5 to start with and 5 to unlock (for example, by finishing top 3 in two races).
+- [x] 10 total: 5 to start with and 5 to unlock. *(Milestone 8, see "Unlocking cars")*
 - [x] Roster so far, all with made-up names (models made by Dev, cleaned with
       `tools/clean_model.gd`): Cascade (sedan, the default), Cruiser (police pursuit car:
       flashers, and the horn button works the siren, like the original's cop car),
@@ -45,7 +45,9 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
       them to keep the order (bus < Cascade < Cruiser < Cypress < Tantalus < Fiamma < Velox).
       The Tantalus isn't one of the opponents' cars (`in_opponent_pool`): who you race decides
       how hard the races are, and that was settled before it arrived.
-- [ ] More to unlock later.
+- [x] Also: Kits (turbo hatchback, the most agile), Galvani (electric super sedan: the hardest
+      launch of all, but a lower top speed than the supercars) and Blackcomb (three-tonne
+      electric pickup). None is in the opponents' pool.
 - [x] Damage: smoke as it builds up, then the car is disabled. That fails a Blitz or Checkpoint
       race. In Circuit or Cruise, the car is restored after a short delay. *(Milestone 6)*
 
@@ -83,7 +85,7 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 - [x] Speed in MPH. Engine sound with gear changes, and a horn.
 - [x] Main menu, car select screen with car stats, race results screen. *(Menus pass,
       see "The menus" below)*
-- [ ] Radio-style music (original or royalty-free tracks).
+- [x] Radio-style music: four original tracks. *(Milestone 8, see "Sound and music")*
 
 ## Milestones
 
@@ -118,7 +120,7 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 5. **Checkpoint and Circuit races** ✅ Eight races through live traffic and eight closed
    lap courses against AI opponents, at three skill levels. See "Checkpoint races" and
    "Circuit races" below.
-   Traffic has its own cars (`cars/traffic/`: Kerrisdale, Lonsdale, Capilano) and the bus;
+   Traffic has its own cars (`cars/traffic/`: Kerrisdale, Lonsdale, Fraser, Capilano, taxis) and the bus;
    nothing you race is in it, so in a Checkpoint race you can tell who's who.
 6. **Damage and police** ✅ Cars dent, smoke and give out; patrol cars chase you for
    speeding and hit-and-runs. See "Damage" and "Police" below. (Pedestrians came with the
@@ -126,7 +128,8 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 7. **Weather and knock-over street props** ✅ Sunny, cloudy, rain and snow, each with its own
    grip; 16,600 lamp posts, boxes, bins, meters and signs to drive through. See "Weather" and
    "Street props" below.
-8. **Menus, the full car roster, sound and music.**
+8. **Full car roster, unlockable cars, sound and music** ✅ See "Unlocking cars" and "Sound and
+   music" below.
 9. **Cops & Robbers online.** Godot's high-level multiplayer API; host on one PC, friends join.
 
 ## How the map is made (Milestone 2)
@@ -262,6 +265,32 @@ someone else shouldn't).
   compile then and not during your first crash.
 - `--only=damage` drives every car into a wall at three speeds and checks the rules in each
   mode. `--screenshot=... --damage=0.8 --front` shows a dented car.
+
+## Unlocking cars (Milestone 8)
+
+Rules are in `garage.gd` `RULES`: Tantalus (top three in 2 races), Blackcomb (4), Fiamma (6),
+Galvani (win 3), Velox (win 6). What counts is the best result in each *different* race since
+this was added, kept in the save's `garage` section: a finished Blitz counts as a top three, a
+win means beating opponents. Older best times and places are kept but don't open cars. Options
+has "Unlock all cars". Opponents may drive cars you haven't earned.
+
+## Sound and music (Milestone 8)
+
+Nothing is sampled from a recording: `tools/make_sounds.py` and `tools/make_music.py` make it all.
+
+- **Engines:** `tools/sound/engine_synth.c` fires each cylinder in its real order into its own
+  pipe, then a bank's exhaust and a muffler. What makes a V8 rumble is its two banks firing
+  unevenly into separate exhausts (`split`); a flat-plane V8 fires evenly, so it howls. Each
+  engine has loops at five speeds, on and off the throttle, that all last a whole number of
+  engine cycles. `engine_audio.gd` plays all ten in step and fades between the nearest two.
+- **Electric cars** are motor tones over a growl, silent standing still, with one gear.
+- `gearbox.gd` is only for sound: revs rise and drop with the gears. It never touches physics.
+- Turbo whistle and dump valve, pops on lift-off and hard shifts, tyre squeal (a hiss in the wet
+  or snow) and wind are in `engine_audio.gd`. Opponents play one loop each, in 3D.
+- To check without ears: `--only=listen` (no `--fixed-fps`) records every car flat out through the
+  gears to `/tmp/listen`; look at the spectrograms for steps, clicks or missing harmonics.
+- **Music:** four tracks written as notes in `make_music.py`. One is for the menus; the others are
+  shuffled while driving, twice through each. `music.gd` fades and ducks them.
 
 ## Police (Milestone 6)
 
@@ -497,7 +526,8 @@ of landmarks (`menu_camera.gd`), which also previews the time of day you pick.
 
 **Giving way.** Before a car enters a junction it plans its curve (`_plan`) and waits if that
 crosses the curve of anyone already in there (`_way_crossed`). Turning left, it also waits for
-oncoming cars less than `give_way_time` seconds away. `--only=traffic --seed=N` tries other traffic.
+oncoming cars less than `give_way_time` seconds away. It also waits until there's room for it on
+the far side (`_exit_full`). `--only=traffic --seed=N` tries other traffic.
 
 ## How the handling works (Milestone 1)
 

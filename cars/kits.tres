@@ -1,0 +1,33 @@
+[gd_resource type="Resource" script_class="CarStats" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/car_stats.gd" id="1_stats"]
+[ext_resource type="PackedScene" path="res://cars/models/hatchback.glb" id="2_model"]
+
+[resource]
+script = ExtResource("1_stats")
+display_name = "Kits"
+description = "Cheeky little turbo hatchback. No match on the straights, but nothing darts through traffic like it."
+top_speed_mph = 126.0
+acceleration = 11.4
+brake_strength = 25.5
+reverse_speed_mph = 24.0
+steer_rate = 2.75
+grip = 7.1
+handbrake_grip = 0.7
+ball_radius = 0.6
+mass = 1240.0
+toughness = 0.8
+model = ExtResource("2_model")
+recolor_paint = false
+in_opponent_pool = false
+body_size = Vector3(1.73, 0.75, 3.84)
+cabin_size = Vector3(1.5, 0.6, 2.0)
+cabin_offset_z = 0.2
+ground_clearance = 0.12
+wheel_radius = 0.308
+wheel_width = 0.2
+wheelbase = 2.5
+body_color = Color(1, 0.4, 0, 1)
+camera_scale = 0.96
+engine_sound = "kits"
+gears = 6

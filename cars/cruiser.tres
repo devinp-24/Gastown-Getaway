@@ -30,5 +30,5 @@ body_color = Color(0.02, 0.02, 0.03, 1)
 emergency_lights = true
 door_text = "POLICE"
 camera_scale = 1.1
-engine_pitch = 0.8
+engine_sound = "cruiser"
 gears = 8

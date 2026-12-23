@@ -28,5 +28,5 @@ wheel_width = 0.32
 wheelbase = 6.5
 body_color = Color(0.87, 0.9, 0.86, 1)
 camera_scale = 2.3
-engine_pitch = 0.5
+engine_sound = "metro_bus"
 gears = 4

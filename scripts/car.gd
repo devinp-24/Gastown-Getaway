@@ -319,16 +319,6 @@ func top_speed() -> float:
 	return stats.top_speed_mph / MPH
 
 
-## 0..1 pretend engine revs, stepping through gears as speed rises.
-func engine_rpm() -> float:
-	var s := clampf(absf(speed) / top_speed(), 0.0, 1.0)
-	var g := float(stats.gears)
-	var gear := minf(floorf(s * g), g - 1.0)
-	var within := s * g - gear
-	var rpm := 0.25 + 0.75 * within * (0.85 if gear > 0.0 else 1.0)
-	return maxf(rpm, 0.2 + 0.35 * throttle_amount * (1.0 - s))
-
-
 func _physics_process(delta: float) -> void:
 	if stats == null:
 		return
@@ -878,7 +868,8 @@ func merge_body() -> void:
 ## The game's own fittings for a police car: red and blue lenses over the light bar (the
 ## highest part of the roof) and lettering on both front-to-rear door panels, just off the
 ## body's side surface. [[mesh, transform, material]], lenses first. Traffic uses it too.
-static func police_bits(inst: Node3D, text: String) -> Array:
+static func police_bits(inst: Node3D, stats: CarStats) -> Array:
+	var text := stats.door_text
 	var pts := PackedVector3Array()
 	var top := -INF
 	for mi in inst.find_children("*", "MeshInstance3D", true, false):
@@ -908,7 +899,7 @@ static func police_bits(inst: Node3D, text: String) -> Array:
 		return []
 	var out: Array = []
 	var half := maxf(bar.size.x * 0.5, 0.3)
-	for side: float in [-1.0, 1.0]:
+	for side: float in ([-1.0, 1.0] if stats.emergency_lights else []):
 		var b := BoxMesh.new()
 		b.size = Vector3(half * 0.92, 0.09, maxf(bar.size.z * 0.8, 0.18))
 		var mat := StandardMaterial3D.new()
@@ -925,9 +916,16 @@ static func police_bits(inst: Node3D, text: String) -> Array:
 	words.font = UiKit.BOLD
 	words.font_size = 32
 	words.depth = 0.0
-	words.pixel_size = 1.25 / UiKit.BOLD.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 32).x
+	words.pixel_size = minf(1.25, text.length() * 0.21) / UiKit.BOLD.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 32).x
 	for side: float in [-1.0, 1.0]:
 		out.append([words, Transform3D(Basis(UP, side * PI * 0.5), Vector3(side * (side_x + 0.012), top * 0.38, 0.1)), ink])
+	if stats.roof_sign != "":
+		var sign_words := words.duplicate() as TextMesh
+		sign_words.text = stats.roof_sign
+		sign_words.pixel_size = 0.3 / UiKit.BOLD.get_string_size(stats.roof_sign, HORIZONTAL_ALIGNMENT_LEFT, -1, 32).x
+		for side: float in [-1.0, 1.0]:
+			var tilt := Basis(UP, 0.0 if side > 0.0 else PI) * Basis(Vector3.RIGHT, -0.28)
+			out.append([sign_words, Transform3D(tilt, stats.roof_sign_at + Vector3(0, 0, side * stats.roof_sign_depth)), ink])
 	return out
 
 
@@ -937,7 +935,7 @@ static func _flash_colour(side: float) -> Color:
 
 func _fit_police_bits(inst: Node3D) -> void:
 	_flashers.clear()
-	var bits := police_bits(inst, stats.door_text)
+	var bits := police_bits(inst, stats)
 	for i in bits.size():
 		var bit: Array = bits[i]
 		var m := MeshInstance3D.new()

@@ -2,10 +2,10 @@ class_name Settings
 extends RefCounted
 ## Player settings from the Options screen, stored with SaveData and applied at startup.
 
-const BUSES := ["Engine", "Effects"]
+const BUSES := ["Music", "Engine", "Effects"]
 
 
-## Creates the Engine and Effects audio buses (once) and applies every saved setting.
+## Creates the Music, Engine and Effects audio buses (once) and applies every saved setting.
 static func apply_all() -> void:
 	for b in BUSES:
 		if AudioServer.get_bus_index(b) < 0:

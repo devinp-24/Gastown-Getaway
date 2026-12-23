@@ -33,6 +33,10 @@ Add `--gentle` for ordinary cars with nothing written on their sides: it takes o
 on the nose, tail and wheel hubs and the model name on the boot. Without it, detailed wheels
 lose their spokes and doors their handles. Look at the car afterwards either way.
 
+Whatever it misses (a model name, plate text, a company's name on the doors), take off with
+`--clear=x0,y0,z0,x1,y1,z1,size`: every piece smaller than `size` in that box, with x measured
+from the centreline. The game can add its own lettering: `door_text` and `roof_sign`.
+
 It keeps only the vehicle (Blender files often carry other models along), strips the
 suffixes Blender adds to names (`wheel_fl.Urus` becomes `wheel_fl`), and removes lettering
 and badges, since the game has no real brand names or logos: text turned into a mesh,

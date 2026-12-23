@@ -1,12 +1,13 @@
 extends Node
-## Little synthesised sound effects for races: countdown beeps, checkpoint chime, fanfare.
+## Sound effects: countdown beeps, checkpoint chime and fanfare (made here), crashes and
+## scrapes (sounds/, from tools/make_sounds.py).
 
 const RATE := 22050
 
 var _player: AudioStreamPlayer
 var _cache := {}
 var _bang: AudioStreamPlayer  # its own player, so a crash never cuts off a chime
-var _bangs: Array[AudioStreamWAV] = []
+var _bangs: Array[AudioStream] = []
 var _last_bang := 0
 var _clank: AudioStreamPlayer
 var _clanks: Array[AudioStreamWAV] = []
@@ -26,12 +27,12 @@ func _ready() -> void:
 	_bang.max_polyphony = 3
 	add_child(_bang)
 	_scrape = AudioStreamPlayer.new()
-	_scrape.stream = _grind()
+	_scrape.stream = load("res://sounds/scrape.wav")
 	_scrape.bus = "Effects"
 	_scrape.volume_db = -60.0
 	add_child(_scrape)
-	for i in 3:
-		_bangs.append(_make_bang(i))
+	for i in 6:
+		_bangs.append(load("res://sounds/crash_%d_%d.wav" % [i / 2, i % 2]))
 	_clank = AudioStreamPlayer.new()
 	_clank.bus = "Effects"
 	_clank.max_polyphony = 5
@@ -57,41 +58,10 @@ func crash(hit: float) -> void:
 	if now - _last_bang < 120:
 		return
 	_last_bang = now
-	_bang.stream = _bangs[0 if hit < 6.0 else (1 if hit < 14.0 else 2)]
+	_bang.stream = _bangs[(0 if hit < 6.0 else (1 if hit < 14.0 else 2)) * 2 + randi() % 2]
 	_bang.volume_db = lerpf(-16.0, 0.0, clampf(hit / 20.0, 0.0, 1.0))
 	_bang.pitch_scale = randf_range(0.9, 1.12)
 	_bang.play()
-
-
-## A thud, a burst of crunch and, for the bigger ones, ringing metal and falling glass.
-func _make_bang(size: int) -> AudioStreamWAV:
-	var length: float = [0.22, 0.5, 1.0][size]
-	var count := int(length * RATE)
-	var data := PackedByteArray()
-	data.resize(count * 2)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 77 + size
-	var low := 0.0
-	var tones: Array = []
-	for i in 5:
-		tones.append([rng.randf_range(310.0, 2300.0), rng.randf_range(9.0, 20.0)])
-	for i in count:
-		var t := float(i) / RATE
-		var noise := rng.randf_range(-1.0, 1.0)
-		low = lerpf(low, noise, 0.22)
-		var v := sin(TAU * (75.0 - 60.0 * minf(t, 0.4)) * t) * exp(-t * 16.0) * 0.8
-		v += low * exp(-t * [26.0, 13.0, 8.0][size]) * 1.3
-		if size > 0:
-			for n in tones:
-				v += sin(TAU * n[0] * t) * exp(-t * n[1]) * 0.09
-		if size == 2 and t > 0.08:
-			v += noise * exp(-(t - 0.08) * 5.0) * 0.16 * (1.0 if rng.randf() < 0.3 else 0.15)
-		data.encode_s16(i * 2, int(clampf(v * minf(1.0, t * 900.0), -1.0, 1.0) * 30000.0))
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = RATE
-	wav.data = data
-	return wav
 
 
 ## Menu ticks: moving between items, and choosing one.
@@ -208,27 +178,3 @@ func scrape(speed: float) -> void:
 	_scrape.volume_db = lerpf(_scrape.volume_db, linear_to_db(loud * 0.45 + 0.001), 0.35)
 	if loud <= 0.05 and _scrape.volume_db < -45.0:
 		_scrape.stop()
-
-
-## A second of grinding metal that loops.
-static func _grind() -> AudioStreamWAV:
-	var rate := 22050
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 5
-	var data := PackedByteArray()
-	data.resize(rate * 2)
-	var a := 0.0
-	var b := 0.0
-	for i in rate:
-		var x := rng.randf_range(-1.0, 1.0)
-		a = lerpf(a, x, 0.5)
-		b = lerpf(b, a, 0.12)
-		var v := (a - b) * (0.75 + 0.25 * sin(TAU * 31.0 * i / rate)) + sin(TAU * 1180.0 * i / rate) * 0.05
-		data.encode_s16(i * 2, int(clampf(v, -1.0, 1.0) * 26000.0))
-	var w := AudioStreamWAV.new()
-	w.format = AudioStreamWAV.FORMAT_16_BITS
-	w.mix_rate = rate
-	w.data = data
-	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	w.loop_end = rate
-	return w

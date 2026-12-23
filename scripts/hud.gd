@@ -10,10 +10,11 @@ Handbrake slide:  Space
 Horn (siren in the Cruiser):  H
 Reset car:  R
 Camera:  C
-Change car:  Tab or 1-7
+Change car:  Tab or 1-9, 0
 City map:  M
 Time of day:  T
 Weather (Cruise):  Y
+Next song:  N
 Show/hide help:  F1
 Pause:  Esc
 
@@ -93,6 +94,12 @@ func show_area(place: String) -> void:
 		_area_time = 3.5
 	elif _place != "" or _toast_time <= 0.0:
 		toast(place.to_upper(), 2.8)
+
+
+## The song that's just started, in the same out-of-the-way place.
+func show_track(song: String) -> void:
+	_area.text = "Now playing:  %s" % song
+	_area_time = 3.5
 
 
 ## Shows the controls overlay for a while (it fades out by itself).

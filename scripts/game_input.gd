@@ -19,6 +19,7 @@ func _ready() -> void:
 	_add("show_fps", [KEY_F3], [JOY_BUTTON_RIGHT_STICK], [])
 	_add("time_of_day", [KEY_T], [JOY_BUTTON_DPAD_UP], [])
 	_add("weather", [KEY_Y], [], [])
+	_add("next_track", [KEY_N], [], [])
 	_add("map", [KEY_M], [JOY_BUTTON_DPAD_DOWN], [])
 	_add("pause", [KEY_ESCAPE], [JOY_BUTTON_START], [])
 

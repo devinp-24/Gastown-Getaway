@@ -42,6 +42,22 @@ static func record_place(race_id: String, place: int) -> void:
 		cfg.save(path)
 
 
+## Everything in one part of the file (key -> value).
+static func section(name: String) -> Dictionary:
+	var cfg := _load()
+	var out := {}
+	if cfg.has_section(name):
+		for k in cfg.get_section_keys(name):
+			out[k] = cfg.get_value(name, k)
+	return out
+
+
+static func put(name: String, key: String, value: Variant) -> void:
+	var cfg := _load()
+	cfg.set_value(name, key, value)
+	cfg.save(path)
+
+
 static func _unlock_key(mode: String) -> String:
 	return "unlocked" if mode == "blitz" else "unlocked_" + mode
 

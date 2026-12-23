@@ -511,7 +511,10 @@ func _vehicles() -> void:
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(right)
 	right.add_child(UiKit.heading("Vehicle"))
-	var car_sel := MenuSelector.new(cars.map(func(s): return {"text": s.display_name}), car)
+	if not Garage.is_open(cars[car]):
+		car = 0
+	var car_sel := MenuSelector.new(cars.map(func(s): return {"locked": not Garage.is_open(s),
+			"text": s.display_name + ("" if Garage.is_open(s) else "   LOCKED")}), car)
 	car_sel.custom_minimum_size.x = 380
 	right.add_child(car_sel)
 	right.add_child(UiKit.heading("Colour"))
@@ -555,11 +558,15 @@ func _vehicles() -> void:
 	var show_car := func(i: int) -> void:
 		car = i
 		var s: CarStats = cars[i]
-		name_l.text = s.display_name
-		desc_l.text = s.description
+		var open := Garage.is_open(s)
+		name_l.text = s.display_name if open else "%s (locked)" % s.display_name
+		desc_l.text = s.description if open else Garage.needs(s)
 		var pi: int = _paint.get(s.display_name, 0)
 		paint_sel.set_items(paints_for.call(s), pi)
 		_showroom.show_car(s, PAINTS[pi][1])
+		_showroom.set_locked(not open)
+		paint_sel.modulate.a = 1.0 if open else 0.45
+		_set_next_enabled(open)
 		bars["Power"].set_value(s.acceleration / max_acc)
 		bars["Top Speed"].set_value(s.top_speed_mph / max_top)
 		bars["Handling"].set_value(0.5 * s.grip / max_grip + 0.5 * s.steer_rate / max_steer)
@@ -568,7 +575,8 @@ func _vehicles() -> void:
 	car_sel.changed.connect(show_car)
 	paint_sel.changed.connect(func(pi: int):
 		_paint[cars[car].display_name] = pi
-		_showroom.set_paint(PAINTS[pi][1]))
+		if Garage.is_open(cars[car]):
+			_showroom.set_paint(PAINTS[pi][1]))
 	# Wait a frame so the showroom's viewport exists.
 	(func(): show_car.call(car)).call_deferred()
 	_nav(_races, "Go Drive!", _go)
@@ -592,7 +600,7 @@ func _controls() -> void:
 	for a in [["accelerate", "Accelerate"], ["brake", "Brake / reverse"], ["steer_left", "Steer left"],
 			["steer_right", "Steer right"], ["handbrake", "Handbrake"], ["horn", "Horn / siren"],
 			["reset_car", "Reset car"], ["camera", "Change camera"], ["next_car", "Next car (Cruise)"],
-			["time_of_day", "Time of day"], ["map", "City map"], ["pause", "Pause"], ["toggle_help", "Help"],
+			["time_of_day", "Time of day"], ["weather", "Weather (Cruise)"], ["map", "City map"], ["pause", "Pause"], ["next_track", "Next song"], ["toggle_help", "Help"],
 			["show_fps", "Frame rate"]]:
 		var keys: Array[String] = []
 		var pads: Array[String] = []
@@ -603,9 +611,9 @@ func _controls() -> void:
 				pads.append(_pad_button(e.button_index))
 			elif e is InputEventJoypadMotion:
 				pads.append(_pad_axis(e.axis, e.axis_value))
-		grid.add_child(UiKit.label(a[1], 24, UiKit.WHITE, UiKit.SEMI))
-		grid.add_child(UiKit.label(" / ".join(keys), 24))
-		grid.add_child(UiKit.label(" / ".join(pads), 24))
+		grid.add_child(UiKit.label(a[1], 20, UiKit.WHITE, UiKit.SEMI))
+		grid.add_child(UiKit.label(" / ".join(keys), 20))
+		grid.add_child(UiKit.label(" / ".join(pads), 20))
 	_nav(back)
 
 
@@ -622,7 +630,7 @@ func _options() -> void:
 	card.add_child(box)
 	box.add_child(UiKit.heading("Sound"))
 	var first: Control = null
-	for b in [["Master", "Master volume"], ["Engine", "Engine"], ["Effects", "Effects"]]:
+	for b in [["Master", "Master volume"], ["Music", "Music"], ["Engine", "Engine"], ["Effects", "Effects"]]:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 24)
 		var l := UiKit.label(b[1], 24, UiKit.WHITE, UiKit.SEMI)
@@ -652,12 +660,22 @@ func _options() -> void:
 	full.text = "Fullscreen"
 	full.button_pressed = Settings.fullscreen()
 	full.toggled.connect(func(on: bool): Settings.set_fullscreen(on))
-	box.add_child(full)
+	var display := HBoxContainer.new()
+	display.add_theme_constant_override("separation", 40)
+	box.add_child(display)
+	display.add_child(full)
 	var vs := CheckButton.new()
-	vs.text = "VSync (smoother, no tearing)"
+	vs.text = "VSync (no tearing)"
 	vs.button_pressed = Settings.vsync()
 	vs.toggled.connect(func(on: bool): Settings.set_vsync(on))
-	box.add_child(vs)
+	display.add_child(vs)
+	box.add_child(_gap(6))
+	box.add_child(UiKit.heading("Cars"))
+	var every := CheckButton.new()
+	every.text = "Unlock all cars"
+	every.button_pressed = Garage.unlock_all()
+	every.toggled.connect(func(on: bool): SaveData.set_setting("unlock_all_cars", on))
+	box.add_child(every)
 	_first_focus = first
 	_nav(back)
 
@@ -905,6 +923,8 @@ static func _pad_axis(axis: int, dir: float) -> String:
 # --- Choices ---------------------------------------------------------------------
 
 func _go() -> void:
+	if not Garage.is_open(cars[car]):
+		return
 	_save_choices()
 	go.emit({"mode": mode, "race": _race_index(), "laps": laps,
 			"opponents": OPPONENTS[opponents], "level": level, "start": start, "time": time, "weather": weather, "car": car,
@@ -920,7 +940,7 @@ static func saved_car(list: Array) -> int:
 	if last == "":
 		last = ["Cascade", "Cruiser", "Cypress", "Fiamma", "Velox", "Metro Bus"][clampi(int(SaveData.setting("car", 0)), 0, 5)]
 	for i in list.size():
-		if list[i].display_name == last:
+		if list[i].display_name == last and Garage.is_open(list[i]):
 			return i
 	return 0
 

@@ -1,0 +1,33 @@
+[gd_resource type="Resource" script_class="CarStats" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/car_stats.gd" id="1_stats"]
+[ext_resource type="PackedScene" path="res://cars/models/electric_sedan.glb" id="2_model"]
+
+[resource]
+script = ExtResource("1_stats")
+display_name = "Galvani"
+description = "All-electric super sedan. Nothing leaves the line faster, not even the Velox, but it runs out of breath long before the supercars do."
+top_speed_mph = 164.0
+acceleration = 24.5
+brake_strength = 28.5
+reverse_speed_mph = 24.0
+steer_rate = 2.4
+grip = 7.1
+handbrake_grip = 0.85
+ball_radius = 0.62
+mass = 2300.0
+toughness = 1.05
+model = ExtResource("2_model")
+recolor_paint = false
+in_opponent_pool = false
+body_size = Vector3(1.97, 0.75, 4.96)
+cabin_size = Vector3(0, 0, 0)
+cabin_offset_z = 0.0
+ground_clearance = 0.13
+wheel_radius = 0.359
+wheel_width = 0.28
+wheelbase = 2.9
+body_color = Color(0.93, 0.94, 0.95, 1)
+camera_scale = 1.06
+engine_sound = "galvani"
+gears = 1

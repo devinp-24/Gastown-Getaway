@@ -3,7 +3,9 @@
 A free-roam arcade city racer set in Vancouver, inspired by **Midtown Madness** (1999).
 Built with Godot 4.8, runs on macOS (Intel and Apple Silicon) and Windows.
 
-**Status:** Milestone 7 is done: race in sun, cloud, rain or snow, and drive straight through
+**Status:** Milestone 8 is done: ten cars, five of them earned by racing; engines that each sound
+like what they are, from the police car's V8 rumble to the hum of the electrics; and an original
+soundtrack. Before that: race in sun, cloud, rain or snow, and drive straight through
 lamp posts, newspaper boxes, mailboxes, bins, hydrants, parking meters and signs. Before
 that: damage, and police who come after you for speeding, hit-and-runs and running into them
 (lose them, wreck them, or pull over); eight Checkpoint races through live traffic and eight
@@ -12,9 +14,8 @@ Legendary their cars do their real top speeds); traffic and buses that keep
 to their lanes, stop at Vancouver's real traffic lights and stop signs, honk, and go flying
 when you hit them; pedestrians who leap out of your way; Blitz races through real downtown
 Vancouver (built from OpenStreetMap); the menus, with a rotating car in the showroom; and
-seven cars: sedan, police car, SUV, sports sedan, supercar, hypercar and city bus, plus
-sedans that only appear in traffic, so racers stand out. Next up: more traffic (a taxi, a
-hatchback), then unlockable cars, music and better sound. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
+ten cars, from a hatchback and an electric pickup to a hypercar and a city bus, plus taxis and
+sedans that only appear in traffic, so racers stand out. Next up: Cops & Robbers online. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
 
 ![Gastown Getaway: Science World](docs/screenshot.png)
 ![Gastown Getaway: downtown from above](docs/aerial.png)
@@ -58,10 +59,11 @@ the windows, shopfronts, street lamps and Granville's neon light up.
 | Horn (siren in the police car) | H | Left stick click |
 | Reset car upright | R | Y |
 | Change camera | C | Back / View |
-| Change car | Tab or 1-7 | Right bumper |
+| Change car | Tab or 1-9, 0 | Right bumper |
 | City map (click a place to go there) | M | D-pad down |
 | Time of day | T | D-pad up |
 | Weather (Cruise only) | Y | |
+| Next song | N | |
 | Show / hide help | F1 | |
 | Frame rate counter | F3 | Right stick click |
 | Menu: pause, Blitz races, quit | Esc | Start / Menu |
@@ -95,6 +97,8 @@ docs/DESIGN.md   Midtown Madness feature checklist and roadmap
 map/             generated Vancouver city (see map/README.md)
 textures/        building facade textures + night window maps (tools/make_textures.py)
 fonts/           Permanent Marker and Barlow Condensed (open licences, see fonts/README.md)
+music/           soundtrack (tools/make_music.py)
+sounds/          engines, tyres, crashes (tools/make_sounds.py)
 tools/           OpenStreetMap to Godot map importer and texture generator (Python),
                  and clean_model.gd (prepares a car .glb: see cars/models/README.md)
 scenes/          main.tscn (the game), car.tscn
@@ -127,10 +131,14 @@ scripts/
   settings.gd      volumes, fullscreen, VSync
   menu.gd          in-game pause menu and race results
   save_data.gd     best times, unlocks, settings and last menu choices
-  sfx.gd           synthesised race sounds
+  sfx.gd           race sounds, crashes and scrapes
+  garage.gd        which cars are unlocked, and how to earn the rest
+  gearbox.gd       pretend gears, for how a car sounds
+  engine_voice.gd  finds each engine's recordings
+  music.gd         menu and driving music
   chase_camera.gd  near, far and hood cameras
   hud.gd           speedometer, damage bar, minimap, police warning, help
-  engine_audio.gd  synthesised engine, horn and police siren
+  engine_audio.gd  your car's engine, turbo, tyres, wind, horn and siren
   game_input.gd    keyboard and gamepad bindings
 ```
 

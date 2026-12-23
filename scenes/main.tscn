@@ -56,5 +56,5 @@ script = ExtResource("4_cam")
 [node name="HUD" type="CanvasLayer" parent="."]
 script = ExtResource("5_hud")
 
-[node name="EngineAudio" type="AudioStreamPlayer" parent="."]
+[node name="EngineAudio" type="Node" parent="."]
 script = ExtResource("6_engine")

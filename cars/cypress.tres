@@ -28,5 +28,5 @@ wheel_width = 0.28
 wheelbase = 2.8
 body_color = Color(1, 0.52, 0, 1)
 camera_scale = 1.15
-engine_pitch = 0.85
+engine_sound = "cypress"
 gears = 8

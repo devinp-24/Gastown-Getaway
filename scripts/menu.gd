@@ -80,6 +80,11 @@ func open_pause(in_race: bool) -> void:
 
 ## After a race. info: {race, success, seconds, best, record, unlocked_next}
 func open_results(info: Dictionary) -> void:
+	var won: Array = info.get("new_cars", [])
+	if not won.is_empty():
+		info["new_cars"] = won.slice(1)
+		_new_car(won[0], open_results.bind(info))
+		return
 	var r: Dictionary = info["race"]
 	if info.has("standings"):
 		_versus_results(info)
@@ -106,6 +111,21 @@ func open_results(info: Dictionary) -> void:
 	_button("Free roam", func(): leave_race_pressed.emit())
 	_button("Main menu", func(): main_menu_pressed.emit())
 	_show()
+
+
+## You've earned a car: shown off on the turntable before the results.
+func _new_car(stats: CarStats, then: Callable) -> void:
+	_clear("NEW CAR!")
+	var room := Showroom.new()
+	room.accent = UiKit.GREEN
+	room.custom_minimum_size = Vector2(490, 270)
+	room.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_panel.add_child(room)
+	_note(stats.display_name, 34, UiKit.YELLOW)
+	_note(stats.description, 17)
+	_button("Continue", then)
+	_show()
+	room.show_car.call_deferred(stats)
 
 
 ## After a Checkpoint or Circuit race. info also has: place, standings (Versus.standings()).

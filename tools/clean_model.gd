@@ -17,9 +17,15 @@ extends SceneTree
 ## round badges in the middle of the nose and tail, the model name on the boot lid and the
 ## emblems on the wheel hubs. (Without it, detailed wheels lose their spokes, and doors
 ## their handles.)
+##
+## --clear=x0,y0,z0,x1,y1,z1,size (repeatable, x as distance from the centreline) also takes
+## every piece smaller than `size` centred in that box: a plate's text, a company's name.
 
 const NODE_KEYS := ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr", "body"]
 const MATERIAL_KEYS := ["lights_front", "lights_rear", "paint", "glass", "trim"]
+
+
+var _clear: Array = []  # [box, size limit] from --clear
 
 
 func _init() -> void:
@@ -54,6 +60,10 @@ func _init() -> void:
 						mat.resource_name = key
 	var removed := 0
 	var gentle := "--gentle" in args
+	for a in args:
+		if a.begins_with("--clear="):
+			var n := Array(a.get_slice("=", 1).split_floats(","))
+			_clear.append([AABB(Vector3(n[0], n[1], n[2]), Vector3(n[3] - n[0], n[4] - n[1], n[5] - n[2])), float(n[6])])
 	for n in root.find_children("*", "MeshInstance3D", true, false):
 		removed += _remove_badges(n as MeshInstance3D, String(n.name) == "body", gentle)
 	print("removed %d lettering and badge triangles" % removed)
@@ -105,6 +115,13 @@ func _remove_badges(mi: MeshInstance3D, is_body: bool, gentle: bool) -> int:
 		_find_badges(pieces, mat_names, aabb, is_body, drop)
 	else:
 		_find_lettering(pieces, mat_names, aabb, is_body, thin, drop)
+	if is_body:
+		for i in pieces.size():
+			var c: Vector3 = pieces[i][2]
+			var sz: Vector3 = pieces[i][3]
+			for spot: Array in _clear:
+				if maxf(sz.x, maxf(sz.y, sz.z)) < spot[1] and (spot[0] as AABB).has_point(Vector3(absf(c.x), c.y, c.z)):
+					drop[i] = true
 	return _without(mi, mesh, surfaces, pieces, drop)
 
 
@@ -115,6 +132,8 @@ func _find_badges(pieces: Array, mat_names: Array[String], aabb: AABB, is_body: 
 		var c: Vector3 = pieces[i][2]
 		var sz: Vector3 = pieces[i][3]
 		var size := maxf(sz.x, maxf(sz.y, sz.z))
+		if not is_body and mat_names[pieces[i][0]].begins_with("paint") and size < 0.04 and Vector2(c.y, c.z).length() < 0.02:
+			drop[i] = true
 		if not mat_names[pieces[i][0]].begins_with("trim"):
 			continue
 		if not is_body:

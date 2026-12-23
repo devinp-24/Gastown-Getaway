@@ -69,6 +69,8 @@ var _lost := 0.0
 var _boxed := 0.0  # time spent held up
 var _bold := 0.0  # while > 0: held up long enough, squeeze past on the sidewalk
 var _voice: AudioStreamPlayer3D
+var _voice_speeds: Array = []
+var _gearbox := Gearbox.new()
 
 
 ## Drives a car that already exists (tests: an AI in your seat).
@@ -85,7 +87,8 @@ func setup(stats: CarStats, paint: Color) -> void:
 	car.set_stats(stats)
 	car.merge_body()
 	_voice = AudioStreamPlayer3D.new()
-	_voice.stream = _engine_loop()
+	_voice.stream = EngineVoice.loop(stats.engine_sound, 2, true)
+	_voice_speeds = EngineVoice.info(stats.engine_sound)["speeds"]
 	_voice.bus = "Engine"
 	_voice.unit_size = 7.0
 	_voice.max_distance = 110.0
@@ -393,31 +396,10 @@ func rescue() -> void:
 	_want_offset = 0.0
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _voice == null or car == null or car.stats == null:
 		return
 	_voice.global_position = car.model.global_position
-	_voice.pitch_scale = clampf((0.45 + 1.5 * car.engine_rpm()) * car.stats.engine_pitch, 0.2, 3.0)
-
-
-static var _loop: AudioStreamWAV
-
-
-## A seamless second of engine note, shared by every racer and pitched by its revs.
-static func _engine_loop() -> AudioStreamWAV:
-	if _loop:
-		return _loop
-	var rate := 22050
-	var data := PackedByteArray()
-	data.resize(rate * 2)
-	for i in rate:
-		var p := TAU * 62.0 * i / rate
-		var v := sin(p) + 0.6 * sin(2.0 * p + 0.4) + 0.35 * sin(3.0 * p) + 0.22 * sin(5.0 * p) + 0.3 * sin(0.5 * p)
-		data.encode_s16(i * 2, int(clampf(v * 0.28, -1.0, 1.0) * 30000.0))
-	_loop = AudioStreamWAV.new()
-	_loop.format = AudioStreamWAV.FORMAT_16_BITS
-	_loop.mix_rate = rate
-	_loop.data = data
-	_loop.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	_loop.loop_end = rate
-	return _loop
+	_gearbox.update(delta, clampf(absf(car.speed) / car.top_speed(), 0.0, 1.0), car.throttle_amount, car.stats.gears)
+	_voice.pitch_scale = clampf(maxf(_voice_speeds[0], _gearbox.revs * float(_voice_speeds[-1])) / float(_voice_speeds[2]), 0.2, 3.5)
+	_voice.volume_db = -7.0 + 5.0 * car.throttle_amount * (0.0 if _gearbox.shifting > 0.0 else 1.0)

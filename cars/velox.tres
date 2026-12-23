@@ -28,5 +28,5 @@ wheel_width = 0.32
 wheelbase = 2.71
 body_color = Color(0, 0.34, 0.92, 1)
 camera_scale = 1.05
-engine_pitch = 0.9
+engine_sound = "velox"
 gears = 7
