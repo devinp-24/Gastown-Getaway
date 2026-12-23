@@ -9,6 +9,8 @@ signal checkpoint_passed(index: int, total: int)
 
 ## How close (horizontally) you must pass to a checkpoint, in metres.
 const GATE_RADIUS := 14.0
+## Races longer than this (metres) are easier on your car.
+const TOUGH_AFTER := 3500.0
 const GATE_HALF_SPAN := 9.0
 const GATE_HEIGHT := 7.0
 
@@ -26,7 +28,11 @@ var next_index := 0
 ## Time of day picked in the menus (-1 = the race's own).
 var time_choice := -1
 var _gates: Array[Node3D] = []
+## The police (scripts/police.gd), if there are any.
+var police: Police
 var _over := false
+## The race ended because your car did.
+var wrecked_out := false
 var _run := 0  # bumps on every start/stop so stale countdowns give up
 var _mat_next: StandardMaterial3D
 var _mat_later: StandardMaterial3D
@@ -69,6 +75,7 @@ func start(i: int) -> void:
 	stop()
 	_run += 1
 	_over = false
+	wrecked_out = false
 	var run := _run
 	race = races[i].duplicate(true)
 	race["index"] = i
@@ -80,6 +87,13 @@ func start(i: int) -> void:
 	time_left = float(race.get("time_limit", 0.0))
 	elapsed = 0.0
 	_line_up()
+	if police:
+		police.clear()
+	car.repair()
+	car.restore_after = restore_time()
+	# A bump or two a minute shouldn't end a ten-minute race, so your car lasts longer in
+	# the longer ones.
+	car.armour = long_race()
 	car.controls_enabled = false
 	hud.set_race(race)
 	_update_gates()
@@ -119,10 +133,16 @@ func stop() -> void:
 	_run += 1
 	running = false
 	race = {}
+	if police:
+		police.clear()
 	for g in _gates:
 		g.queue_free()
 	_gates.clear()
 	if car:
+		if car.wrecked:
+			car.repair()
+		car.restore_after = 4.0
+		car.armour = 1.0
 		car.controls_enabled = true
 	if hud:
 		hud.set_race({})
@@ -131,6 +151,23 @@ func stop() -> void:
 func restart() -> void:
 	if in_race():
 		start(int(race["index"]))
+
+
+## Seconds until a wrecked car runs again (0: never, wrecking it loses the race).
+func restore_time() -> float:
+	return 0.0
+
+
+## How much of each knock counts, by the length of the race.
+func long_race() -> float:
+	return clampf(TOUGH_AFTER / maxf(float(race.get("route_m", 0.0)), 1.0), 0.4, 1.0) if restore_time() <= 0.0 else 1.0
+
+
+## Your car has had it.
+func wreck() -> void:
+	if running and restore_time() <= 0.0:
+		wrecked_out = true
+		_end(false)
 
 
 func _physics_process(delta: float) -> void:
@@ -173,7 +210,7 @@ func _end(success: bool) -> void:
 		hud.toast("FINISHED!", 2.0)
 	else:
 		sfx.fail()
-		hud.toast("TIME'S UP", 2.0)
+		hud.toast("WRECKED!" if wrecked_out else "TIME'S UP", 2.0)
 	_push_hud()
 	finished.emit(race, success, elapsed)
 

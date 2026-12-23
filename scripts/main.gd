@@ -19,6 +19,8 @@ extends Node3D
 ##     --siren            ...with the police car's lights on
 ##     --traffic[=N]      ...with traffic and pedestrians (density N, default 1)
 ##     --perf             ...and print average render stats (draw calls, triangles) over 30 frames
+##     --damage=X         ...with the car knocked about (1 = wrecked)
+##     --chase=N          ...with N police cars after you
 ##     --menu=NAME        ...with a menu open: title, main, races, vehicles, controls,
 ##                        options, records (the front end), or pause
 
@@ -33,6 +35,7 @@ const CARS: Array[CarStats] = [
 ]
 const MPH := 2.23694
 
+var _warm := false
 var car_index := 0
 var time_of_day: Node
 var city_map: CanvasLayer
@@ -45,6 +48,7 @@ var front_end: CanvasLayer
 var menu_cam: Camera3D
 var traffic: Traffic
 var people: Pedestrians
+var police: Police
 
 @onready var city: Node3D = $City
 @onready var car: Node3D = $Car
@@ -110,9 +114,26 @@ func _ready() -> void:
 	lights.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(lights)
 	car.teleported.connect(traffic.on_player_teleported)
+	police = Police.new()
+	police.name = "Police"
+	police.player = car
+	police.traffic = traffic
+	police.hud = hud
+	police.camera = cam
+	police.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(police)
+	traffic.on_patrol_hit = police.on_patrol_hit
+	traffic.on_crash = police.on_crash
+	police.chase_started.connect(_on_chase_started)
+	police.chase_ended.connect(_on_chase_ended)
+	hud.police = police
 
 	sfx = preload("res://scripts/sfx.gd").new()
 	add_child(sfx)
+	sfx.car = car
+	car.crashed.connect(sfx.crash)
+	car.crashed.connect(cam.shake)
+	car.broke_down.connect(_on_wrecked)
 	blitz = preload("res://scripts/blitz.gd").new()
 	blitz.name = "Blitz"
 	blitz.car = car
@@ -137,6 +158,10 @@ func _ready() -> void:
 		v.process_mode = Node.PROCESS_MODE_PAUSABLE
 		add_child(v)
 		v.finished.connect(_on_race_finished)
+	for m: Blitz in [blitz, versus, circuit]:
+		m.police = police
+		m.finished.connect(func(_r, _ok, _t): police.stand_down())
+	police.rivals = func() -> Array: return versus.racers
 	cam.cull_mask &= ~Barriers.MAP_LAYER
 	menu = preload("res://scripts/menu.gd").new()
 	menu.races = blitz.races
@@ -223,8 +248,11 @@ func _start_race(i: int) -> void:
 func _on_race_finished(race: Dictionary, success: bool, seconds: float) -> void:
 	var mode := race_mode()
 	var info := {"race": race, "success": success, "seconds": seconds, "record": false,
-			"best": SaveData.best_time(race["id"]), "unlocked_next": false, "races": mode.races}
-	if mode is Versus:
+			"best": SaveData.best_time(race["id"]), "unlocked_next": false, "races": mode.races,
+			"wrecked": mode.wrecked_out}
+	if mode is Versus and mode.wrecked_out:
+		info["place"] = 0
+	elif mode is Versus:
 		info["place"] = (mode as Versus).player_place
 		SaveData.record_place(race["id"], info["place"])
 	if mode == circuit:
@@ -248,6 +276,26 @@ func _on_race_finished(race: Dictionary, success: bool, seconds: float) -> void:
 	menu.open_results(info)
 
 
+## Your car has had enough: that's the race, or a few seconds' wait for it to be fixed.
+func _on_wrecked() -> void:
+	sfx.crash(25.0)
+	var mode := race_mode()
+	if mode.running and mode.restore_time() <= 0.0:
+		mode.wreck()
+	else:
+		hud.toast("WRECKED!", car.restore_after)
+
+
+func _on_chase_started(why: String) -> void:
+	hud.toast(why, 1.8)
+
+
+func _on_chase_ended(how: String) -> void:
+	match how:
+		"lost": hud.toast("YOU LOST THEM!", 2.0)
+		"stopped": hud.toast("LET OFF WITH A WARNING", 2.2)
+
+
 func _on_time_changed(preset: String, night: float) -> void:
 	hud.toast(preset)
 	if traffic:
@@ -259,6 +307,7 @@ func _on_time_changed(preset: String, night: float) -> void:
 ## the open, facing it with a clear view; see compute_views in tools/build_city.py), or
 ## failing that the nearest road.
 func _travel_to(pos: Vector3, view := {}) -> void:
+	police.clear()
 	if not view.is_empty():
 		var spot := Vector3(view["pos"][0], float(view.get("deck", 0.0)), view["pos"][1])
 		var heading := float(view["heading"])
@@ -291,6 +340,7 @@ func select_car(i: int) -> void:
 	car_index = i
 	car.paint_override = front_end.paint_for(CARS[i]) if front_end else Color(0, 0, 0, 0)
 	car.swap_stats(CARS[i])
+	police.on_car_changed()
 	car.set_headlights(time_of_day.PRESETS[time_of_day.index]["night"] > 0.3)
 	hud.toast(CARS[i].display_name)
 
@@ -333,6 +383,7 @@ func _on_go(setup: Dictionary) -> void:
 	time_of_day.apply(int(setup["time"]))
 	traffic.density = float(setup.get("traffic", 1.0))
 	people.density = float(setup.get("pedestrians", 1.0))
+	police.set_density(float(setup.get("police", 0.0)))
 	get_tree().paused = false
 	if setup["mode"] == "blitz":
 		var r: Dictionary = blitz.races[int(setup["race"])]
@@ -359,6 +410,9 @@ func _on_go(setup: Dictionary) -> void:
 	cam.snap()
 	traffic.reset_around()
 	people.reset_around()
+	if not _warm:
+		_warm = true
+		CarDamage.warm_up(car.model)
 	hud.show_help(12.0)
 
 
@@ -399,6 +453,7 @@ func _log(label: String) -> void:
 
 
 func _autotest() -> void:
+	police.set_density(0.0)
 	traffic.density = 0.0  # tests that need traffic turn it on themselves
 	traffic.reset_around()
 	people.density = 0.0
@@ -407,12 +462,13 @@ func _autotest() -> void:
 	# --only=bridges (etc.) runs one check, for quick iteration.
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--only="):
-			var fn := "_%s_test" % a.get_slice("=", 1).trim_suffix("s")
-			if not has_method(fn):
-				push_error("no check called " + fn)
-				get_tree().quit(1)
-				return
-			await call(fn)
+			for which in a.get_slice("=", 1).split(","):  # one, or several in a row
+				var fn := "_%s_test" % which.trim_suffix("s")
+				if not has_method(fn):
+					push_error("no check called " + fn)
+					get_tree().quit(1)
+					return
+				await call(fn)
 			print("AUTOTEST ", "PASSED" if _ok else "FAILED")
 			get_tree().quit(0 if _ok else 1)
 			return
@@ -497,6 +553,9 @@ func _autotest() -> void:
 
 	await _race_test()
 	await _checkpoint_test()
+	await _collision_test()
+	await _damage_test()
+	await _police_test()
 
 	await _bounce_test()
 	await _bridge_test()
@@ -801,6 +860,10 @@ func _traffic_test() -> void:
 	# Park the player out of the way, beside the road.
 	_travel_to(Vector3.ZERO, spot)
 	car.controls_enabled = false
+	t._rng.seed = 2026  # the same traffic whatever ran before
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--seed="):  # other traffic
+			t._rng.seed = int(a.get_slice("=", 1))
 	t.density = 1.0
 	t.reset_around()
 	await get_tree().physics_frame
@@ -823,6 +886,8 @@ func _traffic_test() -> void:
 					var b: Traffic.TrafficCar = t.cars[j]
 					if not a.knocked and not b.knocked and a.pos.distance_to(b.pos) < 2.5:
 						overlaps += 1
+						if overlaps < 4:
+							print("    overlap at %s: %s and %s" % [a.pos, [a.kind, a.speed, a.turning, a.wait, a.claim, a.edge, a.lane, a.s, a.pos], [b.kind, b.speed, b.turning, b.wait, b.claim, b.edge, b.lane, b.s, b.pos]])
 	# Drawing: every car in view is drawn, and cars behind the camera aren't.
 	await get_tree().process_frame
 	var in_view := 0
@@ -921,6 +986,7 @@ func _pedestrian_test() -> void:
 	for lm in city._data["landmarks"]:
 		if lm["key"] == "steam_clock":
 			spot = lm["view"]
+	people._rng.seed = 2026  # the same crowd whatever ran before
 	_travel_to(Vector3.ZERO, spot)
 	people.density = 1.0
 	people.reset_around()
@@ -2078,7 +2144,7 @@ func _course_check(ri: int) -> void:
 			var way := d.rotated(Vector3.UP, -deg_to_rad(angle) * side)
 			tries += 1
 			car._teleport(car._surface_below(ring[i] + Vector3.UP * 2.0), atan2(-way.x, -way.z))
-			car.ball.linear_velocity = way * 50.0
+			car.ball.linear_velocity = way * (85.0 if tries % 2 == 0 else 50.0)
 			for f in 45:
 				await get_tree().physics_frame
 			var p: Vector3 = car.ball.global_position
@@ -2208,12 +2274,19 @@ func _run_versus(ri: int, mode: Versus = versus) -> void:
 		if a.begins_with("--bot="):  # drive as well as this: top speed in m/s
 			bot.top_cap = float(a.get_slice("=", 1))
 			bot.skill = 0.35
+		elif a.begins_with("--police=") and mode == versus:  # with the police about (1 to 3)
+			police.set_density(FrontEnd.DENSITIES[int(a.get_slice("=", 1))][1])
 	bot.set_line({"points": _points_of(bot), "gates": Array(bot.gates)})
 	var limit := float(mode.race["route_m"]) / 7.0 + 60.0
 	var t := 0.0
 	var peak := 0.0
 	var places := {}
-	while t < limit and mode._finishers() < 6:
+	# The autopilot's car can't be wrecked here, but count what a normal one would have had.
+	var beating := [0.0]
+	var on_crash := func(hit: float) -> void: beating[0] += minf(maxf(hit - car.scratch, 0.0) * car.damage_rate / car.stats.toughness, car.worst_knock)
+	car.crashed.connect(on_crash)
+	car.armour = 0.0
+	while t < limit and mode._finishers() + _wrecks(mode) < 6:
 		await get_tree().physics_frame
 		t += 1.0 / Engine.physics_ticks_per_second
 		if mode.running:
@@ -2236,8 +2309,13 @@ func _run_versus(ri: int, mode: Versus = versus) -> void:
 		r["name"], mode._finishers() - (1 if mode.player_finished else 0), Menu.clock(fastest), Menu.clock(slowest),
 		float(mode.race["route_m"]) / maxf(fastest, 1.0) * MPH, peak * MPH, Versus.ordinal(mode.player_place), Menu.clock(mode.elapsed),
 		places.keys(), backups, rescues, bot.backups, bot.rescues])
+	car.crashed.disconnect(on_crash)
+	car.armour = 1.0
+	print("    damage: opponents %s, you would have had %.2f%s" % [mode.racers.map(func(x): return snappedf(x.car.damage, 0.01)), beating[0],
+			"; %d chases" % police.chases if police.chases > 0 else ""])
+	_check(_wrecks(mode) <= 2, "%s: %d opponents wrecked themselves" % [r["name"], _wrecks(mode)])
 	for x in mode.racers:
-		_check(x.finished, "%s: %s never finished (stopped at checkpoint %d, %s)" % [r["name"], x.racer_name, x.next_index, x.position_now()])
+		_check(x.finished or x.car.wrecked, "%s: %s never finished (stopped at checkpoint %d, %s)" % [r["name"], x.racer_name, x.next_index, x.position_now()])
 	_check(mode.player_finished, "%s: the autopilot never finished" % r["name"])
 	_check(rescues <= 5, "%s: opponents had to be put back on the road %d times" % [r["name"], rescues])
 	if mode.player_finished:
@@ -2251,12 +2329,362 @@ func _run_versus(ri: int, mode: Versus = versus) -> void:
 	people.reset_around()
 	_end_autopilot(bot)
 	mode.stop()
+	police.set_density(0.0)
 	_check(traffic.racers.is_empty() and mode.racers.is_empty() and car.controls_enabled, "leaving the race left opponents behind")
 	traffic.density = 0.0
 	traffic.reset_around()
 	_resume()
 	await get_tree().create_timer(2.5).timeout
 	_resume()
+
+
+func _wrecks(mode: Versus) -> int:
+	var n := 0
+	for x in mode.racers:
+		if x.car.wrecked and not x.finished:
+			n += 1
+	return n
+
+
+## A wall near the car: [spot 14 m back from it, heading straight at it].
+func _find_wall() -> Array:
+	var space := get_world_3d().direct_space_state
+	for k in 40:
+		var from: Vector3 = car.ball.global_position + Vector3(0, 0.3, 0)
+		var way := Vector3(sin(k * TAU / 40.0), 0, cos(k * TAU / 40.0))
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + way * 60.0, 1))
+		if hit.is_empty() or absf(hit.normal.y) > 0.1 or (hit.normal as Vector3).dot(way) > -0.4:
+			continue
+		var n: Vector3 = hit.normal
+		var back: Vector3 = hit.position + n * 14.0
+		if _clear_box(back + Vector3.UP * 0.6, Vector3(2.5, 1.0, 2.5)) and space.intersect_ray(
+				PhysicsRayQueryParameters3D.create(back + n * 2.0, hit.position + n * 0.3, 1 | 4)).is_empty():
+			return [back, atan2(n.x, n.z)]
+	return []
+
+
+## Damage: crashes hurt by how hard they are, scrapes don't, tougher cars take more, a
+## wreck smokes and costs you a Blitz or Checkpoint race but only time elsewhere.
+func _damage_test() -> void:
+	SaveData.path = "user://autotest_damage.cfg"
+	SaveData.reset()
+	var took := {}
+	for i in CARS.size():
+		select_car(i)
+		car.respawn()
+		await get_tree().create_timer(0.3).timeout
+		var wall := _find_wall()
+		_check(not wall.is_empty(), "no wall to drive into near the start")
+		if wall.is_empty():
+			return
+		for mph: float in [15.0, 35.0, 60.0]:
+			car.repair()
+			car._teleport(car._surface_below(wall[0] + Vector3.UP), wall[1])
+			await get_tree().physics_frame
+			car.ball.linear_velocity = car.forward() * mph / MPH
+			car._last_vel = car.ball.linear_velocity
+			for f in 100:
+				await get_tree().physics_frame
+			took[[i, mph]] = car.damage
+			while car._looks._task >= 0:  # tests run faster than the dents are worked out
+				await get_tree().process_frame
+		print("  %s into a wall: %.2f at 15 mph, %.2f at 35, %.2f at 60; %d dents" % [CARS[i].display_name,
+				took[[i, 15.0]], took[[i, 35.0]], took[[i, 60.0]], car._looks.dents])
+		_check(took[[i, 15.0]] < 0.08 and took[[i, 35.0]] > took[[i, 15.0]] and took[[i, 60.0]] > took[[i, 35.0]], "damage doesn't grow with speed")
+		_check(car._looks.dents > 0, "no dents after a 60 mph crash")
+		_check(took[[i, 60.0]] < 0.6, "one crash nearly wrecks the %s" % CARS[i].display_name)
+	_check(took[[5, 60.0]] < took[[3, 60.0]], "the bus isn't tougher than the sports car")
+	select_car(0)
+	# Along a wall at a shallow angle: noise, not harm.
+	car.respawn()
+	await get_tree().create_timer(0.3).timeout
+	var wall := _find_wall()
+	car._teleport(car._surface_below(wall[0] + Vector3(sin(wall[1]), 0, cos(wall[1])) * -11.4 + Vector3.UP), wall[1] + 1.35)
+	await get_tree().physics_frame
+	car.ball.linear_velocity = car.forward() * 18.0
+	car._last_vel = car.ball.linear_velocity
+	for f in 40:
+		await get_tree().physics_frame
+	print("  a scrape along the wall: %.2f" % car.damage)
+	_check(car.damage < 0.1, "scraping along a wall does too much damage (%.2f)" % car.damage)
+	# Cruise: broken down for a few seconds, then as new.
+	car.respawn()
+	await get_tree().create_timer(0.3).timeout
+	car.take_damage(0.6)
+	_check(car._looks._level == 1 and car._looks._smoke.emitting, "no smoke at 60% damage")
+	car.take_damage(0.2)
+	_check(car._looks._level == 2, "smoke didn't get worse")
+	car.take_damage(0.5)
+	_check(car.wrecked and car._looks._level == 3, "full damage did not wreck the car")
+	await _hold("accelerate", 1.5)
+	_check(absf(car.speed) < 1.0, "a wrecked car still drives")
+	await get_tree().create_timer(3.0).timeout
+	_check(not car.wrecked and car.damage == 0.0 and not car._looks._smoke.emitting, "the car wasn't fixed after a few seconds in Cruise")
+	await _hold("accelerate", 1.0)
+	_check(car.speed > 3.0, "the car doesn't drive after being fixed")
+	# Blitz, Checkpoint: that's the race. Circuit: carry on.
+	for mode: Blitz in [blitz, versus, circuit]:
+		mode.start(0)
+		if mode is Versus:
+			_check(mode.racers.size() > 0, "no opponents")
+		_check(car.damage == 0.0, "a race started with a damaged car")
+		await get_tree().create_timer(4.2).timeout
+		if mode == versus:
+			versus.racers[0].car.take_damage(1.0)
+			_check(versus.standings()[-1]["name"] == versus.racers[0].racer_name and versus.standings()[-1]["out"], "a wrecked opponent isn't last")
+		car.take_damage(1.0)
+		await get_tree().create_timer(0.2).timeout
+		if mode == circuit:
+			_check(mode.running, "wrecking the car ended a circuit race")
+			circuit.racers[0].car.take_damage(1.0)
+			await get_tree().create_timer(4.5).timeout
+			_check(not car.wrecked and not circuit.racers[0].car.wrecked, "cars weren't fixed in a circuit race")
+		else:
+			_check(not mode.running and mode.wrecked_out, "wrecking the car didn't end the %s race" % mode.mode_id())
+			await get_tree().create_timer(2.6).timeout
+			_check(menu.is_open() and menu._title.text.to_upper() == "WRECKED!", "no results after a wreck (%s)" % menu._title.text)
+			_check(SaveData.best_place(mode.races[0]["id"]) == 0 and SaveData.unlocked(mode.mode_id()) == 1, "a wreck counted as a result")
+			_resume()
+		mode.stop()
+		_check(not car.wrecked and car.controls_enabled, "still wrecked after leaving the race")
+	SaveData.reset()
+	SaveData.path = "user://progress.cfg"
+	time_of_day.apply(0)
+	_log("damage checked")
+
+
+## Police: patrols by setting, chases for speeding and for hitting things, being let off,
+## getting away, backup, and none of it in a police car.
+func _police_test() -> void:
+	select_car(0)
+	car.respawn()
+	traffic.density = 0.45
+	police.set_density(1.0)
+	traffic.reset_around()
+	var ended := []
+	var started := []
+	var on_end := func(how: String): ended.append(how)
+	var on_start := func(why: String): started.append(why)
+	police.chase_ended.connect(on_end)
+	police.chase_started.connect(on_start)
+	await get_tree().create_timer(1.0).timeout
+	_check(traffic.patrol_count() == 2, "expected 2 patrols, got %d" % traffic.patrol_count())
+	await get_tree().create_timer(1.0).timeout
+	_check(not police.chasing, "a chase began while parked")
+
+	# Tear past one.
+	var ran := await _speed_past()
+	_check(ran and police.chasing and police._chasers() == 1, "speeding past a patrol didn't start a chase")
+	if not police.chasing:
+		police.set_density(0.0)
+		traffic.density = 0.0
+		traffic.reset_around()
+		police.chase_ended.disconnect(on_end)
+		police.chase_started.disconnect(on_start)
+		return
+	var c: Cop = police.active[0]
+	_check(c.car.siren_on and c._siren.playing, "no siren")
+	await get_tree().process_frame
+	_check(hud._chase_box.visible, "no sign of the chase on screen")
+	# Pull over: it comes alongside, doesn't batter us, and lets us off.
+	var t := 0.0
+	Input.action_press("brake")
+	while car.speed > 0.6 and t < 5.0:
+		await get_tree().physics_frame
+		t += 1.0 / 60.0
+	Input.action_release("brake")
+	var hurt: float = car.damage  # one ram on the way down is their job; after that it isn't
+	t = 0.0
+	while ended.is_empty() and t < 40.0:
+		await get_tree().physics_frame
+		t += 1.0 / 60.0
+	print("  pulled over: %s after %.0f s, %.2f damage, police car %.0f m away" % [ended, t, car.damage, c.position_now().distance_to(car.ball.global_position)])
+	_check(ended == ["stopped"], "stopping didn't end the chase")
+	_check(car.damage - hurt < 0.05 and car.damage < 0.25, "police battered a car that had pulled over (%.2f, %.2f after)" % [car.damage, car.damage - hurt])
+	_check(not c.car.siren_on, "siren still on after the chase")
+	await get_tree().create_timer(2.0).timeout
+	_check(not police.chasing, "the chase began again straight away")
+
+	# Hit a patrol car: it becomes a real one and comes after us.
+	police.clear()
+	police._calm = 0.0
+	traffic.reset_around()
+	await get_tree().create_timer(0.6).timeout
+	var patrol: Traffic.TrafficCar = null
+	for go in 60:
+		patrol = _a_patrol()
+		if patrol:
+			break
+		if go % 12 == 11:
+			traffic.reset_around()
+		await get_tree().create_timer(0.5).timeout
+	_check(patrol != null, "no patrol to hit")
+	if patrol:
+		var f := patrol.fwd
+		car.repair()
+		car._teleport(car._surface_below(patrol.pos - f * 8.0 + Vector3.UP * 1.5), atan2(-f.x, -f.z))
+		car.ball.linear_velocity = f * (patrol.speed + 10.5)  # (not fast enough to be booked for speeding first)
+		car._last_vel = car.ball.linear_velocity
+		await get_tree().create_timer(1.6).timeout
+		_check(police.chasing and "POLICE" in String(started[-1]), "hitting a police car didn't start a chase: %s, chasing %s, you %s at %.0f, patrol %s at %.1f, active %d" % [started, police.chasing, car.ball.global_position, car.speed, patrol.pos, patrol.speed, police.active.size()])
+		_check(car.damage > 0.0 and police.active.size() > 0 and police.active[0].car.damage > 0.0, "nobody was hurt hitting a police car")
+		# Get right away.
+		ended.clear()
+		car.respawn()
+		var far: Dictionary = city.road_point_near(car.ball.global_position + Vector3(-900, 0, 900), 0.0)
+		car._teleport(car._surface_below(far["pos"] + Vector3.UP * 30.0), far["heading"])
+		await get_tree().create_timer(police.lose_after + 1.5).timeout
+		_check(ended == ["lost"], "getting away didn't end the chase (%s)" % [ended])
+		await get_tree().create_timer(8.0).timeout
+		_check(police.active.is_empty(), "police cars left lying about after a chase: %s" % [police.active.map(func(x): return [x.state, x.state_time, x.position_now().distance_to(car.ball.global_position), police.chasing, started])])
+
+	# A wrecked police car is out of it, and backup turns up.
+	police.clear()
+	police._calm = 0.0
+	car.respawn()
+	traffic.reset_around()
+	await _speed_past()
+	if police.chasing:
+		police.active[0].car.take_damage(1.0)
+		_check(police._chasers() == 0, "a wrecked police car is still chasing")
+		police._send_backup()
+		_check(police._chasers() == 1 and police.active[-1].position_now().distance_to(car.ball.global_position) > 80.0, "no backup, or it appeared on top of us")
+		# And being wrecked ourselves ends it.
+		ended.clear()
+		car.take_damage(1.0)
+		await get_tree().create_timer(0.3).timeout
+		_check(ended == ["wrecked"], "being wrecked didn't end the chase")
+
+	# None in a police car, on a circuit, or when they're turned off.
+	select_car(1)
+	traffic.reset_around()
+	_check(traffic.patrols == 0 and not police.on_duty(), "police after a police car")
+	select_car(0)
+	_check(traffic.patrols == 2, "police didn't come back with a normal car")
+	circuit.start(0)
+	_check(traffic.patrols == 0 and police.active.is_empty(), "police on a circuit")
+	circuit.stop()
+	_check(traffic.patrols == 2, "police didn't come back after a circuit")
+	police.set_density(0.0)
+	traffic.density = 0.0
+	traffic.reset_around()
+	_check(traffic.cars.is_empty() and traffic.cops.is_empty(), "police still about when turned off")
+	police.chase_ended.disconnect(on_end)
+	police.chase_started.disconnect(on_start)
+	car.respawn()
+	_log("police checked")
+
+
+func _a_patrol() -> Traffic.TrafficCar:
+	var best: Traffic.TrafficCar = null
+	for c: Traffic.TrafficCar in traffic.cars:
+		# (Jumping further than 200 m would send all the traffic home.)
+		if c.kind == Traffic.POLICE and not c.knocked and not c.turning and c.span.y - c.s > 30.0 and c.s > 14.0 \
+				and c.pos.distance_to(traffic._area_centre) < 180.0:
+			if best == null or c.span.y - c.s > best.span.y - best.s:
+				best = c
+	return best
+
+
+## Drives past a patrol car at 75 mph. True if that started a chase.
+func _speed_past() -> bool:
+	for go in 24:
+		var patrol := _a_patrol()
+		if go % 3 == 2:
+			traffic.reset_around()  # both of them are in awkward spots: send for two more
+			await get_tree().create_timer(0.5).timeout
+			patrol = _a_patrol()
+		if patrol == null:
+			await get_tree().create_timer(1.5).timeout
+			continue
+		var f := patrol.fwd
+		var r := Vector3(-f.z, 0.0, f.x)
+		car._teleport(car._surface_below(patrol.pos - f * 14.0 - r * 3.4 + Vector3.UP * 1.5), atan2(-f.x, -f.z))
+		car.ball.linear_velocity = f * 33.0
+		car._last_vel = car.ball.linear_velocity
+		Input.action_press("accelerate")
+		for k in 60:
+			await get_tree().physics_frame
+			if police.chasing:
+				break
+		Input.action_release("accelerate")
+		if police.chasing:
+			return true
+		await get_tree().create_timer(0.5).timeout
+	return false
+
+
+## Not part of the full run: an AI in your seat drives race routes with the police after
+## it, to see how a chase goes. --level=1..3 police setting, --bot=N top speed (m/s),
+## --race=N route.
+func _chase_test() -> void:
+	var level := 2
+	var race := 0
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--level="):
+			level = int(a.get_slice("=", 1))
+		elif a.begins_with("--race="):
+			race = int(a.get_slice("=", 1))
+		elif a.begins_with("--car="):
+			select_car(int(a.get_slice("=", 1)))
+	versus.opponents = 1
+	versus.start(race)
+	await get_tree().create_timer(4.2).timeout
+	versus.racers[0].car.take_damage(5.0)
+	traffic.density = 1.0
+	traffic.reset_around()
+	police.set_density(FrontEnd.DENSITIES[level][1])
+	var bot := _autopilot(0)
+	bot.top_cap = 30.0
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--bot="):
+			bot.top_cap = float(a.get_slice("=", 1))
+	bot.set_line({"points": _points_of(bot), "gates": Array(bot.gates)})
+	var log_end := func(how: String): print("    %.0f s: chase over (%s)" % [versus.elapsed, how])
+	var log_start := func(why: String): print("    %.0f s: %s" % [versus.elapsed, why])
+	police.chase_ended.connect(log_end)
+	police.chase_started.connect(log_start)
+	await get_tree().physics_frame
+	var spot := police._hidden_spot()
+	police._enlist(spot[0], spot[1], Vector3.ZERO)
+	police._start_chase("CHASE!")
+	var t := 0.0
+	var chased := 0.0
+	var close := 0.0
+	var most := 0
+	var hits := 0
+	var hurt := 0.0
+	var seen_hits := {}
+	var cost := 0.0
+	var worst := 0.0
+	while versus.running and t < 240.0:
+		await get_tree().physics_frame
+		t += 1.0 / 60.0
+		if police.chasing:
+			chased += 1.0 / 60.0
+		var ms := Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
+		cost += ms
+		worst = maxf(worst, ms)
+		most = maxi(most, police._chasers())
+		var near := INF
+		for c in police.active:
+			near = minf(near, c.position_now().distance_to(car.ball.global_position))
+			if c.hits > int(seen_hits.get(c, 0)):
+				hits += 1
+			seen_hits[c] = c.hits
+		if near < 30.0:
+			close += 1.0 / 60.0
+		if int(t * 60.0) % 300 == 0:
+			print("      %3.0f s  you %3.0f mph, damage %.2f | %s" % [t, car.speed * MPH, car.damage, ", ".join(police.active.map(
+					func(c: Cop): return "%s %.0f m %.0f mph%s dmg %.2f res %d back %d" % [["idle", "chase", "leave"][c.state], c.position_now().distance_to(car.ball.global_position),
+					c.car.speed * MPH, " sees" if c.sees else "", c.car.damage, c.rescues, c.backups]))])
+	print("  %s: %s after %.0f s; chased %.0f s, police within 30 m for %.0f s, up to %d cars, %d hits, damage %.2f, %d chases, %d relocations" % [
+		versus.race["name"], "WRECKED" if versus.wrecked_out else ("finished" if versus.player_finished else "still going"), t, chased, close, most, hits,
+		car.damage, police.chases, police.relocations])
+	print("    physics %.2f ms a tick on average, %.1f at worst" % [cost / maxf(t * 60.0, 1.0), worst])
+	_end_autopilot(bot)
+	_resume()
+	versus.stop()
 
 
 func _points_of(bot: Racer) -> Array:
@@ -2356,6 +2784,35 @@ func _screenshot(path: String) -> void:
 			cam.look_at(Vector3(v[3], v[4], v[5]), Vector3.UP)
 			cam.fov = 60.0
 			await get_tree().create_timer(0.3).timeout
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--damage="):  # knocked about this much (0..1)
+			for wait in 200:  # let it roll to a stop
+				await get_tree().physics_frame
+				if absf(car.speed) < 0.2:
+					break
+			if "--front" in OS.get_cmdline_user_args():  # seen from its front corner
+				cam.set_physics_process(false)
+				cam.global_position = car.model.global_position + car.forward() * 4.4 + car.right() * 2.6 + Vector3.UP * 1.9
+				cam.look_at(car.model.global_position + Vector3.UP * 0.7, Vector3.UP)
+			var want := float(a.get_slice("=", 1))
+			var knocks := [Vector3(0.3, 0, 1), Vector3(-1, 0, 0.5), Vector3(-0.2, 0, -1), Vector3(1, 0, 0.1), Vector3(-0.4, 0, 1)]
+			for i in roundi(want * 5.0):
+				car._looks.strike(car.model.global_basis * (knocks[i % 5] as Vector3).normalized(), 17.0)
+				for wait in 60:
+					await get_tree().physics_frame
+					if car._looks._task < 0 and wait > 20:
+						break
+			car.restore_after = 60.0
+			car.take_damage(want)
+			await get_tree().create_timer(2.0).timeout
+		elif a.begins_with("--chase="):  # this many police cars right behind
+			police.set_density(1.4)
+			var f: Vector3 = car.forward()
+			var r: Vector3 = car.right()
+			for i in int(a.get_slice("=", 1)):
+				police._enlist(car.model.global_position - f * (-9.0 + 7.5 * i) + r * [2.4, -2.6, 1.6, -1.0][i], car.heading, Vector3.ZERO)
+			police._start_chase("SPEEDING!")
+			await get_tree().create_timer(0.7).timeout
 	if "--aerial" in OS.get_cmdline_user_args():
 		cam.set_physics_process(false)
 		var c: Vector3 = car.model.global_position
@@ -2436,3 +2893,171 @@ func _screenshot(path: String) -> void:
 	get_viewport().get_texture().get_image().save_png(path)
 	print("saved ", path)
 	get_tree().quit()
+
+
+# --- Collisions and pace ----------------------------------------------------------------
+
+## How crashes feel, measured on an empty floor high above the city: scrapes cost a little,
+## head-ons stop you without a bounce, a nudge from behind doesn't spin you, a swipe at
+## someone's back corner spins them.
+func _collision_test() -> void:
+	select_car(0)
+	var floor_ := _slab(Vector3(1600, 1, 1600), Vector3(0, 299.5, 0))
+	var wall := _slab(Vector3(1400, 9, 0.6), Vector3(0, 304, 0))
+	var kept := {}
+	var turned := {}
+	for deg: float in [5.0, 10.0, 20.0, 30.0, 45.0, 90.0]:
+		var a := deg_to_rad(deg)
+		var way := Vector3(cos(a), 0, -sin(a))
+		var gap := 0.3 + 1.2 + 2.6 * sin(a)
+		car._teleport(Vector3(-300.0, 300.0, gap), atan2(-way.x, -way.z))
+		await get_tree().physics_frame
+		car.ball.linear_velocity = way * 27.0
+		Input.action_press("accelerate")
+		var back := 0.0
+		var one := 0.0
+		var half := 0.0
+		var off := 0.0
+		for f in 90:
+			await get_tree().physics_frame
+			var v: Vector3 = car.ball.linear_velocity
+			if f > 2:
+				back = maxf(back, v.z)
+			if f == 29:
+				half = v.length()
+			if f == 59:
+				one = v.length()
+			off = maxf(off, car.ball.global_position.z)
+		Input.action_release("accelerate")
+		kept[deg] = half
+		print("  wall at %2.0f deg, 60 mph: %2.0f mph after half a second, %2.0f after one; away from it at up to %.0f mph; %.1f m off it" % [
+			deg, half * MPH, one * MPH, back * MPH, car.ball.global_position.z - 0.3])
+		_check(car.ball.global_position.z > 0.5, "went through a wall")
+	for off: float in [0.0, 0.6, 1.0, 1.4]:
+		for faster: float in [5.0, 10.0]:
+			versus.opponents = 1
+			versus.start(0)
+			versus._run += 1
+			await get_tree().physics_frame
+			var foe: Node3D = versus.racers[0].car
+			foe.driver = null
+			foe.controls_enabled = true
+			car.controls_enabled = true
+			car._teleport(Vector3(-200, 300, 100), -PI * 0.5)
+			foe._teleport(Vector3(-206.0, 300, 100 + off), -PI * 0.5)
+			await get_tree().physics_frame
+			car.ball.linear_velocity = Vector3(27, 0, 0)
+			foe.ball.linear_velocity = Vector3(27 + faster, 0, 0)
+			var h0: float = car.heading
+			Input.action_press("accelerate")
+			var turn := 0.0
+			var side := 0.0
+			for f in 90:
+				await get_tree().physics_frame
+				turn = maxf(turn, absf(angle_difference(h0, car.heading)))
+				side = maxf(side, absf(car.ball.global_position.z - 100.0))
+			Input.action_release("accelerate")
+			turned[[off, faster]] = rad_to_deg(turn)
+			print("  hit from behind, %2.0f mph faster, %.1f m off centre: turned %2.0f deg, %.1f m sideways" % [faster * MPH, off, rad_to_deg(turn), side])
+			versus.stop()
+	for into: float in [3.0, 6.0]:
+		versus.opponents = 1
+		versus.start(0)
+		versus._run += 1
+		await get_tree().physics_frame
+		var foe: Node3D = versus.racers[0].car
+		foe.driver = null
+		foe.controls_enabled = true
+		car.controls_enabled = true
+		foe._teleport(Vector3(-200, 300, 100), -PI * 0.5)
+		var turn_in := asin(into / 29.0)
+		car._teleport(Vector3(-203.4, 300, 102.9), -PI * 0.5 + turn_in)
+		await get_tree().physics_frame
+		foe.ball.linear_velocity = Vector3(27, 0, 0)
+		car.ball.linear_velocity = car.forward() * 29.0
+		var h0: float = foe.heading
+		var turn := 0.0
+		for f in 90:
+			await get_tree().physics_frame
+			turn = maxf(turn, absf(angle_difference(h0, foe.heading)))
+		print("  you swipe a rival's back corner at %2.0f mph: it turns %2.0f deg" % [into * MPH, rad_to_deg(turn)])
+		versus.stop()
+		_check(kept[5.0] > 21.0 and kept[20.0] > 11.0, "a scrape still stops the car")
+		_check(kept[90.0] < 6.0, "a head-on doesn't stop the car")
+	wall.queue_free()
+	floor_.queue_free()
+	car.respawn()
+
+
+func _slab(size: Vector3, at: Vector3) -> StaticBody3D:
+	var b := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var s := BoxShape3D.new()
+	s.size = size
+	cs.shape = s
+	b.add_child(cs)
+	add_child(b)
+	b.global_position = at
+	return b
+
+
+## Not in the full run: one race, to tune the opponents by. --race=N --level=N --car=N,
+## --checkpoint for a Checkpoint race, and to try numbers out: --slip= --late= --top=
+## --behind= --ahead=.
+func _pace_test() -> void:
+	var mode: Versus = circuit
+	var ri := 0
+	var seat := 3
+	circuit.level = 2
+	versus.level = 2
+	for a in OS.get_cmdline_user_args():
+		if a == "--checkpoint":
+			mode = versus
+	for a in OS.get_cmdline_user_args():
+		var v := a.get_slice("=", 1)
+		match a.get_slice("=", 0):
+			"--race": ri = int(v)
+			"--level": mode.level = int(v)
+			"--car": seat = int(v)
+			"--slip", "--late", "--top", "--behind", "--ahead", "--even": mode.tweak[a.get_slice("=", 0).trim_prefix("--")] = float(v)
+	select_car(seat)
+	mode.opponents = 5
+	mode.start(ri)
+	if mode == versus:
+		traffic.density = 1.0
+		traffic.reset_around()
+	await get_tree().create_timer(4.1).timeout
+	var bot := _autopilot(1)
+	# --you=N: how good a driver is in your seat (its cornering slip; about 3.6 is good).
+	bot.top_cap = 200.0 if mode == circuit else 50.0
+	bot.slip = 3.0
+	bot.late = 0.65
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--you="):
+			bot.slip = float(a.get_slice("=", 1))
+	bot.set_line({"points": _points_of(bot), "gates": Array(bot.gates)})
+	car.armour = 0.0
+	var walls := {}
+	var peak := {}
+	for x in mode.racers:
+		walls[x] = 0.0
+		peak[x] = 0.0
+	var t := 0.0
+	var limit := float(mode.race["route_m"]) / 8.0 + 60.0
+	while t < limit and mode._finishers() + _wrecks(mode) < 6:
+		await get_tree().physics_frame
+		t += 1.0 / 60.0
+		for x in mode.racers:
+			if x.car.scraping > 3.0 and not x.finished:
+				walls[x] += 1.0 / 60.0
+			peak[x] = maxf(peak[x], x.car.speed)
+		if get_tree().paused:
+			_resume()
+	print("PACE %s %s %s (you: %s %s, %s): %s" % [mode.race["name"], Versus.SKILLS[mode.level]["name"], mode.tweak, Versus.ordinal(mode.player_place), car.stats.display_name,
+			Menu.clock(mode.elapsed) if mode.player_finished else "not done", ", ".join(mode.racers.map(func(x: Racer) -> String:
+				return "%s %s %.0f mph wall %.1fs dmg %.2f%s" % [x.car.stats.display_name, Menu.clock(x.finish_time) if x.finished else "DNF", peak[x] * MPH,
+						walls[x], x.car.damage, " stuck %d/%d" % [x.backups, x.rescues] if x.backups + x.rescues > 0 else ""]))])
+	mode.tweak = {}
+	_end_autopilot(bot)
+	_resume()
+	mode.stop()

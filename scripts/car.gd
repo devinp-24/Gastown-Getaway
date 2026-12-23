@@ -18,6 +18,11 @@ extends Node3D
 signal stats_changed(stats: CarStats)
 ## Emitted after the car is moved instantly (spawn, reset), so the camera can follow.
 signal teleported
+## A knock: `hit` is the speed lost in it (m/s).
+signal crashed(hit: float)
+## Out of action, and running again.
+signal broke_down
+signal repaired
 
 const MPH := 2.23694
 const UP := Vector3.UP
@@ -62,6 +67,8 @@ var _spawn := Transform3D.IDENTITY
 var siren_on := false
 var _flashers: Array = []  # [material, light, phase offset]
 var _flash_t := 0.0
+## Whether its flashers light up the street around it (real lights cost: one car at a time).
+var flash_street := true
 ## Optional: func(pos: Vector3, heading: float) -> {pos, heading} giving the
 ## nearest point on a road. Set by the city so resets land you on a street.
 var road_finder: Callable
@@ -80,9 +87,47 @@ var driver: Node = null
 var in_throttle := 0.0
 var in_brake := 0.0
 ## How fast (radians a second) steering turns the car when it's stuck against a wall.
-@export var wedged_turn := 1.3
+@export var wedged_turn := 1.8
 var _touching := 0.0  # > 0: the nose or tail is against a wall
 var in_steer := 0.0
+
+@export_group("Contact")
+## Walls. Speed lost along a wall for every m/s that was headed into it, and the steady
+## drag (m/s²) while you lean on one.
+@export var scrape := 0.6
+@export var rub := 3.0
+## How briskly a wall turns the car to run along it, and the fastest (rad/s).
+@export var wall_turn := 4.0
+@export var wall_turn_most := 2.2
+## Hit a wall squarer than this (degrees) and it stops you instead.
+@export var glance := 45.0
+## Other cars. How fast a knock's spin dies, and how much faster if you steer against it.
+@export var spin_dies := 5.0
+@export var spin_catch := 9.0
+## Extra grip (1 = double) for a moment after someone runs into you.
+@export var steady_grip := 0.7
+@export_group("Damage")
+## Speed lost in one knock (m/s) that leaves no more than a scratch.
+@export var scratch := 4.0
+## Damage for every m/s lost beyond that (1 = wrecked), for a car of toughness 1.
+@export var damage_rate := 0.009
+## The most one knock can do.
+@export var worst_knock := 0.3
+@export_group("")
+## 0 = showroom, 1 = wrecked.
+var damage := 0.0
+## Out of action: no engine, rolling to a stop in a cloud of smoke.
+var wrecked := false
+## Seconds after breaking down until it's running again (0 = never: the race is over).
+var restore_after := 4.0
+## How much of every knock gets through: opponents, police and long races take less.
+var armour := 1.0
+var _restore := 0.0
+var _last_vel := Vector3.ZERO
+## > 0: running along a wall, at this speed (m/s).
+var scraping := 0.0
+var _steady := 0.0  # > 0: someone just hit us
+var _looks: CarDamage
 var in_handbrake := false
 var _yaw_kick := 0.0  # spin left over from being knocked (rad/s)
 
@@ -100,6 +145,10 @@ func _ready() -> void:
 		ball.contact_monitor = true
 		ball.max_contacts_reported = 4
 		ball.body_entered.connect(_on_ball_hit)
+		_looks = CarDamage.new()
+		_looks.name = "Damage"
+		_looks.car = self
+		model.add_child(_looks)
 	if display_only:
 		ball.freeze = true
 		ball.collision_layer = 0
@@ -117,6 +166,7 @@ func spawn(at: Transform3D, new_stats: CarStats) -> void:
 func set_stats(new_stats: CarStats) -> void:
 	stats = new_stats
 	siren_on = false
+	repair()
 	var sphere := SphereShape3D.new()
 	sphere.radius = stats.ball_radius - minf(ride_gap, stats.ball_radius * 0.3)
 	_shape.shape = sphere
@@ -175,12 +225,57 @@ func _teleport(ground_pos: Vector3, yaw: float) -> void:
 	ball.angular_velocity = Vector3.ZERO
 	ball.global_position = ground_pos + UP * (stats.ball_radius + 0.05)
 	speed = 0.0
+	_last_vel = Vector3.ZERO
+	_steady = 0.0
+	scraping = 0.0
 	_steer = 0.0
 	_yaw_kick = 0.0
 	model.global_transform = Transform3D(Basis(UP, heading), ground_pos)
 	ball.reset_physics_interpolation()
 	model.reset_physics_interpolation()
 	teleported.emit()
+
+
+# --- Damage --------------------------------------------------------------------------
+
+## Good as new.
+func repair() -> void:
+	damage = 0.0
+	_restore = 0.0
+	if _looks:
+		_looks.repair()
+	if wrecked:
+		wrecked = false
+		repaired.emit()
+
+
+## Any sudden change of speed is a crash, whatever we hit: a wall, traffic, another racer.
+func _feel_knocks(vel: Vector3) -> void:
+	var push := vel - _last_vel
+	push.y = 0.0
+	_last_vel = vel
+	var hit := push.length()
+	if hit < 2.5:
+		return
+	crashed.emit(hit)
+	if _looks:
+		_looks.strike(push, hit)
+	if controls_enabled and not wrecked:
+		take_damage(minf(maxf(hit - scratch, 0.0) * damage_rate / stats.toughness, worst_knock) * armour)
+
+
+func take_damage(amount: float) -> void:
+	if amount <= 0.0 or wrecked:
+		return
+	damage = minf(damage + amount, 1.0)
+	if damage >= 1.0:
+		wrecked = true
+		_restore = restore_after
+		if siren_on:
+			toggle_siren()
+	_looks.show_level(damage, wrecked)
+	if wrecked:
+		broke_down.emit()
 
 
 ## Real headlights for night driving.
@@ -199,7 +294,12 @@ func half_length() -> float:
 
 ## Knocked round by another racer: `yaw` radians in all, dying away quickly.
 func knock_turn(yaw: float) -> void:
-	_yaw_kick = clampf(_yaw_kick + yaw * 4.0, -3.5, 3.5)
+	_yaw_kick = clampf(_yaw_kick + yaw * 4.0, -2.6, 2.6)
+
+
+## Someone ran into us: a moment to gather it up.
+func steady() -> void:
+	_steady = 0.7
 
 
 func forward() -> Vector3:
@@ -239,7 +339,15 @@ func _physics_process(delta: float) -> void:
 	var brake := in_brake
 	var steer_in := in_steer
 	var handbrake := in_handbrake
-	if not controls_enabled:
+	if wrecked:
+		throttle = 0.0
+		brake = 0.0
+		handbrake = false
+		if _restore > 0.0:
+			_restore -= delta
+			if _restore <= 0.0:
+				repair()
+	elif not controls_enabled:
 		throttle = 0.0
 		brake = 0.0
 		steer_in = 0.0
@@ -253,6 +361,7 @@ func _physics_process(delta: float) -> void:
 	var rgt := right()
 	var vel := ball.linear_velocity
 	prev_velocity = vel
+	_feel_knocks(vel)
 	speed = vel.dot(fwd)
 	var lateral := vel.dot(rgt)
 	var top := top_speed()
@@ -277,8 +386,12 @@ func _physics_process(delta: float) -> void:
 				force -= fwd * stats.acceleration * 0.7 * brake * room_r
 		# Rolling resistance and air drag.
 		force -= fwd * (speed * 0.08 + signf(speed) * 0.4)
+		if wrecked:
+			force -= fwd * signf(speed) * minf(absf(speed) * 2.0, 5.0)  # rolls to a stop
 		# Grip: cancel sideways sliding. Handbrake lets the back step out.
 		var grip := stats.handbrake_grip if handbrake else stats.grip
+		if _steady > 0.0:
+			grip *= 1.0 + steady_grip
 		force -= rgt * lateral * grip
 		if handbrake:
 			force -= fwd * signf(speed) * minf(absf(speed) * 2.0, 6.0)
@@ -309,10 +422,13 @@ func _physics_process(delta: float) -> void:
 		yaw_rate *= 1.5
 	if not grounded:
 		yaw_rate *= 0.25
-	_yaw_kick = move_toward(_yaw_kick * exp(-3.0 * delta), 0.0, delta * 0.4)
+	_steady -= delta
+	# A knock's spin dies away, and quicker if you steer against it.
+	var die := spin_dies + (absf(steer_in) * spin_catch if steer_in * _yaw_kick < 0.0 else 0.0)
+	_yaw_kick = move_toward(_yaw_kick * exp(-die * delta), 0.0, delta * 0.4)
 	heading = wrapf(heading + (yaw_rate + _yaw_kick) * delta, -PI, PI)
 
-	_apply_bumpers()
+	_meet_walls(delta)
 	_update_model(delta, lateral)
 	if ball.global_position.y < -3.5:
 		if driver:
@@ -356,37 +472,95 @@ func _ride(delta: float) -> void:
 	ball.linear_velocity = v
 
 
-## Rays from the ball out to the ends of the car body. If the body would poke
-## into a wall, kill the speed toward it and nudge the ball back.
-func _apply_bumpers() -> void:
+# Where the body can touch a wall: [which circle along it (-1 tail, 0 middle, 1 nose),
+# direction out of that circle, in degrees right of straight ahead].
+const FEELERS := [[1, 0.0], [1, 30.0], [1, -30.0], [1, 60.0], [1, -60.0], [1, 90.0], [1, -90.0],
+	[0, 90.0], [0, -90.0], [-1, 90.0], [-1, -90.0], [-1, 125.0], [-1, -125.0], [-1, 155.0], [-1, -155.0], [-1, 180.0]]
+
+
+## Walls. The body is a row of circles; feelers find how
+## deep each is in a wall and which way the wall faces. Speed into the wall goes; speed
+## along it stays, less a scrape; and the wall turns the car to run along it. Nothing is
+## ever pushed back the way it came, so there's no bounce.
+func _meet_walls(delta: float) -> void:
 	var space := get_world_3d().direct_space_state
-	var half_len := _half_length
-	var half_w := stats.body_size.x * 0.4
+	var half_w: float = stats.body_size.x * 0.5
 	var fwd := forward()
 	var rgt := right()
-	var center := ball.global_position + UP * 0.25
-	var probes := [[0.0, 1.0], [-half_w, 1.0], [half_w, 1.0], [0.0, -1.0]]
-	for p in probes:
-		var dir: Vector3 = fwd * p[1]
-		var from: Vector3 = center + rgt * p[0]
-		var query := PhysicsRayQueryParameters3D.create(from, from + dir * half_len, WALL_MASK)
-		query.exclude = [ball.get_rid()]
-		var hit := space.intersect_ray(query)
-		if hit.is_empty() or hit.normal.dot(UP) > 0.6:
-			continue  # nothing there, or it's a ramp we can drive up
-		var other := hit.collider as CollisionObject3D
-		if other and other.collision_layer & TRAFFIC_LAYER:
-			_report_hit(other)  # traffic: a crash, not a wall
+	# Follow the slope, so the nose isn't "in" a road that climbs.
+	var n_up := ground_normal
+	var f3 := (fwd - n_up * fwd.dot(n_up)).normalized()
+	var mid := ball.global_position + UP * 0.25
+	var reach := _half_length - half_w
+	var v := ball.linear_velocity
+	var walls: Array = []  # [normal, depth, end]
+	var blocked := {}
+	for e: int in [1, -1]:
+		# Something between the middle and the circle itself (a thin wall at speed)?
+		var hit := _feel(space, mid, mid + f3 * reach * e)
+		if not hit.is_empty():
+			blocked[e] = true
+			walls.append([hit.normal, minf((hit.position - (mid + f3 * reach * e)).dot(hit.normal) + half_w, 1.0), e])
+	for p: Array in FEELERS:
+		var e: int = p[0]
+		if blocked.has(e):
 			continue
-		_touching = 0.25
-		# Stop moving into the wall, and ease back out if the nose is inside it.
-		# (Moving the body directly here used to make the car jitter and hop.)
-		var into := ball.linear_velocity.dot(dir)
+		var c := mid + f3 * reach * e
+		var a := deg_to_rad(p[1])
+		var hit := _feel(space, c, c + (f3 * cos(a) + rgt * sin(a)) * (half_w + 0.02))
+		if not hit.is_empty():
+			walls.append([hit.normal, half_w - (c - hit.position).dot(hit.normal), e])
+	scraping = 0.0
+	if walls.is_empty():
+		return
+	_touching = 0.25
+	var turn := 0.0
+	for w: Array in walls:
+		var n: Vector3 = w[0]
+		n.y = 0.0
+		n = n.normalized()
+		var into := -v.dot(n)
 		if into > 0.0:
-			ball.linear_velocity -= dir * into * 0.9
-		var depth: float = half_len - from.distance_to(hit.position)
-		if depth > 0.05:
-			ball.linear_velocity -= dir * minf(depth * 3.0, 4.0)
+			v += n * into
+			var along := Vector3(v.x, 0.0, v.z)
+			var s := along.length()
+			if s > 0.01:
+				v -= along / s * minf(s, into * scrape)
+		# Ease out of it. A small, steady speed, not a kick.
+		var out := clampf((float(w[1]) - 0.02) * 9.0, 0.0, 1.6)
+		if v.dot(n) < out:
+			v += n * (out - v.dot(n))
+		# Turn to run along it: the nose if it's nose in, the tail if it's tail in.
+		var facing := fwd.dot(n)
+		if facing * float(w[2]) < -0.02 or int(w[2]) == 0:
+			var t := fwd - n * facing
+			if t.length_squared() > 0.0001 and rad_to_deg(asin(clampf(absf(facing), 0.0, 1.0))) < glance:
+				var err := angle_difference(heading, atan2(-t.x, -t.z))
+				var rate := clampf(err * wall_turn, -wall_turn_most, wall_turn_most)
+				# Nothing turns a car that isn't moving.
+				rate *= clampf(Vector2(v.x, v.z).length() / 4.0, 0.0, 1.0)
+				if absf(rate) > absf(turn):
+					turn = rate
+	var along_s := Vector2(v.x, v.z).length()
+	if along_s > 1.0:
+		var rub := minf(rub * delta, along_s)
+		v -= Vector3(v.x, 0.0, v.z) / along_s * rub
+		scraping = along_s
+	ball.linear_velocity = v
+	heading = wrapf(heading + turn * delta, -PI, PI)
+
+
+func _feel(space: PhysicsDirectSpaceState3D, a: Vector3, b: Vector3) -> Dictionary:
+	var q := PhysicsRayQueryParameters3D.create(a, b, WALL_MASK)
+	q.exclude = [ball.get_rid()]
+	var hit := space.intersect_ray(q)
+	if hit.is_empty() or absf(hit.normal.y) > 0.6:
+		return {}
+	var other := hit.collider as CollisionObject3D
+	if other and other.collision_layer & TRAFFIC_LAYER:
+		_report_hit(other)
+		return {}
+	return hit
 
 
 func _on_ball_hit(body: Node) -> void:
@@ -439,7 +613,10 @@ func _update_model(delta: float, lateral: float) -> void:
 
 func _build_model() -> void:
 	for c in model.get_children():
-		c.queue_free()
+		if c != _looks:
+			c.queue_free()
+	if _looks:
+		_looks.new_body()
 	_wheels.clear()
 	_light_materials.clear()
 	_body_pivot = Node3D.new()
@@ -615,10 +792,9 @@ func _build_custom_model() -> void:
 				_light_materials.append(l)
 	if not first:
 		_half_length = box.size.z * 0.5
-	if s.emergency_lights:
-		_build_flashers(inst)
-	if s.door_text != "":
-		_build_door_text(inst, s.door_text)
+	_flashers.clear()
+	if s.emergency_lights or s.door_text != "":
+		_fit_police_bits(inst)
 	# Wheels: move each into a steer pivot + spinner so they turn and roll.
 	for key in ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"]:
 		var w: Node3D = null
@@ -694,79 +870,87 @@ func merge_body() -> void:
 			(m as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
-## Red and blue flashers over the light bar: the highest part of the roof.
-func _build_flashers(inst: Node3D) -> void:
-	_flashers.clear()
+## The game's own fittings for a police car: red and blue lenses over the light bar (the
+## highest part of the roof) and lettering on both front-to-rear door panels, just off the
+## body's side surface. [[mesh, transform, material]], lenses first. Traffic uses it too.
+static func police_bits(inst: Node3D, text: String) -> Array:
+	var pts := PackedVector3Array()
 	var top := -INF
-	var pts: Array[Vector3] = []
 	for mi in inst.find_children("*", "MeshInstance3D", true, false):
 		var m := mi as MeshInstance3D
-		if _wheel_key(String(m.name)) != "":
+		if _wheel_key(String(m.name)) != "" or _wheel_key(String(m.get_parent().name)) != "":
 			continue
-		var xf := inst.global_transform.affine_inverse() * m.global_transform
+		var xf := m.transform
+		var up := m.get_parent()
+		while up != inst and up is Node3D:
+			xf = (up as Node3D).transform * xf
+			up = up.get_parent()
 		for si in m.mesh.get_surface_count():
-			for v in m.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]:
-				var w: Vector3 = xf * v
+			for v: Vector3 in m.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]:
+				var w := xf * v
 				pts.append(w)
 				top = maxf(top, w.y)
 	var bar := AABB()
 	var first := true
+	var side_x := 0.0
 	for w in pts:
 		if w.y > top - 0.07:
 			bar = AABB(w, Vector3.ZERO) if first else bar.expand(w)
 			first = false
+		if w.y > 0.5 and w.y < 0.72 and absf(w.z) < 0.9:
+			side_x = maxf(side_x, absf(w.x))
 	if first:
-		return
+		return []
+	var out: Array = []
 	var half := maxf(bar.size.x * 0.5, 0.3)
-	for side in [-1.0, 1.0]:
-		var colour := Color(1.0, 0.08, 0.06) if side < 0.0 else Color(0.1, 0.3, 1.0)
-		var lens := MeshInstance3D.new()
+	for side: float in [-1.0, 1.0]:
 		var b := BoxMesh.new()
 		b.size = Vector3(half * 0.92, 0.09, maxf(bar.size.z * 0.8, 0.18))
-		lens.mesh = b
 		var mat := StandardMaterial3D.new()
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.albedo_color = colour.darkened(0.7)
-		lens.material_override = mat
-		lens.position = Vector3(bar.get_center().x + side * half * 0.5, top - 0.03, bar.get_center().z)
-		_body_pivot.add_child(lens)
+		mat.albedo_color = _flash_colour(side).darkened(0.7)
+		out.append([b, Transform3D(Basis(), Vector3(bar.get_center().x + side * half * 0.5, top - 0.03, bar.get_center().z)), mat])
+	if text == "":
+		return out
+	var ink := StandardMaterial3D.new()
+	ink.albedo_color = Color(0.04, 0.06, 0.14)
+	ink.roughness = 0.5
+	var words := TextMesh.new()
+	words.text = text
+	words.font = UiKit.BOLD
+	words.font_size = 32
+	words.depth = 0.0
+	words.pixel_size = 1.25 / UiKit.BOLD.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 32).x
+	for side: float in [-1.0, 1.0]:
+		out.append([words, Transform3D(Basis(UP, side * PI * 0.5), Vector3(side * (side_x + 0.012), top * 0.38, 0.1)), ink])
+	return out
+
+
+static func _flash_colour(side: float) -> Color:
+	return Color(1.0, 0.08, 0.06) if side < 0.0 else Color(0.1, 0.3, 1.0)
+
+
+func _fit_police_bits(inst: Node3D) -> void:
+	_flashers.clear()
+	var bits := police_bits(inst, stats.door_text)
+	for i in bits.size():
+		var bit: Array = bits[i]
+		var m := MeshInstance3D.new()
+		m.mesh = bit[0]
+		m.transform = bit[1]
+		m.material_override = bit[2]
+		_body_pivot.add_child(m)
+		if i > 1 or not stats.emergency_lights:
+			continue
+		var side := -1.0 if i == 0 else 1.0
 		var light := OmniLight3D.new()
-		light.light_color = colour
+		light.light_color = _flash_colour(side)
 		light.omni_range = 18.0
 		light.light_energy = 0.0
-		light.position = lens.position + Vector3.UP * 0.4
+		light.visible = false
+		light.position = (bit[1] as Transform3D).origin + UP * 0.4
 		_body_pivot.add_child(light)
-		_flashers.append([mat, light, 0.0 if side < 0.0 else 0.5, colour])
-
-
-## Lettering on both front-to-rear door panels, just off the body's side surface.
-func _build_door_text(inst: Node3D, text: String) -> void:
-	var side_x := 0.0
-	var top := 0.0
-	for mi in inst.find_children("*", "MeshInstance3D", true, false):
-		var m := mi as MeshInstance3D
-		if _wheel_key(String(m.name)) != "":
-			continue
-		var xf := inst.global_transform.affine_inverse() * m.global_transform
-		for si in m.mesh.get_surface_count():
-			for v in m.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]:
-				var w: Vector3 = xf * v
-				top = maxf(top, w.y)
-				if w.y > 0.5 and w.y < 0.72 and absf(w.z) < 0.9:
-					side_x = maxf(side_x, absf(w.x))
-	for side in [-1.0, 1.0]:
-		var l := Label3D.new()
-		l.text = text
-		l.font = UiKit.BOLD
-		l.font_size = 96
-		l.outline_size = 0
-		l.pixel_size = 1.25 / (UiKit.BOLD.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 96).x)
-		l.modulate = Color(0.04, 0.06, 0.14)
-		l.shaded = true
-		l.double_sided = false
-		l.position = Vector3(side * (side_x + 0.012), top * 0.38, 0.1)
-		l.rotation.y = side * PI * 0.5
-		_body_pivot.add_child(l)
+		_flashers.append([bit[2], light, 0.0 if i == 0 else 0.5, _flash_colour(side)])
 
 
 func toggle_siren() -> void:
@@ -774,7 +958,7 @@ func toggle_siren() -> void:
 	if not siren_on:
 		for f in _flashers:
 			(f[0] as StandardMaterial3D).albedo_color = (f[3] as Color).darkened(0.7)
-			(f[1] as OmniLight3D).light_energy = 0.0
+			(f[1] as OmniLight3D).visible = false
 
 
 func _process(delta: float) -> void:
@@ -786,7 +970,8 @@ func _process(delta: float) -> void:
 		var t := fmod(_flash_t / 0.6 + float(f[2]), 1.0)
 		var on := t < 0.18 or (t > 0.25 and t < 0.43)
 		(f[0] as StandardMaterial3D).albedo_color = (f[3] as Color) * (3.0 if on else 0.3) if on else (f[3] as Color).darkened(0.7)
-		(f[1] as OmniLight3D).light_energy = 5.0 if on else 0.0
+		(f[1] as OmniLight3D).light_energy = 5.0
+		(f[1] as OmniLight3D).visible = on and flash_street
 
 
 ## "wheel_fl", "wheel_fl_Urus", "wheel_fl.001"... -> "wheel_fl" (or "" if not a wheel).
@@ -798,7 +983,7 @@ static func _wheel_key(node_name: String) -> String:
 
 
 static func _has_vertex_colours(mesh: Mesh, surface: int) -> bool:
-	return (mesh.surface_get_format(surface) & Mesh.ARRAY_FORMAT_COLOR) != 0
+	return mesh is ArrayMesh and ((mesh as ArrayMesh).surface_get_format(surface) & Mesh.ARRAY_FORMAT_COLOR) != 0
 
 
 ## Recolours one surface's vertex colours to `paint`, keeping each vertex's shade

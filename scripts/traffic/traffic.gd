@@ -19,7 +19,10 @@ const KINDS := [
 	["res://cars/fiamma.tres", 0.05, true, false],
 	["res://cars/velox.tres", 0.02, false, false],
 	["res://cars/metro_bus.tres", 0.09, false, true],
+	["res://cars/cruiser.tres", 0.0, false, false],
 ]
+## The police car's place in that list: `patrols` says how many, not chance.
+const POLICE := 5
 ## Everyday car colours: mostly white, black, silver and grey.
 const PAINTS := [
 	[Color(0.92, 0.92, 0.9), 22], [Color(0.05, 0.05, 0.06), 20], [Color(0.62, 0.64, 0.67), 17],
@@ -56,6 +59,14 @@ var player: Node3D  # the player's car (scripts/car.gd)
 var camera: Camera3D
 ## Other racing cars (scripts/racer.gd's): traffic brakes for them and gets hit by them.
 var racers: Array = []
+## Police cars in a chase (scripts/police.gd's), likewise.
+var cops: Array = []
+## Police cars on patrol to keep around the player.
+var patrols := 0
+## Called with (TrafficCar, car that hit it) when a patrol is hit; true if it's dealt with.
+var on_patrol_hit: Callable
+## Called with the car that knocked one of ours flying.
+var on_crash: Callable
 var net := RoadNet.new()
 var cars: Array = []  # TrafficCar
 var clock := 0.0
@@ -161,7 +172,15 @@ func on_player_teleported() -> void:
 func active_count() -> int:
 	var n := 0
 	for c in cars:
-		if not (c as TrafficCar).knocked:
+		if not (c as TrafficCar).knocked and (c as TrafficCar).kind != POLICE:
+			n += 1
+	return n
+
+
+func patrol_count() -> int:
+	var n := 0
+	for c in cars:
+		if not (c as TrafficCar).knocked and (c as TrafficCar).kind == POLICE:
 			n += 1
 	return n
 
@@ -206,6 +225,8 @@ func on_car_hit(body: Node, vel: Vector3, who: Node3D) -> void:
 		return
 	var c: TrafficCar = body.get_meta("traffic_car")
 	var mine := c.fwd * c.speed if not c.knocked else c.body.linear_velocity
+	if c.kind == POLICE and on_patrol_hit.is_valid() and on_patrol_hit.call(c, who):
+		return
 	var rel := vel - mine
 	var mp: float = who.stats.mass
 	var mt: float = _kinds[c.kind]["mass"]
@@ -216,6 +237,8 @@ func on_car_hit(body: Node, vel: Vector3, who: Node3D) -> void:
 	_knock(c, mine + rel * (2.0 * mp / (mp + mt)) * 0.85)
 	# They carry on, slowed by how heavy the other car was.
 	who.ball.linear_velocity = vel - rel * (mt / (mp + mt)) * 0.9
+	if on_crash.is_valid():
+		on_crash.call(who)
 
 
 # --- Building the car kinds -----------------------------------------------------------
@@ -248,6 +271,12 @@ func _build_kind(stats: CarStats, recolour: bool) -> Dictionary:
 					st.begin(Mesh.PRIMITIVE_TRIANGLES)
 					rest[key] = [st, _traffic_material(mat, mi.mesh, si)]
 				(rest[key][0] as SurfaceTool).append_from(mi.mesh, si, xf)
+	if stats.emergency_lights or stats.door_text != "":
+		for bit in CAR_SCRIPT.police_bits(inst, stats.door_text):
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			st.append_from(bit[0], 0, bit[1])
+			rest["bit%d" % rest.size()] = [st, bit[2]]
 	inst.free()
 	var rest_mesh := ArrayMesh.new()
 	for key in rest:
@@ -365,9 +394,15 @@ func _fill(anywhere: bool) -> void:
 		tries += 1
 		if _try_spawn(anywhere):
 			want -= 1
+	want = patrols - patrol_count()
+	tries = 0
+	while want > 0 and tries < 40:
+		tries += 1
+		if _try_spawn(anywhere, POLICE):
+			want -= 1
 
 
-func _try_spawn(anywhere: bool) -> bool:
+func _try_spawn(anywhere: bool, which := -1) -> bool:
 	if _near_edges.is_empty():
 		return false
 	var e: int = _near_edges[_rng.randi() % _near_edges.size()]
@@ -390,13 +425,13 @@ func _try_spawn(anywhere: bool) -> bool:
 		return false
 	if not anywhere and camera and d < 200.0 and camera.is_position_in_frustum(p):
 		return false  # don't pop into view
-	for r in racers:
+	for r in racers + cops:
 		if (r as Node3D).ball.global_position.distance_to(p) < 45.0:
 			return false
 	for c in cars:
 		if (c as TrafficCar).pos.distance_to(p) < 18.0:
 			return false
-	var kind := _pick_kind(e)
+	var kind := which if which >= 0 else _pick_kind(e)
 	if kind < 0:
 		return false
 	var c := TrafficCar.new()
@@ -562,6 +597,10 @@ func _drive(c: TrafficCar, delta: float, ppos: Vector3, pvel: Vector3) -> void:
 		var other := _player_ahead(c, (r as Node3D).ball.global_position, pvel)
 		if other < INF:
 			want = minf(want, sqrt(2.0 * BRAKE * maxf(other - 9.5, 0.0)))
+	for r in cops:
+		var other := _player_ahead(c, (r as Node3D).ball.global_position, pvel)
+		if other < INF:
+			want = minf(want, sqrt(2.0 * BRAKE * maxf(other - 9.5, 0.0)))
 	# Speed toward what we want.
 	if want > c.speed:
 		c.speed = minf(want, c.speed + ACCEL * delta)
@@ -667,6 +706,14 @@ func _may_enter(c: TrafficCar, to_end: float) -> bool:
 	var node := net.end_node(c.edge, c.dir)
 	if not net.is_junction(node):
 		return true
+	# Someone from the next lane, or another street, is already turning into the lane we
+	# want: let them in first.
+	if c.claim != node and c.next_edge >= 0:
+		for u in _claims.get(node, []):
+			var o := u as TrafficCar
+			if o != c and o.turning and o.next_edge == c.next_edge and o.next_dir == c.next_dir \
+					and o.next_lane == c.next_lane and (o.edge != c.edge or o.lane != c.lane):
+				return false
 	var flags := net.node_flags[node]
 	if flags & RoadNet.FLAG_LIGHTS:
 		var state := light_state(node, approach_group(c.edge, c.dir))

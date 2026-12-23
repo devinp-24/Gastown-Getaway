@@ -7,7 +7,7 @@ class_name FrontEnd
 ## Main (scripts/main.gd) shows it at startup and from the pause menu.
 
 ## Start driving: {mode: "cruise"|"blitz"|"checkpoint"|"circuit", race, start, time, car, paint,
-## traffic, pedestrians, opponents, level, laps}
+## traffic, pedestrians, police, opponents, level, laps}
 signal go(setup: Dictionary)
 signal quit_game
 ## Time of day picked on the Races screen: previewed live behind the menus.
@@ -16,7 +16,7 @@ signal time_preview(index: int)
 const TIMES := ["Afternoon", "Sunset", "Night", "Sunrise"]
 const OPPONENTS := [3, 5, 7]
 const MAX_LAPS := 6
-## Traffic and pedestrian settings: [label, density].
+## Traffic, pedestrian and police settings: [label, density].
 const DENSITIES := [["None", 0.0], ["Light", 0.45], ["Normal", 1.0], ["Heavy", 1.4]]
 ## Paint colours, named after Vancouver. The first is each car's own colour.
 const PAINTS := [
@@ -58,6 +58,7 @@ var start := 0
 var time := 0
 var traffic := 2  # index into DENSITIES
 var peds := 2
+var police := 2
 var car := 0
 var screen := ""
 
@@ -334,7 +335,8 @@ func _fill_race_side(right: VBoxContainer) -> void:
 		var sel := MenuSelector.new(items, _race_index())
 		right.add_child(sel)
 		right.add_child(_gap(6))
-		right.add_child(UiKit.label({"blitz": "Blitz Race", "checkpoint": "Checkpoint Race", "circuit": "Circuit Race"}[mode], 26, UiKit.YELLOW, UiKit.BOLD))
+		if mode != "checkpoint":  # it has the most settings to fit in
+			right.add_child(UiKit.label({"blitz": "Blitz Race", "circuit": "Circuit Race"}[mode], 26, UiKit.YELLOW, UiKit.BOLD))
 		right.add_child(desc)
 		right.add_child(info)
 		var update := func(i: int) -> void:
@@ -384,59 +386,50 @@ func _fill_race_side(right: VBoxContainer) -> void:
 		desc.text = MODES[0][2]
 		right.add_child(desc)
 		_set_next_enabled(true)
-	# Time of day, traffic and pedestrians side by side.
-	right.add_child(_gap(4 if mode in ["checkpoint", "circuit"] else 14))
-	var opts := HBoxContainer.new()
-	opts.add_theme_constant_override("separation", 8)
-	right.add_child(opts)
+	# How busy the streets are, and the rest below that.
+	right.add_child(_gap(4))
 	var levels: Array = DENSITIES.map(func(d): return {"text": d[0]})
-	# A circuit is closed to traffic, so it has laps to pick instead.
-	for which in ["Time of Day", "Laps", ""] if mode == "circuit" else ["Time of Day", "Traffic", "Pedestrians"]:
-		var col := VBoxContainer.new()
-		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		col.size_flags_stretch_ratio = 1.1 if which == "Time of Day" else 1.0
-		if which == "":
-			opts.add_child(col)
-			continue
-		col.add_child(UiKit.heading(which))
-		var dsel: MenuSelector
-		match which:
-			"Laps":
-				dsel = lap_sel
-			"Time of Day":
-				dsel = tsel
-				dsel.changed.connect(func(i: int):
-					time = i
-					time_preview.emit(i))
-			"Traffic":
-				dsel = MenuSelector.new(levels, traffic)
-				dsel.changed.connect(func(i: int): traffic = i)
-			_:
-				dsel = MenuSelector.new(levels, peds)
-				dsel.changed.connect(func(i: int): peds = i)
-		dsel.custom_minimum_size = Vector2(150, 52)
-		dsel.compact = true
-		col.add_child(dsel)
-		opts.add_child(col)
-	if mode in ["checkpoint", "circuit"]:
-		var more := HBoxContainer.new()
-		more.add_theme_constant_override("separation", 8)
-		right.add_child(more)
-		for which in ["Opponents", "Skill", ""]:
+	# A circuit is closed to traffic, pedestrians and police, so it has laps to pick instead.
+	# The last place in the bottom row stays empty: the arrow button is there.
+	var rows: Array = {
+		"circuit": [["Time of Day", "Laps", ""], ["Opponents", "Skill", ""]],
+		"checkpoint": [["Traffic", "Pedestrians", "Police"], ["Time of Day", "Opponents", "Skill"]],
+	}.get(mode, [["Traffic", "Pedestrians", "Police"], ["Time of Day", "", ""]])
+	for names: Array in rows:
+		var opts := HBoxContainer.new()
+		opts.add_theme_constant_override("separation", 8)
+		right.add_child(opts)
+		for which: String in names:
 			var col := VBoxContainer.new()
 			col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			col.size_flags_stretch_ratio = {"Opponents": 1.0, "Skill": 1.12, "": 1.05}[which]
-			more.add_child(col)
+			opts.add_child(col)
 			if which == "":
-				continue  # leaves room for the arrow button
+				continue
 			col.add_child(UiKit.heading(which))
 			var dsel: MenuSelector
-			if which == "Opponents":
-				dsel = MenuSelector.new(OPPONENTS.map(func(n): return {"text": str(n)}), opponents)
-				dsel.changed.connect(func(i: int): opponents = i)
-			else:
-				dsel = MenuSelector.new(Versus.SKILLS.map(func(s): return {"text": s["name"]}), level)
-				dsel.changed.connect(func(i: int): level = i)
+			match which:
+				"Laps":
+					dsel = lap_sel
+				"Time of Day":
+					dsel = tsel
+					dsel.changed.connect(func(i: int):
+						time = i
+						time_preview.emit(i))
+				"Traffic":
+					dsel = MenuSelector.new(levels, traffic)
+					dsel.changed.connect(func(i: int): traffic = i)
+				"Pedestrians":
+					dsel = MenuSelector.new(levels, peds)
+					dsel.changed.connect(func(i: int): peds = i)
+				"Police":
+					dsel = MenuSelector.new(levels, police)
+					dsel.changed.connect(func(i: int): police = i)
+				"Opponents":
+					dsel = MenuSelector.new(OPPONENTS.map(func(n): return {"text": str(n)}), opponents)
+					dsel.changed.connect(func(i: int): opponents = i)
+				"Skill":
+					dsel = MenuSelector.new(Versus.SKILLS.map(func(sk): return {"text": sk["name"]}), level)
+					dsel.changed.connect(func(i: int): level = i)
 			dsel.custom_minimum_size = Vector2(150, 52)
 			dsel.compact = true
 			col.add_child(dsel)
@@ -517,7 +510,7 @@ func _vehicles() -> void:
 	grid.add_theme_constant_override("v_separation", 8)
 	right.add_child(grid)
 	var bars := {}
-	for k in ["Power", "Top Speed", "Handling", "Weight"]:
+	for k in ["Power", "Top Speed", "Handling", "Weight", "Toughness"]:
 		var b := StatBar.new(k)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		grid.add_child(b)
@@ -529,12 +522,14 @@ func _vehicles() -> void:
 	var max_grip := 0.0
 	var max_steer := 0.0
 	var max_mass := 0.0
+	var max_tough := 0.0
 	for s in cars:
 		max_acc = maxf(max_acc, s.acceleration)
 		max_top = maxf(max_top, s.top_speed_mph)
 		max_grip = maxf(max_grip, s.grip)
 		max_steer = maxf(max_steer, s.steer_rate)
 		max_mass = maxf(max_mass, s.mass)
+		max_tough = maxf(max_tough, s.toughness)
 
 	var paints_for := func(s: CarStats) -> Array:
 		var out: Array = []
@@ -554,6 +549,7 @@ func _vehicles() -> void:
 		bars["Top Speed"].set_value(s.top_speed_mph / max_top)
 		bars["Handling"].set_value(0.5 * s.grip / max_grip + 0.5 * s.steer_rate / max_steer)
 		bars["Weight"].set_value(sqrt(s.mass / max_mass))
+		bars["Toughness"].set_value(sqrt(s.toughness / max_tough))
 	car_sel.changed.connect(show_car)
 	paint_sel.changed.connect(func(pi: int):
 		_paint[cars[car].display_name] = pi
@@ -898,6 +894,7 @@ func _go() -> void:
 	go.emit({"mode": mode, "race": _race_index(), "laps": laps,
 			"opponents": OPPONENTS[opponents], "level": level, "start": start, "time": time, "car": car,
 			"traffic": DENSITIES[traffic][1], "pedestrians": DENSITIES[peds][1],
+			"police": DENSITIES[police][1],
 			"paint": PAINTS[_paint.get(cars[car].display_name, 0)][1]})
 
 
@@ -923,6 +920,7 @@ func _load_choices() -> void:
 	car = clampi(int(SaveData.setting("car", 0)), 0, maxi(cars.size() - 1, 0))
 	traffic = clampi(int(SaveData.setting("traffic_level", 2)), 0, DENSITIES.size() - 1)
 	peds = clampi(int(SaveData.setting("pedestrian_level", 2)), 0, DENSITIES.size() - 1)
+	police = clampi(int(SaveData.setting("police_level", 2)), 0, DENSITIES.size() - 1)
 	_paint = SaveData.setting("paints", {})
 
 
@@ -939,4 +937,5 @@ func _save_choices() -> void:
 	SaveData.set_setting("car", car)
 	SaveData.set_setting("traffic_level", traffic)
 	SaveData.set_setting("pedestrian_level", peds)
+	SaveData.set_setting("police_level", police)
 	SaveData.set_setting("paints", _paint)

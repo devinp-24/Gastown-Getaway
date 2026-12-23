@@ -16,6 +16,7 @@ grip = 6.5
 handbrake_grip = 0.85
 ball_radius = 0.62
 mass = 1950.0
+toughness = 1.45
 model = ExtResource("2_model")
 recolor_paint = false
 body_size = Vector3(1.9, 0.9, 5.2)

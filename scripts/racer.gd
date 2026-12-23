@@ -12,6 +12,8 @@ const STEP := 4.0  # spacing of line points (tools/race_lines.py)
 @export var look_ahead := 3.0
 ## Seconds without moving before it tries to back out, and before it's put back on the road.
 @export var stuck_time := 2.0
+## Metres it leaves behind the car in front before it brakes.
+@export var manners := 4.0
 @export var give_up_time := 7.0
 
 var car: Node3D
@@ -21,6 +23,13 @@ var versus: Node3D  # scripts/versus.gd: the race, for everyone's positions
 ## 0..1: how hard it corners and brakes, and how fast it dares go.
 var skill := 0.8
 var top_cap := 40.0  # m/s
+## How far it lets the car slide in a corner (m/s of sideways slip): more is faster. 0:
+## worked out from `skill`.
+var slip := 0.0
+## How much of the car's braking it uses, 0..1 (0: from `skill`).
+var late := 0.0
+## Never lifts on a straight, however far ahead it is.
+var flat_out := false
 ## Set by the race a few times a second to keep things close (about 0.8 to 1.12).
 var pace := 1.0
 ## Where in the lane it likes to be, so they don't all drive the very same line.
@@ -46,6 +55,7 @@ var place := 0
 var rescues := 0
 var backups := 0
 
+var _cap := 40.0
 var _offset := 0.0
 var _want_offset := 0.0
 var _follow := INF  # speed limit from something we can't get round
@@ -106,9 +116,10 @@ func _plan_speeds() -> void:
 	var n := points.size()
 	speeds.resize(n)
 	# Sideways slip we're happy with (m/s) times grip is the cornering force.
-	var corner := s.grip * lerpf(1.6, 3.0, skill) * (0.86 if tidy else 1.0)
+	var corner := s.grip * (slip if slip > 0.0 else lerpf(1.6, 3.0, skill)) * (0.86 if tidy else 1.0)
 	var turn := s.steer_rate * 0.72
 	var cap := minf(car.top_speed() * 0.97, top_cap)
+	_cap = cap
 	for i in n:
 		var a := points[maxi(i - 2, 0)]
 		var b := points[i]
@@ -118,7 +129,7 @@ func _plan_speeds() -> void:
 		var ac := Vector2(c.x - a.x, c.z - a.z)
 		var k := 2.0 * absf(ab.cross(ac)) / maxf(ab.length() * bc.length() * ac.length(), 0.001)
 		speeds[i] = minf(cap, minf(sqrt(corner / maxf(k, 0.0001)), turn / maxf(k, 0.0001)))
-	var brake := s.brake_strength * lerpf(0.4, 0.62, skill)
+	var brake := s.brake_strength * (late if late > 0.0 else lerpf(0.4, 0.62, skill))
 	for i in range(n - 2, -1, -1):
 		speeds[i] = minf(speeds[i], sqrt(speeds[i + 1] * speeds[i + 1] + 2.0 * brake * STEP))
 
@@ -156,7 +167,7 @@ func drive(delta: float) -> void:
 	car.in_brake = 0.0
 	car.in_steer = 0.0
 	car.in_handbrake = false
-	if points.is_empty():
+	if points.is_empty() or car.wrecked:
 		return
 	var pos: Vector3 = car.ball.global_position
 	_follow_line(pos)
@@ -193,23 +204,23 @@ func drive(delta: float) -> void:
 	var side := clampf(_offset, -room_left[i] - extra, room_right[i] + extra)
 	var target := points[i].lerp(points[i + 1], f - i) + Vector3(-d.z, 0.0, d.x) * side
 	var to := target - pos
-	var err := angle_difference(car.heading, atan2(-to.x, -to.z))
 	if _backing > 0.0:
+		var err_back := angle_difference(car.heading, atan2(-to.x, -to.z))
 		_backing -= delta
 		car.in_brake = 1.0
-		car.in_steer = -signf(err) if absf(err) > 0.1 else 0.0
+		car.in_steer = -signf(err_back) if absf(err_back) > 0.1 else 0.0
 		if _backing <= 0.0:
 			_slow = 0.0
 			_careful = 1.6
 		return
-	var s: CarStats = car.stats
-	var most := minf(s.steer_rate * lerpf(1.0, 0.55, clampf(absf(v) / car.top_speed(), 0.0, 1.0)),
-			absf(v) / (s.wheelbase * 2.2))
-	var need := 2.0 * maxf(absf(v), 3.0) * sin(clampf(err, -PI * 0.5, PI * 0.5)) / maxf(Vector2(to.x, to.z).length(), 3.0)
-	car.in_steer = clampf(need / maxf(most, 0.05), -1.0, 1.0)
+	var err := _steer_at(target, pos, v)
 
 	# Speed: what the line allows here and just ahead, or whatever is in the way.
-	var want := minf(speeds[at], speeds[mini(at + 1, last)]) * pace
+	var line := minf(speeds[at], speeds[mini(at + 1, last)])
+	var want := line * pace
+	if flat_out and pace < 1.0:
+		# Eases off in the corners only: on the straights it's the car's real speed.
+		want = lerpf(want, line, smoothstep(0.6, 0.85, line / maxf(_cap, 1.0)))
 	_careful -= delta
 	if _careful > 0.0:
 		want = minf(want, 7.0)  # just backed out of something: don't charge back into it
@@ -218,11 +229,28 @@ func drive(delta: float) -> void:
 	want = minf(want, _follow if _bold <= 0.0 else maxf(_follow, 5.0))
 	if absf(err) > 0.5:
 		want = minf(want, lerpf(12.0, 5.0, clampf((absf(err) - 0.5) / 1.0, 0.0, 1.0)))
+	_pedals(want, v)
+	_watch_progress(delta, pos, v, want)
+
+
+## Turns the wheel towards a spot. Returns how far off it we're pointing (radians).
+func _steer_at(target: Vector3, pos: Vector3, v: float) -> float:
+	var to := target - pos
+	var err := angle_difference(car.heading, atan2(-to.x, -to.z))
+	var s: CarStats = car.stats
+	var most := minf(s.steer_rate * lerpf(1.0, 0.55, clampf(absf(v) / car.top_speed(), 0.0, 1.0)),
+			absf(v) / (s.wheelbase * 2.2))
+	var need := 2.0 * maxf(absf(v), 3.0) * sin(clampf(err, -PI * 0.5, PI * 0.5)) / maxf(Vector2(to.x, to.z).length(), 3.0)
+	car.in_steer = clampf(need / maxf(most, 0.05), -1.0, 1.0)
+	return err
+
+
+## Works the throttle and brake towards a speed.
+func _pedals(want: float, v: float) -> void:
 	if want > v:
 		car.in_throttle = clampf((want - v) * 0.6 + 0.15, 0.0, 1.0)
 	elif v > want + 0.8:
 		car.in_brake = clampf((v - want) * 0.25, 0.0, 1.0)
-	_watch_progress(delta, pos, v, want)
 
 
 ## How far onto the sidewalk it will go to get round a jam (nowhere, on a bridge).
@@ -312,7 +340,7 @@ func _look_around(pos: Vector3, v: float) -> void:
 			if overlap > 0.0:
 				cost += (8.0 + 14.0 * (look_ahead - when)) * clampf(overlap / clear_w + 0.3, 0.0, 1.0)
 				var stop := maxf(float(t[2]), 0.0)
-				var room := maxf(ahead - gap_l - 2.0, 0.0)
+				var room := maxf(ahead - gap_l - manners, 0.0)
 				block = minf(block, sqrt(stop * stop + 2.0 * s.brake_strength * 0.55 * room))
 		if cost < best_cost:
 			best_cost = cost

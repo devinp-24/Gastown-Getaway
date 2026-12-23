@@ -84,7 +84,7 @@ func open_results(info: Dictionary) -> void:
 	if info.has("standings"):
 		_versus_results(info)
 		return
-	_clear("FINISHED!" if info["success"] else "TIME'S UP")
+	_clear("FINISHED!" if info["success"] else ("WRECKED!" if info.get("wrecked", false) else "TIME'S UP"))
 	_note(r["name"])
 	if info["success"]:
 		_note("Time  %s" % clock(info["seconds"]), 30)
@@ -95,7 +95,10 @@ func open_results(info: Dictionary) -> void:
 		if info.get("unlocked_next", false):
 			_note("New race unlocked: %s" % races[int(r["index"]) + 1]["name"], 18, Color(0.5, 1.0, 0.6))
 	else:
-		_note("So close. Try a different route!")
+		if info.get("wrecked", false):
+			_note("Your car couldn't take any more. Watch the damage bar.")
+		else:
+			_note("So close. Try a different route!")
 	var next := int(r["index"]) + 1
 	if info["success"] and next < races.size():
 		_button("Next race: %s" % races[next]["name"], func(): race_chosen.emit(next))
@@ -109,7 +112,8 @@ func open_results(info: Dictionary) -> void:
 func _versus_results(info: Dictionary) -> void:
 	var r: Dictionary = info["race"]
 	var place: int = info["place"]
-	_clear("YOU WIN!" if place == 1 else "%s Place" % Versus.ordinal(place))
+	var out: bool = info.get("wrecked", false)
+	_clear("WRECKED!" if out else ("YOU WIN!" if place == 1 else "%s Place" % Versus.ordinal(place)))
 	# Up to eight rows: tighter than the other panels.
 	_panel.add_theme_constant_override("separation", 5)
 	_title.add_theme_font_size_override("font_size", 50)
@@ -124,7 +128,7 @@ func _versus_results(info: Dictionary) -> void:
 		n += 1
 		var col := UiKit.YELLOW if s["you"] else UiKit.WHITE
 		var font := UiKit.BOLD if s["you"] else UiKit.SEMI
-		for cell in [Versus.ordinal(n), s["name"], s["car"], clock(s["time"]) if s["place"] > 0 else "still racing"]:
+		for cell in [Versus.ordinal(n), s["name"], s["car"], clock(s["time"]) if s["place"] > 0 else ("wrecked" if s["out"] else "still racing")]:
 			grid.add_child(UiKit.label(cell, 23, col, font))
 	_panel.add_child(grid)
 	var lap := float(info.get("lap", 0.0))
@@ -138,6 +142,8 @@ func _versus_results(info: Dictionary) -> void:
 	var next := int(r["index"]) + 1
 	if info.get("unlocked_next", false):
 		_note("New race unlocked: %s" % info["races"][next]["name"], 18, Color(0.5, 1.0, 0.6))
+	elif out:
+		_note("Your car couldn't take any more. Watch the damage bar.", 16)
 	elif not info["success"] and next < info["races"].size():
 		_note("Finish in the top three to open the next race.", 16)
 	if info["success"] and next < info["races"].size():

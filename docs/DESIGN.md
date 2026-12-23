@@ -27,7 +27,7 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 - [x] **Blitz**: hit the checkpoints in order, then the finish, inside a time limit. Choose
       your own route. *(Milestone 3: six races, see below)*
 - [x] **Checkpoint**: race AI opponents to a finish through live traffic and pedestrians.
-      *(Milestone 5: eight races, see "Checkpoint races" below; police join in Milestone 6)*
+      *(Milestone 5: eight races, see "Checkpoint races" below)*
 - [x] **Circuit**: barriers close off city streets to form a lap course, racing AI opponents.
       *(Milestone 5: eight courses, see "Circuit races" below)*
 - [ ] **Cops & Robbers** (multiplayer): two teams each steal the other team's gold and bring it back to their own hideout.
@@ -44,8 +44,8 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
       Metro Bus. Performance is scaled from real-world figures; the autotest drag-races
       them to keep the order (bus < Cascade < Cruiser < Cypress < Fiamma < Velox).
 - [ ] More to unlock later.
-- [ ] Damage: smoke as it builds up, then the car is disabled. That fails a Blitz or Checkpoint
-      race. In Circuit or Cruise, the car is restored after a short delay.
+- [x] Damage: smoke as it builds up, then the car is disabled. That fails a Blitz or Checkpoint
+      race. In Circuit or Cruise, the car is restored after a short delay. *(Milestone 6)*
 
 ### City and atmosphere
 - [x] Downtown Vancouver imported from OpenStreetMap: about 7,400 buildings (with real
@@ -72,8 +72,8 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 - [ ] Weather: sunny, cloudy, rain, snow.
 - [x] Ambient traffic that follows lanes and stops at traffic lights. *(Milestone 4)*
 - [x] Pedestrians on sidewalks who dive out of the way (they never get hit, as in the original).
-- [ ] Police who chase you for speeding or crashing into them.
-- [x] Settings for traffic and pedestrian density (police density comes with the police).
+- [x] Police who chase you for speeding or crashing into them. *(Milestone 6)*
+- [x] Settings for traffic, pedestrian and police density.
 
 ### Presentation
 - [x] Chase cameras (near and far) and a hood camera.
@@ -118,7 +118,9 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
    "Circuit races" below.
    *Planned later:* cars that only appear in traffic. Racers and traffic share models for
    now, so in a Checkpoint race it's hard to tell who you're racing.
-6. **Damage, police, pedestrians.**
+6. **Damage and police** ✅ Cars dent, smoke and give out; patrol cars chase you for
+   speeding and hit-and-runs. See "Damage" and "Police" below. (Pedestrians came with the
+   traffic in Milestone 4.)
 7. **Weather and time of day.**
 8. **Menus, the full car roster, sound and music.**
 9. **Cops & Robbers online.** Godot's high-level multiplayer API; host on one PC, friends join.
@@ -164,8 +166,7 @@ named landmarks for the downtown area out of an OpenStreetMap extract.
 - **Fair races.** Opponents drive cars near yours in pace (take the bus and you race
   buses). They speed up a little when behind you and ease off when well ahead; `SKILLS` in
   `versus.gd` sets how much, and how hard they corner.
-- **Contact** between racing cars is worked out in `versus.gd` (`_contacts`): each car is a
-  row of circles; weight counts, and a knock on a corner spins the car.
+- **Contact** between racing cars: see "Collisions".
 - **Drawing.** An opponent's body is one merged mesh and only the body casts shadows.
 - **Tests.** `--only=checkpoint` checks every racing line is drivable, races two of the
   eight to the finish with an AI in your seat, and rams an opponent. Add `--race=N`,
@@ -199,9 +200,85 @@ named landmarks for the downtown area out of an OpenStreetMap extract.
 
 ## Skill levels
 
-`SKILLS` in `versus.gd`: Amateur, Professional and Legendary. Legendary laps about 9%
-quicker than Professional (West End Weave: 3:32 against 3:54) and eases off less when it's
-ahead of you, so one mistake costs places. The first try was 19% quicker, which was too much.
+See "How hard the opponents are".
+
+## Collisions
+
+Picked by driving, not by theory. Four versions were built into a separate test app (the
+Lab) and raced blind: the old one scored 2.0 out of 5, the three new ones 4.0. This is the
+walls of one (mistakes should cost you) with the car contact of another (being hit by
+someone else shouldn't).
+
+- **Walls** (`car.gd` `_meet_walls()`): the body is a row of circles along the car, with
+  feelers all round. Only the speed headed *into* the wall goes, plus a scrape in proportion,
+  and the wall turns the car to run along it. Squarer than `glance` (45 degrees), you stop.
+  You're never pushed back the way you came: that's what used to feel like a toy car.
+- **Cars** (`contacts.gd`): rows of circles again, but a car's ends are treated as flat, so
+  a shunt from behind shoves you forwards, not sideways. A push has to be big to turn you,
+  unless it's sideways on a back corner, which is how you (and the police) spin someone.
+  Steering against a spin catches it, and whoever was hit gets extra grip for a moment.
+- Opponents leave `manners` (4 m) before they brake for the car in front.
+- `--only=collision` measures all of it: speed kept at each angle, degrees turned per shunt.
+
+## How hard the opponents are
+
+`SKILLS` in `versus.gd`. On **Legendary** cars have their real top speed on every straight
+(`top`), and drivers use 72% of the brakes and 4 m/s of slide in corners.
+
+- **Fast cars, slow cars.** With real speeds alone the Velox won everything. So drivers of
+  cars faster than yours are careful in the corners and drivers of slower ones attack them
+  (`even`). The Velox comes past on the straight and you get it back in the bends.
+- **Out of reach.** Cars over 25% faster than yours are held to about your top speed.
+- **Easing off.** Well ahead of you they lift a little, on circuits only in the corners. In
+  traffic they lift on the straights too, and nearly twice as much.
+- **Times**, best opponent, you in a Fiamma: Georgia Flyer 2:46 on Legendary, 3:02 on
+  Professional (the old Legendary was 3:23); Gastown Ring 2:34 and 2:39.
+- `--only=pace` runs one race and prints every car's time, top speed, wall time and damage.
+  `--race --level --car --checkpoint` choose it; `--slip --late --top --even --ahead
+  --behind` try other numbers without editing anything.
+
+## Damage (Milestone 6)
+
+- **How much.** `car.gd` `_feel_knocks()` compares the car's velocity with a tick ago: any
+  sudden change is a crash, whatever it was (wall, traffic, racer, police). Up to `scratch`
+  (4 m/s) is free, every m/s after that costs `damage_rate`, divided by the car's `toughness`
+  (in its `.tres`), and no single knock does more than `worst_knock`. A sedan takes about five 60 mph head-ons.
+- **Wrecked** (damage 1): the engine's gone and it rolls to a stop. Blitz and Checkpoint:
+  the race is lost. Circuit and Cruise: running again after `restore_after` (4 s). Modes say
+  which with `restore_time()`.
+- **Longer races are gentler** (`TOUGH_AFTER` in `blitz.gd`): past 3.5 km your car takes
+  proportionally less, down to 40%, or a bump a minute would end the Grand Tour. Opponents
+  take 45% (`OPPONENT_ARMOUR`) because they bump more. They can still be wrecked, and in a
+  Checkpoint race they're then out.
+- **Looks** (`car_damage.gd`): dents where it was hit, sparks, smoke from 45%, dark smoke from
+  75%, fire when wrecked. The first dent splits the body's big panels into small pieces, or
+  they'd bend only at their corners and swallow the lights. Runs on a worker thread. A new
+  race, another car or a repair puts the original mesh back.
+- **No hitches**: `CarDamage.warm_up()` draws a speck of everything as you set off so shaders
+  compile then and not during your first crash.
+- `--only=damage` drives every car into a wall at three speeds and checks the rules in each
+  mode. `--screenshot=... --damage=0.8 --front` shows a dented car.
+
+## Police (Milestone 6)
+
+- **Patrols** are ordinary traffic (`traffic.gd`, kind `POLICE`, `patrols` of them near you).
+  They cost what any traffic car costs. None on circuits, and none if you drive the Cruiser.
+- **What sets them off** (`police.gd`), within 75 m and in plain view: going 12 m/s (27 mph)
+  over the limit, hitting another car, or hitting one of them. On Heavy, someone may also
+  phone in a crash nobody saw.
+- **The chase.** The patrol's traffic car is swapped for a real one (`cop.gd`, which extends
+  `racer.gd`) from a few built before you set off. It gets a route through the streets every
+  0.7 s (`RoadNet.route()`, A* over the junctions, either way up a one-way street), dodging
+  traffic like an opponent does. Within 30 m it comes straight for you and aims at your back
+  corner, then drops back for another go. Backup joins every 14 s, from out of sight.
+- **Getting away:** out of everyone's sight for 7 s, or wreck them, or pull over next to one
+  for 4 s and be let off with a warning (ours: the original's never let you go).
+- **Settings** (`FORCE`): Light is 1 patrol and 1 chaser, Normal 2 and 2, Heavy 4 and 4.
+- Only the nearest one's flashers are real lights (`flash_street`).
+- **Tests.** `--only=police` checks all of the above. `--only=chase` (not in the full run) puts
+  an AI in your seat to flee along a race route and prints how it went: `--level=1..3`,
+  `--bot=N` (top speed, m/s), `--race=N`, `--car=N`. Use it after changing any number here.
+- **Contact** between cars you can ram is in `contacts.gd` (opponents, police and you).
 
 ## Streets, lanes and bridges
 
@@ -336,10 +413,9 @@ of landmarks (`menu_camera.gd`), which also previews the time of day you pick.
 - **Vehicles**: the car turns on a lit turntable in its own little 3D world
   (`ui/showroom.gd`); drag with the mouse or the right stick to spin it. Twelve paint
   colours named after Vancouver, saved per car. Stat bars are relative to the roster.
-- **Races** also sets Traffic and Pedestrians: None, Light, Normal or Heavy (saved).
-  Cop density joins them with the police.
+- **Races** also sets Traffic, Pedestrians and Police: None, Light, Normal or Heavy (saved).
 - **Checkpoint** and **Circuit** add Opponents (3, 5, 7) and Skill (Amateur, Professional,
-  Legendary). Circuit has Laps instead of Traffic and Pedestrians. Picking a race sets its
+  Legendary). Circuit has Laps instead of Traffic, Pedestrians and Police. Picking a race sets its
   own time of day (and laps), which you can then change.
 - **Selectors** (`ui/menu_selector.gd`): the arrows, left/right or the wheel step; clicking
   the value, Enter or A opens the whole list (`ui/drop_list.gd`). `_selector_test` clicks
@@ -391,8 +467,7 @@ car body sits on top of it and is never simulated. Each physics tick, the code:
    `handbrake_grip`, which lets the car slide.
 3. Turns the heading directly from steering input. Turn rate is limited by a turning circle
    (`wheelbase × 2.2`) at low speed and by `steer_rate` at high speed.
-4. Casts short "bumper" rays from the sphere toward each end of the car body, so the long
-   body can't slide into walls.
+4. Feels for walls all round the body with short rays (`_meet_walls()`): see "Collisions".
 
 5. Holds the sphere just above the road (`_ride`): a ray gives the road's height, and the
    sphere follows it up briskly, hugs it over crests, and leaves it only when the ground
@@ -402,6 +477,5 @@ car body sits on top of it and is never simulated. Each physics tick, the code:
 
 Every number that shapes a car's feel lives in its `.tres` file in `cars/`.
 
-Known limitation: the corners of very long vehicles (the bus) can still clip into buildings
-in tight diagonal hits. A box-shaped body collider replacing the bumper rays is on the list
-for Milestone 5.
+Known limitation: in tight junctions two traffic cars turning together now and then clip
+through each other's corners for a moment.

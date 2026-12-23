@@ -53,6 +53,17 @@ var _arrow: Polygon2D
 var _map_timer := 0.0
 var _toast: Label
 var _toast_time := 0.0
+var police: Police
+var _damage_bar: Control
+var _damage_fill: ColorRect
+var _damage_label: Label
+var _shown_damage := -1.0
+var _chase_box: Control
+var _chase_label: Label
+var _chase_note: Label
+var _chase_lamps: Array[ColorRect] = []
+var _cop_dots: Array[Polygon2D] = []
+var _flash := 0.0
 var _help_time := 15.0
 
 
@@ -190,6 +201,8 @@ func _process(delta: float) -> void:
 				toast(place.to_upper(), 2.8)
 			_place = place
 	_car_name.text = car.stats.display_name
+	_show_damage(delta)
+	_show_chase(delta)
 	# Minimap: north-up, centred on the car, redrawn 20 times a second to save GPU.
 	var p: Vector3 = car.model.global_position
 	if _in_race:
@@ -239,6 +252,8 @@ func _build() -> void:
 	speed_box.add_child(_label("MPH", 18, HORIZONTAL_ALIGNMENT_RIGHT))
 	_car_name = _label("", 20, HORIZONTAL_ALIGNMENT_RIGHT)
 	speed_box.add_child(_car_name)
+	_build_damage_bar(speed_box)
+	_build_chase_banner(root)
 
 	# Mode, top centre.
 	_mode = _label("CRUISE", 26, HORIZONTAL_ALIGNMENT_CENTER)
@@ -275,6 +290,115 @@ func _build() -> void:
 
 	_build_minimap(root)
 	_build_race_hud(root)
+
+
+# --- Damage and police ------------------------------------------------------------------
+
+const BAR := Vector2(190, 12)
+
+
+func _build_damage_bar(box: VBoxContainer) -> void:
+	_damage_label = _label("DAMAGE", 14, HORIZONTAL_ALIGNMENT_RIGHT)
+	box.add_child(_damage_label)
+	_damage_bar = ColorRect.new()
+	(_damage_bar as ColorRect).color = Color(0, 0, 0, 0.55)
+	_damage_bar.custom_minimum_size = BAR
+	_damage_bar.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_damage_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(_damage_bar)
+	_damage_fill = ColorRect.new()
+	_damage_fill.position = Vector2(2, 2)
+	_damage_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_damage_bar.add_child(_damage_fill)
+
+
+func _show_damage(delta: float) -> void:
+	_flash = fmod(_flash + delta, 0.6)
+	var d: float = car.damage
+	if _shown_damage < 0.0 or d < _shown_damage:
+		_shown_damage = d
+	_shown_damage = move_toward(_shown_damage, d, delta * 0.9)
+	_damage_fill.size = Vector2((BAR.x - 4.0) * _shown_damage, BAR.y - 4.0)
+	var c := Color(0.45, 0.85, 0.4).lerp(Color(1.0, 0.8, 0.15), clampf(_shown_damage / 0.5, 0.0, 1.0))
+	if _shown_damage > 0.5:
+		c = Color(1.0, 0.8, 0.15).lerp(Color(1.0, 0.2, 0.12), clampf((_shown_damage - 0.5) / 0.3, 0.0, 1.0))
+	if d > 0.8 and _flash < 0.3:
+		c = c.lightened(0.45)  # one more and that's it
+	_damage_fill.color = c
+	_damage_label.text = "WRECKED" if car.wrecked else "DAMAGE"
+
+
+## Top right (under your place, in a race): flashing while the police are after you.
+func _build_chase_banner(root: Control) -> void:
+	var box := VBoxContainer.new()
+	box.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	box.position = Vector2(-40, 132)
+	box.add_theme_constant_override("separation", 0)
+	box.visible = false
+	root.add_child(box)
+	_chase_box = box
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_END
+	row.add_theme_constant_override("separation", 8)
+	box.add_child(row)
+	for i in 2:
+		var lamp := ColorRect.new()
+		lamp.custom_minimum_size = Vector2(26, 14)
+		lamp.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		lamp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_chase_lamps.append(lamp)
+	row.add_child(_chase_lamps[0])
+	_chase_label = _label("POLICE", 28, HORIZONTAL_ALIGNMENT_CENTER)
+	row.add_child(_chase_label)
+	row.add_child(_chase_lamps[1])
+	_chase_note = _label("", 16, HORIZONTAL_ALIGNMENT_RIGHT)
+	box.add_child(_chase_note)
+
+
+func _show_chase(_delta: float) -> void:
+	var on := police != null and police.chasing
+	_chase_box.visible = on
+	var n := 0
+	if on:
+		var first := _flash < 0.3
+		_chase_lamps[0].color = Color(1.0, 0.12, 0.1) if first else Color(0.3, 0.02, 0.02)
+		_chase_lamps[1].color = Color(0.02, 0.05, 0.35) if first else Color(0.2, 0.4, 1.0)
+		if police.stopping > 0.05:
+			_chase_note.text = "Stay put..."
+		elif police.losing > 0.05:
+			_chase_note.text = "Losing them... %d" % ceili(police.lose_after * (1.0 - police.losing))
+		else:
+			_chase_note.text = "Lose them, or pull over"
+		for c in police.active:
+			if c.state != Cop.CHASE or c.car.wrecked:
+				continue
+			if n >= _cop_dots.size():
+				_cop_dots.append(_make_cop_dot())
+			var dot := _cop_dots[n]
+			var half := MINIMAP_SIZE * 0.5
+			var away: Vector3 = c.car.model.global_position - car.model.global_position
+			var spot := (Vector2(away.x, away.z) / _map_cam.size * MINIMAP_SIZE).clamp(
+					Vector2(6.0 - half, 6.0 - half), Vector2(half - 6.0, half - 6.0))
+			dot.position = Vector2(half, half) + spot
+			dot.color = Color(1.0, 0.2, 0.15) if first == (n % 2 == 0) else Color(0.3, 0.5, 1.0)
+			dot.visible = true
+			n += 1
+	for i in range(n, _cop_dots.size()):
+		_cop_dots[i].visible = false
+
+
+func _make_cop_dot() -> Polygon2D:
+	var dot := Polygon2D.new()
+	dot.polygon = PackedVector2Array([Vector2(-5, -5), Vector2(5, -5), Vector2(5, 5), Vector2(-5, 5)])
+	var edge := Line2D.new()
+	edge.points = dot.polygon
+	edge.closed = true
+	edge.width = 1.5
+	edge.default_color = Color(1, 1, 1, 0.9)
+	dot.add_child(edge)
+	_map_overlay.add_child(dot)
+	return dot
 
 
 const MINIMAP_SIZE := 200.0

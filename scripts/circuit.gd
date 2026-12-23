@@ -35,6 +35,15 @@ func mode_id() -> String:
 	return "circuit"
 
 
+## The marshals get a wrecked car going again: it only costs you time.
+func restore_time() -> float:
+	return 4.0
+
+
+func closed_course() -> bool:
+	return true
+
+
 ## One set of gates, used again every lap.
 func _build_gates() -> void:
 	laps = lap_choice if lap_choice > 0 else int(race["laps"])
@@ -80,7 +89,8 @@ func _close_streets() -> void:
 	_barriers.name = "Barriers"
 	add_child(_barriers)
 	_barriers.build(race["walls"], race["turns"], _ring)
-	_was_open = [traffic.density, people.density]
+	_was_open = [traffic.density, people.density, traffic.patrols]
+	traffic.patrols = 0
 	traffic.density = 0.0
 	people.density = 0.0
 	traffic.reset_around()
@@ -97,6 +107,7 @@ func stop() -> void:
 		car.road_finder = _finder
 		traffic.density = _was_open[0]
 		people.density = _was_open[1]
+		traffic.patrols = _was_open[2]
 		super.stop()
 		traffic.reset_around()
 		people.reset_around()

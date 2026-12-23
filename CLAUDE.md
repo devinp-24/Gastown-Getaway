@@ -33,6 +33,12 @@ the content rule.
   (`races/circuit.json`) and the
   opponents' racing lines (`races/lines/`) come from `tools/make_races.py`: edit the lists there
   (checkpoints by landmark key, OSM name or street) and regenerate; never hand-edit the JSON.
+- After changing damage or police numbers, run `--only=damage`, `--only=police` and a few
+  `--only=chase` runs (see "Police" in `docs/DESIGN.md`), plus `--only=checkpoint --all-races`:
+  opponents mustn't wreck themselves.
+- After changing collisions or opponents, run `--only=collision` and `--only=pace` (see
+  "Collisions" and "How hard the opponents are" in `docs/DESIGN.md`). The feel was chosen by
+  playing it: don't retune it from theory.
 - Facade textures in `textures/` come from `tools/make_textures.py`. Map material names are
   `<texture>_<tint>` (e.g. `condo_teal`), resolved in `vancouver.gd` `_facade()`.
 - Read "Rendering rules learned the hard way" in `docs/DESIGN.md` before touching ground,

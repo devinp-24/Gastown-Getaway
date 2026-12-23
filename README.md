@@ -3,14 +3,15 @@
 A free-roam arcade city racer set in Vancouver, inspired by **Midtown Madness** (1999).
 Built with Godot 4.8, runs on macOS (Intel and Apple Silicon) and Windows.
 
-**Status:** Milestone 5 is done: eight Checkpoint races through live traffic and eight
-Circuit races on closed lap courses, against up to seven AI drivers at three skill levels.
-Before that: traffic and buses that keep
+**Status:** Milestone 6 is done: cars dent, smoke and finally give out, and the police come
+after you for speeding, hit-and-runs and running into them. Lose them, wreck them, or pull
+over. Before that: eight Checkpoint races through live traffic and eight
+Circuit races on closed lap courses, against up to seven AI drivers at three skill levels (on
+Legendary their cars do their real top speeds); traffic and buses that keep
 to their lanes, stop at Vancouver's real traffic lights and stop signs, honk, and go flying
 when you hit them; pedestrians who leap out of your way; Blitz races through real downtown
 Vancouver (built from OpenStreetMap); the menus, with a rotating car in the showroom; and
-six cars: sedan, police car, SUV, supercar, hypercar and city bus. Next up: damage
-and police. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
+six cars: sedan, police car, SUV, supercar, hypercar and city bus. Next up: weather. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
 
 ![Gastown Getaway: Science World](docs/screenshot.png)
 ![Gastown Getaway: downtown from above](docs/aerial.png)
@@ -96,15 +97,19 @@ scripts/
   main.gd          wires everything together, car switching, pause, test hooks
   car.gd           arcade sphere-car physics and the box-built car model
   car_stats.gd     the CarStats resource type
+  car_damage.gd    dents, sparks, smoke and fire
   vancouver.gd     loads the city, materials, water, mountains, trees, street names
   landmarks.gd     hand-built landmark models, Granville neon and venue signs
   time_of_day.gd   afternoon / sunset / night / sunrise
   city_map.gd      full-screen map with fast travel
   blitz.gd         Blitz races: gates, timer, checkpoints
-  versus.gd        Checkpoint races: the grid, places, bumping
+  versus.gd        Checkpoint races: the grid, places, wrecks
   circuit.gd       Circuit races: laps, best lap, wrong way
   barriers.gd      the barriers and arrow boards round a circuit
   racer.gd         an AI opponent
+  police.gd        who gets chased, backup, getting away
+  cop.gd           a police car in a chase (drives like racer.gd, but after you)
+  contacts.gd      cars bumping into each other
   traffic/         road graph (road_net.gd), traffic AI (traffic.gd), traffic lights,
                    pedestrians
   front_end.gd     the menus: title, main, races, vehicles (showroom), controls, options, records
@@ -116,7 +121,7 @@ scripts/
   save_data.gd     best times, unlocks, settings and last menu choices
   sfx.gd           synthesised race sounds
   chase_camera.gd  near, far and hood cameras
-  hud.gd           speedometer, minimap, help, pause screen
+  hud.gd           speedometer, damage bar, minimap, police warning, help
   engine_audio.gd  synthesised engine, horn and police siren
   game_input.gd    keyboard and gamepad bindings
 ```

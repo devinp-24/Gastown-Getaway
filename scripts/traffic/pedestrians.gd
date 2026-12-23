@@ -230,7 +230,7 @@ func _process(delta: float) -> void:
 	car_vel.y = 0.0
 	# Racing opponents near enough to matter: each person watches whoever is closest.
 	var others: Array[Node3D] = []
-	for r in traffic.racers:
+	for r in traffic.racers + traffic.cops:
 		if (r as Node3D).ball.global_position.distance_squared_to(car_pos) < 250.0 * 250.0:
 			others.append(r)
 	for i in people.size():

@@ -204,16 +204,16 @@ GRID_PLACES = 8
 # "near": landmark key the start line should be close to.
 CIRCUITS = [
     {
-        "id": "gastown_ring", "name": "Gastown Ring", "time": 0, "laps": 3, "near": "steam_clock",
-        "blurb": "Brick, steam and tight corners, round the oldest streets in town.",
-        "corners": [("Water Street", "Richards Street"), ("Water Street", "Carrall Street"),
-                    ("Carrall Street", "East Cordova Street"), ("West Cordova Street", "Cambie Street")],
-    },
-    {
         "id": "georgia_flyer", "name": "Georgia Flyer", "time": 1, "laps": 3, "near": "hotel_vancouver",
         "blurb": "Flat out along six lanes of Georgia, then squeeze back up Robson.",
         "corners": [("Burrard Street", "West Georgia Street"), ("West Georgia Street", "Denman Street"),
                     ("Robson Street", "Denman Street"), ("Burrard Street", "Robson Street")],
+    },
+    {
+        "id": "gastown_ring", "name": "Gastown Ring", "time": 0, "laps": 3, "near": "steam_clock",
+        "blurb": "Brick, steam and tight corners, round the oldest streets in town.",
+        "corners": [("Water Street", "Richards Street"), ("Water Street", "Carrall Street"),
+                    ("Carrall Street", "East Cordova Street"), ("West Cordova Street", "Cambie Street")],
     },
     {
         "id": "stadium_circuit", "name": "Stadium Circuit", "time": 0, "laps": 3, "near": "bc_place",

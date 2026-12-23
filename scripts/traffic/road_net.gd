@@ -250,3 +250,159 @@ func edges_near(pos: Vector3, radius: float) -> Array:
 			for e in _grid.get(c + Vector2i(dx, dz), []):
 				out[e] = true
 	return out.keys()
+
+
+# --- Finding a way through the streets (police) -------------------------------------------
+
+var _star: AStar3D
+var _between := {}  # Vector2i(node, node) -> shortest edge joining them
+
+
+## Works out how the streets join up now, not in the first moment of a chase.
+func get_ready() -> void:
+	if _star == null:
+		_build_star()
+
+
+func _build_star() -> void:
+	_star = AStar3D.new()
+	_star.reserve_space(maxi(node_pos.size(), 1))
+	for n in node_pos.size():
+		_star.add_point(n, node_pos[n])
+	for e in e_len.size():
+		var a := e_from[e]
+		var b := e_to[e]
+		if a == b:
+			continue
+		_star.connect_points(a, b)
+		for key: Vector2i in [Vector2i(a, b), Vector2i(b, a)]:
+			if not _between.has(key) or e_len[e] < e_len[_between[key]]:
+				_between[key] = e
+
+
+## The road under (or nearest) a spot: [edge, metres from its `from` end], or [] if there's
+## none within `reach` at about this height.
+func locate(pos: Vector3, reach := 40.0) -> Array:
+	var best := []
+	var best_d := reach * reach
+	for e: int in edges_near(pos, reach + 20.0):
+		var pts := e_pts[e]
+		var cum := e_cum[e]
+		for i in pts.size() - 1:
+			var a := pts[i]
+			var b := pts[i + 1]
+			var ab := Vector2(b.x - a.x, b.z - a.z)
+			var seg := ab.length_squared()
+			if seg < 0.0001:
+				continue
+			var k := clampf(Vector2(pos.x - a.x, pos.z - a.z).dot(ab) / seg, 0.0, 1.0)
+			var q := a.lerp(b, k)
+			var d := Vector2(q.x - pos.x, q.z - pos.z).length_squared()
+			if d < best_d and absf(q.y - pos.y) < 4.0:
+				best_d = d
+				best = [e, lerpf(cum[i], cum[i + 1], k)]
+	return best
+
+
+## The way from one spot to another by road, wrong way up one-way streets if need be:
+## points down the middle of the road every `step` metres, with the road's width at each,
+## as [PackedVector3Array, PackedFloat32Array]. It runs on for `beyond` metres past the end
+## in the direction `heading_for`, and is cut off after `most` metres. [] if there's no way.
+func route(from: Vector3, facing: Vector3, to: Vector3, heading_for: Vector3, step := 4.0,
+		beyond := 40.0, most := 420.0) -> Array:
+	if _star == null:
+		_build_star()
+	var s := locate(from)
+	var t := locate(to)
+	if s.is_empty() or t.is_empty():
+		return []
+	var se: int = s[0]
+	var te: int = t[0]
+	var sd: float = s[1]
+	var td: float = t[1]
+	var raw := PackedVector3Array()
+	var wide := PackedFloat32Array()
+	var into := 1  # which way we drive along the last road
+	if se == te:
+		into = 1 if td >= sd else -1
+		_stretch(raw, wide, se, sd, td)
+	else:
+		var best := INF
+		var way := PackedInt64Array()
+		var out_dir := 1
+		for sdir: int in [1, -1]:
+			var a := end_node(se, sdir)
+			var first := e_len[se] - sd if sdir > 0 else sd
+			# Turning round costs time.
+			if tangent_at(se, sd, sdir).dot(facing) < 0.0:
+				first += 45.0
+			for tdir: int in [1, -1]:
+				var b := start_node(te, tdir)
+				var last := td if tdir > 0 else e_len[te] - td
+				if first + last + node_pos[a].distance_to(node_pos[b]) >= best:
+					continue
+				var ids := _star.get_id_path(a, b)
+				if ids.is_empty():
+					continue
+				var cost := first + last
+				for i in ids.size() - 1:
+					cost += node_pos[ids[i]].distance_to(node_pos[ids[i + 1]])
+				if cost < best:
+					best = cost
+					way = ids
+					out_dir = sdir
+					into = tdir
+		if best == INF:
+			return []
+		_stretch(raw, wide, se, sd, e_len[se] if out_dir > 0 else 0.0)
+		for i in way.size() - 1:
+			var e: int = _between[Vector2i(way[i], way[i + 1])]
+			var ahead := e_from[e] == way[i]
+			_stretch(raw, wide, e, 0.0 if ahead else e_len[e], e_len[e] if ahead else 0.0)
+		_stretch(raw, wide, te, 0.0 if into > 0 else e_len[te], td)
+	# And on past them, the way they're going.
+	if beyond > 0.0:
+		if heading_for.length_squared() > 1.0:
+			into = 1 if tangent_at(te, td, 1).dot(heading_for) >= 0.0 else -1
+		_stretch(raw, wide, te, td, clampf(td + beyond * into, 0.0, e_len[te]))
+	return _even_out(raw, wide, step, most)
+
+
+## Adds a road's centreline between two distances along it.
+func _stretch(raw: PackedVector3Array, wide: PackedFloat32Array, e: int, a: float, b: float) -> void:
+	var pts := e_pts[e]
+	var cum := e_cum[e]
+	raw.append(centre_at(e, a))
+	wide.append(e_width[e])
+	if b > a:
+		for i in pts.size():
+			if cum[i] > a and cum[i] < b:
+				raw.append(pts[i])
+				wide.append(e_width[e])
+	else:
+		for i in range(pts.size() - 1, -1, -1):
+			if cum[i] < a and cum[i] > b:
+				raw.append(pts[i])
+				wide.append(e_width[e])
+	raw.append(centre_at(e, b))
+	wide.append(e_width[e])
+
+
+## Evenly spaced points along a line, with its corners rounded off.
+static func _even_out(raw: PackedVector3Array, wide: PackedFloat32Array, step: float, most: float) -> Array:
+	var pts := PackedVector3Array()
+	var w := PackedFloat32Array()
+	var want := 0.0
+	var run := 0.0
+	for i in raw.size() - 1:
+		var seg := raw[i].distance_to(raw[i + 1])
+		while want <= run + seg and seg > 0.001 and want < most:
+			pts.append(raw[i].lerp(raw[i + 1], (want - run) / seg))
+			w.append(minf(wide[i], wide[i + 1]))
+			want += step
+		run += seg
+	for turn in 2:
+		var was := pts.duplicate()
+		for i in range(1, pts.size() - 1):
+			pts[i] = (was[i - 1] + was[i] * 2.0 + was[i + 1]) * 0.25
+	return [pts, w] if pts.size() >= 6 else []

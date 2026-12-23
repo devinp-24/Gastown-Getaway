@@ -27,6 +27,8 @@ extends Resource
 @export_group("Physics body")
 @export var ball_radius := 0.6
 @export var mass := 1200.0
+## How much of a beating it takes: 2 needs twice the crashes of 1 before it gives up.
+@export_range(0.4, 4.0) var toughness := 1.0
 
 @export_group("Look")
 ## Optional .glb model (see cars/models/README.md). Without one, the car is built

@@ -11,6 +11,12 @@ const VIEWS := [
 
 var car: Node3D
 var view := 0
+var _shake := 0.0
+
+
+## A thump. `hit`: speed lost in it (m/s).
+func shake(hit: float) -> void:
+	_shake = maxf(_shake, clampf((hit - 2.0) * 0.02, 0.0, 0.3))
 
 
 func snap() -> void:
@@ -24,6 +30,9 @@ func _physics_process(delta: float) -> void:
 	if Input.is_action_just_pressed("camera"):
 		view = (view + 1) % VIEWS.size()
 	_follow(delta, false)
+	if _shake > 0.003:
+		global_position += global_basis.x * randf_range(-_shake, _shake) + global_basis.y * randf_range(-_shake, _shake)
+		_shake *= exp(-9.0 * delta)
 
 
 func _follow(delta: float, instant: bool) -> void:

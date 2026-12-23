@@ -7,16 +7,26 @@ extends Blitz
 
 const NAMES := ["Priya", "Marcus", "Lena", "Diego", "Aiko", "Tomasz", "Zara", "Owen",
 	"Noor", "Felix", "Imani", "Kai", "Sofia", "Ravi", "Chloe", "Mateo"]
-## Skill settings on the Races screen: cornering skill, top speed (m/s), how much they
-## speed up when behind and ease off when ahead.
+## Skill settings on the Races screen. top: how fast they dare go (m/s; over 90 means the
+## car's own top speed, every straight). slip and late: how hard they corner (m/s of
+## sideways slide) and how much of the brakes they use. even: how much drivers of cars
+## faster than yours hold back in the corners, and of slower ones push. behind and ahead:
+## how much they speed up when behind you and ease off when well ahead. Measured with
+## --only=pace; see "How hard the opponents are" in docs/DESIGN.md.
 const SKILLS := [
-	{"name": "Amateur", "skill": 0.35, "top": 25.0, "behind": 0.08, "ahead": 0.42},
-	{"name": "Professional", "skill": 0.85, "top": 38.0, "behind": 0.12, "ahead": 0.16},
-	{"name": "Legendary", "skill": 0.94, "top": 42.0, "behind": 0.14, "ahead": 0.1},
+	{"name": "Amateur", "skill": 0.35, "top": 32.0, "slip": 2.2, "late": 0.48, "even": 0.0, "behind": 0.08, "ahead": 0.36},
+	{"name": "Professional", "skill": 0.9, "top": 56.0, "slip": 3.0, "late": 0.62, "even": 1.0, "behind": 0.1, "ahead": 0.16},
+	{"name": "Legendary", "skill": 0.96, "top": 200.0, "slip": 4.0, "late": 0.72, "even": 2.8, "behind": 0.06, "ahead": 0.15},
 ]
+## Cars this much faster than yours couldn't be caught however well you drove (a Cypress
+## when you're in a Cascade): they're held to about your top speed.
+const OUT_OF_REACH := 1.25
 const PAINTS := [Color(0.74, 0.05, 0.07), Color(0.98, 0.76, 0.1), Color(0.08, 0.26, 0.62),
 	Color(0.09, 0.45, 0.2), Color(0.96, 0.42, 0.08), Color(0.92, 0.92, 0.9), Color(0.45, 0.16, 0.6),
 	Color(0.05, 0.05, 0.06)]
+
+## Opponents bump into things more than you do: they take this much of the damage.
+const OPPONENT_ARMOUR := 0.45
 
 ## Set from the Races screen.
 var opponents := 5
@@ -58,7 +68,7 @@ func _line_up() -> void:
 	var paints := PAINTS.duplicate()
 	_shuffle(names)
 	_shuffle(paints)
-	var how: Dictionary = SKILLS[level]
+	var how := _how()
 	for i in count:
 		var r := _new_racer()
 		r.name = "Racer%d" % (i + 1)
@@ -69,16 +79,43 @@ func _line_up() -> void:
 		r.setup(pool[i % pool.size()], r.colour)
 		# The front of the grid is a touch quicker, so the field spreads out a little.
 		r.skill = clampf(float(how["skill"]) + lerpf(0.06, -0.06, float(i) / maxf(count - 1, 1)), 0.0, 1.0)
+		# Cars keep their real speed on the straights, so the corners even things up: in a
+		# faster car than yours they're careful there, in a slower one they attack.
+		var quicker: float = r.car.top_speed() / maxf(car.top_speed(), 1.0)
+		var even := pow(quicker, -float(how.get("even", 0.0)))
+		r.slip = clampf(float(how["slip"]) * lerpf(1.03, 0.94, float(i) / maxf(count - 1, 1)) * even, 1.2, 6.0)
+		r.late = clampf(float(how["late"]) * sqrt(even), 0.35, 0.88)
+		r.flat_out = float(how["top"]) > 90.0 and closed_course()
 		r.top_cap = float(how["top"]) * lerpf(1.04, 0.97, float(i) / maxf(count - 1, 1))
+		if quicker > OUT_OF_REACH:
+			r.top_cap = minf(r.top_cap, car.top_speed() * 0.92)
 		r.habit = _rng.randf_range(-0.8, 1.0)
 		r.set_line(routes[i % routes.size()])
 		r.start_at(_grid_spot(grid[i]), grid[i][2])
 		r.car.on_traffic_hit = traffic.on_car_hit
+		r.car.armour = OPPONENT_ARMOUR * long_race()
+		r.car.restore_after = restore_time()
+		if r.car.restore_after <= 0.0:
+			r.car.broke_down.connect(_racer_out.bind(r))
 		racers.append(r)
 	traffic.racers = racers.map(func(r): return r.car)
 	for g in grid:
 		traffic.clear_near(_grid_spot(g), 30.0)
 	hud.set_rivals(racers)
+
+
+## Circuits are closed roads. Out in the traffic, opponents who get well ahead ease off
+## more, and on the straights too: nobody can chase 180 mph through buses.
+func closed_course() -> bool:
+	return false
+
+
+## For tests: tries out other numbers.
+var tweak := {}
+
+
+func _how() -> Dictionary:
+	return SKILLS[level].merged(tweak, true) if not tweak.is_empty() else SKILLS[level]
 
 
 ## A grid place is [x, z, heading], plus its height if it's not on the ground.
@@ -156,25 +193,32 @@ func metres_left(p: Vector3, done: int) -> float:
 	return left
 
 
-## Everyone in race order: finishers first, then by checkpoints passed and distance.
-## [{name, car, you, place, time (0 = still racing), left, colour}]
+## Everyone in race order: finishers first, then by checkpoints passed and distance, then
+## anyone wrecked. [{name, car, you, place, time (0 = still racing), out, left, colour}]
 func standings() -> Array:
 	var all: Array = [{"name": "You", "car": car.stats.display_name, "you": true, "colour": Color(1, 0.2, 0.15),
-			"time": elapsed if player_finished else 0.0, "place": player_place if player_finished else 0,
+			"time": elapsed if player_finished else 0.0, "place": player_place if player_finished else 0, "out": wrecked_out,
 			"left": metres_left(car.ball.global_position, next_index), "done": next_index}]
 	for r in racers:
 		all.append({"name": r.racer_name, "car": r.car.stats.display_name, "you": false, "colour": r.colour,
-				"time": r.finish_time, "place": r.place, "left": metres_left(r.position_now(), r.next_index),
+				"time": r.finish_time, "place": r.place, "out": r.car.wrecked and restore_time() <= 0.0 and not r.finished, "left": metres_left(r.position_now(), r.next_index),
 				"done": r.next_index})
 	all.sort_custom(func(a, b):
 		if (a["place"] > 0) != (b["place"] > 0):
 			return a["place"] > 0
 		if a["place"] > 0:
 			return a["place"] < b["place"]
+		if a["out"] != b["out"]:
+			return b["out"]
 		if a["done"] != b["done"]:
 			return a["done"] > b["done"]
 		return a["left"] < b["left"])
 	return all
+
+
+func _racer_out(r: Racer) -> void:
+	if not r.finished and in_race():
+		hud.toast("%s is wrecked!" % r.racer_name, 1.6)
 
 
 func _finishers() -> int:
@@ -192,7 +236,7 @@ func _physics_process(delta: float) -> void:
 	if not in_race():
 		return
 	_contacts()
-	if running or player_finished:
+	if running or _over:
 		_clock += delta
 	for r in racers:
 		if not r.finished and r.next_index >= _legs.size():
@@ -224,12 +268,13 @@ func _update_race() -> void:
 	for i in order.size():
 		if order[i]["you"]:
 			player_place = i + 1
-	var how: Dictionary = SKILLS[level]
+	var how := _how()
+	var ease_off := minf(float(how["ahead"]) * (1.0 if closed_course() else 1.8), 0.42)
 	var mine := metres_left(car.ball.global_position, next_index)
 	for r in racers:
 		var gap := metres_left(r.position_now(), r.next_index) - mine  # + means they're behind
 		r.pace = 1.0 + clampf((gap - 40.0) / 300.0, 0.0, 1.0) * float(how["behind"]) \
-				- clampf((-gap - 40.0) / 220.0, 0.0, 1.0) * float(how["ahead"])
+				- clampf((-gap - 40.0) / 220.0, 0.0, 1.0) * ease_off
 
 
 func start(i: int) -> void:
@@ -238,6 +283,14 @@ func start(i: int) -> void:
 
 
 func _end(success: bool) -> void:
+	if wrecked_out:
+		running = false
+		_over = true
+		car.controls_enabled = false
+		sfx.fail()
+		hud.toast("WRECKED!", 2.0)
+		finished.emit(race, false, elapsed)
+		return
 	player_place = _finishers() + 1
 	player_finished = true
 	running = false
@@ -283,6 +336,9 @@ func obstacles(me: Racer, pos: Vector3, reach: float) -> Array:
 	for r in racers:
 		if r != me and r.position_now().distance_squared_to(pos) < r2:
 			out.append(_as_obstacle(r.car))
+	for c: Node3D in traffic.cops:
+		if c.ball.global_position.distance_squared_to(pos) < r2:
+			out.append(_as_obstacle(c))
 	if car.ball.global_position.distance_squared_to(pos) < r2:
 		out.append(_as_obstacle(car))
 	return out
@@ -300,69 +356,8 @@ func spot_free(me: Racer, p: Vector3) -> bool:
 
 # --- Racers bumping into each other ------------------------------------------------------
 
-## The cars' physics balls are much shorter than their bodies, so contact between racing
-## cars (yours too) is worked out here: each car is a row of circles along its length.
-## Overlapping cars are pushed apart, share momentum by weight, and a knock off-centre
-## turns them, so you can tip a rival into a spin.
 func _contacts() -> void:
-	var all: Array[Node3D] = [car]
-	for r in racers:
-		all.append(r.car)
-	for i in all.size():
-		for j in range(i + 1, all.size()):
-			_contact(all[i], all[j])
-
-
-func _contact(a: Node3D, b: Node3D) -> void:
-	var pa: Vector3 = a.ball.global_position
-	var pb: Vector3 = b.ball.global_position
-	var la: float = a.half_length()
-	var lb: float = b.half_length()
-	var d := Vector2(pb.x - pa.x, pb.z - pa.z)
-	if absf(pb.y - pa.y) > 2.0 or d.length_squared() > (la + lb + 1.0) * (la + lb + 1.0):
-		return
-	var ra: float = a.stats.body_size.x * 0.5
-	var rb: float = b.stats.body_size.x * 0.5
-	var fa: Vector3 = a.forward()
-	var fb: Vector3 = b.forward()
-	var na := ceili(la / ra)
-	var nb := ceili(lb / rb)
-	var deep := 0.0
-	var normal := Vector2.ZERO
-	var arm_a := 0.0
-	var arm_b := 0.0
-	for i in na:
-		var oa := lerpf(-la + ra, la - ra, float(i) / maxf(na - 1, 1))
-		var ca := Vector2(pa.x + fa.x * oa, pa.z + fa.z * oa)
-		for j in nb:
-			var ob := lerpf(-lb + rb, lb - rb, float(j) / maxf(nb - 1, 1))
-			var cb := Vector2(pb.x + fb.x * ob, pb.z + fb.z * ob)
-			var gap := ca.distance_to(cb)
-			if ra + rb - gap > deep:
-				deep = ra + rb - gap
-				normal = (cb - ca) / maxf(gap, 0.01) if gap > 0.01 else d.normalized()
-				arm_a = oa
-				arm_b = ob
-	if deep <= 0.0:
-		return
-	var n := Vector3(normal.x, 0.0, normal.y)
-	var ma: float = a.stats.mass
-	var mb: float = b.stats.mass
-	var share_a := mb / (ma + mb)
-	var share_b := ma / (ma + mb)
-	var closing: float = (a.ball.linear_velocity - b.ball.linear_velocity).dot(n)
-	var hit := maxf(closing, 0.0) * 1.25
-	var push := minf(deep * 5.0, 3.0)
-	var apart := maxf(push + minf(closing, 0.0), 0.0) if closing <= 0.0 else push
-	a.ball.linear_velocity -= n * (hit + apart) * share_a
-	b.ball.linear_velocity += n * (hit + apart) * share_b
-	if hit > 0.5:
-		# Turning effect: knocked at one end, a car swings round.
-		a.knock_turn(_twist(fa, arm_a, -n) * hit * share_a)
-		b.knock_turn(_twist(fb, arm_b, n) * hit * share_b)
-
-
-## Yaw from a push `n` at `arm` metres ahead of a car's middle, facing `f`.
-static func _twist(f: Vector3, arm: float, n: Vector3) -> float:
-	var left := Vector3(f.z, 0.0, -f.x)
-	return clampf(arm * n.dot(left) * 0.09, -0.35, 0.35)
+	for i in racers.size():
+		Contacts.bump(car, racers[i].car)
+		for j in range(i + 1, racers.size()):
+			Contacts.bump(racers[i].car, racers[j].car)
