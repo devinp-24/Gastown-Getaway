@@ -49,10 +49,11 @@ ENGINES = {
     "tantalus": dict(speeds=[750, 1700, 3000, 4600, 6900], cyl=6, fire=order(1, 5, 3, 6, 2, 4), bank=[0, 0, 0, 1, 1, 1],
                      head=[.45, .5, .55, .45, .5, .55], pipes=[2.5, 2.62], muffle=2900, boom=105, boom_db=5, drive=1.7,
                      rough=.24, intake=.24, valves=.03, ring=0.28, extras=["turbo", "pops"], bright=230, flow=0.5, edge=9),
-    # Flat-plane V8 to 8,500: both banks fire evenly, short pipes, hardly a muffler. It howls.
+    # Flat-plane V8 to 8,500: both banks fire evenly, hardly a muffler. It howls. Keep the pipes a
+    # little unequal: all the same, it sings pure notes like a piano; too different, it growls.
     "fiamma": dict(speeds=[1000, 2200, 3700, 5600, 8500], cyl=8, fire=order(1, 5, 3, 7, 4, 8, 2, 6), bank=[0, 0, 0, 0, 1, 1, 1, 1],
-                   head=[.42, .43, .43, .42, .42, .43, .43, .42], pipes=[1.15, 1.18], muffle=3600, boom=560, boom_db=5, drive=2.0,
-                   rough=.1, intake=.2, valves=.035, ring=.16, sharp=1.2, vary=.03, split=.06, edge=11, bright=330, flow=.2, extras=["pops"]),
+                   head=[.41, .45, .42, .47, .40, .46, .43, .48], pipes=[2.2, 2.3], muffle=3900, boom=150, boom_db=3, drive=2.0,
+                   rough=.3, intake=.3, valves=.035, ring=.26, sharp=1.2, vary=.12, split=.1, edge=10, bright=235, flow=.27, extras=["pops"]),
     # Sixteen cylinders and four turbos: a deep, dense roar and a lot of air.
     "velox": dict(speeds=[800, 1800, 3000, 4500, 6800], cyl=16,
                   fire=order(1, 14, 9, 4, 7, 12, 15, 6, 13, 8, 3, 16, 11, 2, 5, 10), bank=[0] * 8 + [1] * 8,
@@ -135,6 +136,8 @@ def motor(name, spec):
                 if mult in (4.02, 5, 6, 8):  # carry the low speeds, where the main tone is too deep for small speakers
                     on, off = on + .35 * min(1, 110 / f) ** .7, off + .2 * min(1, 110 / f) ** .7
                 lev = (on if load else off) * min(1.0, (hz / 120) ** .3) * (1 if hz < 2500 else 2500 / hz)
+                if i == 2 and mult % 1 > .1:  # no in-between tones yet: with the main one they make a chord
+                    lev = 0
                 k = whole(hz)
                 wob = 0.25 * np.sin(2 * np.pi * (3 * t + rng.random()))
                 for det, a in ((0, 1.0), (1, .35), (-1, .3)):   # a slow shimmer between close tones
@@ -150,9 +153,35 @@ def motor(name, spec):
             hiss *= np.exp(-((np.log(np.maximum(fr, 1) / (f * 5 + 300))) ** 2) / .5)
             air = np.fft.irfft(hiss, n)
             x += spec["air"] * air / air.std()
+            if i < 3:  # pulling away: see pull_away()
+                x = pull_away(name, i, f, load, x)
             save(f"engines/{name}_{i}_{'on' if load else 'off'}", norm(np.tanh(x * .5), 0.95, rms=0.2), True)
         info["speeds"].append(f)
     return info
+
+
+def pull_away(name, i, f, load, chord):
+    """The three slowest loops. Several clean tones at once sound like a chord on an instrument
+    there, so instead: one motor tone with soft overtones, inside a hush of gear and road noise.
+    The third loop starts to let in the full sound of the two fastest."""
+    n = len(chord)
+    t = np.arange(n) / n
+    rng = np.random.default_rng(100 + 10 * len(name) + 2 * i + load)
+    k = max(1, round(f * 1.5))
+    # The tone wavers a little, as gears and load do: never the clean line of an organ pipe.
+    drift = shaped(n, lambda hz: np.exp(-(hz / 9) ** 2) * (hz > .9), rng)
+    phase = 2 * np.pi * k * t + .5 * drift
+    swell = 1 + .16 * shaped(n, lambda hz: np.exp(-(hz / 14) ** 2) * (hz > .9), rng)
+    tone = sum(a * np.sin(h * phase + h) for h, a in ((1, 1.0), (2, .32), (3, .12), (4, .07), (5, .04)))
+    tone *= swell * (1.0 if load else .55)
+    # Noise that rises with the motor and is shaped by its turning.
+    hush = shaped(n, lambda hz: (bump(hz, 260 + 1.6 * f, .75) + .35 * bump(hz, 900 + 4 * f, .6)) / np.sqrt(hz), rng)
+    hush *= 1 + .3 * np.sin(phase)
+    x = [.5, .7, .85][i] * tone + [.75, .6, .5][i] * hush
+    if i == 2:
+        x = .85 * x / x.std() + .35 * chord / chord.std()
+        x *= chord.std() / x.std()
+    return x
 
 
 # --- Everything else -------------------------------------------------------------------------

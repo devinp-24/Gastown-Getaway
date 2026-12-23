@@ -283,12 +283,19 @@ Nothing is sampled from a recording: `tools/make_sounds.py` and `tools/make_musi
   unevenly into separate exhausts (`split`); a flat-plane V8 fires evenly, so it howls. Each
   engine has loops at five speeds, on and off the throttle, that all last a whole number of
   engine cycles. `engine_audio.gd` plays all ten in step and fades between the nearest two.
-- **Electric cars** are motor tones over a growl, silent standing still, with one gear.
+- **Electric cars** are motor tones over a growl, silent standing still, with one gear. Pulling away
+  they're a single gliding tone in soft noise (`pull_away()`): several clean tones there sound like a
+  chord on an instrument, and a sudden start like a struck key. Their fast loops are signed off.
 - `gearbox.gd` is only for sound: revs rise and drop with the gears. It never touches physics.
 - Turbo whistle and dump valve, pops on lift-off and hard shifts, tyre squeal (a hiss in the wet
   or snow) and wind are in `engine_audio.gd`. Opponents play one loop each, in 3D.
-- To check without ears: `--only=listen` (no `--fixed-fps`) records every car flat out through the
-  gears to `/tmp/listen`; look at the spectrograms for steps, clicks or missing harmonics.
+- **Dev has signed off** the Cruiser, Kits and Velox: use them as the yardstick. Too few strong tones
+  (the first Fiamma had 60% of its energy in a handful) sounds like a piano; too even a spread
+  loses the main note. The good ones have 25-40% there.
+- To check without ears: `godot --path . --write-movie /tmp/x.avi --fixed-fps 60 -- --autotest
+  --only=listen [--car=N]` records every car flat out through the gears to `/tmp/listen`; look at the
+  spectrograms for steps, clicks or missing harmonics. Never record headless: it changes pitch only
+  ten times a second, so a rising engine turns into separate notes.
 - **Music:** four tracks written as notes in `make_music.py`. One is for the menus; the others are
   shuffled while driving, twice through each. `music.gd` fades and ducks them.
 

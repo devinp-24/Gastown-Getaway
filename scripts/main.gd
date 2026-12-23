@@ -3506,8 +3506,11 @@ func _sound_test() -> void:
 	_log("sound checked")
 
 
-## Tool, not a check: records what each car sounds like (in real time: leave out --fixed-fps).
-## `--only=listen [--car=N] [--out=folder]`: idle, flat out through the gears, lift, slide.
+## Tool, not a check: records what each car sounds like: idle, flat out through the gears, lift,
+## slide. Always run it in movie mode, `godot --path . --write-movie /tmp/x.avi --fixed-fps 60 --
+## --autotest --only=listen [--car=N] [--out=folder]`: there the sound is mixed frame by frame, as
+## on real speakers. Headless mixes it ten times a second, which turns every rise into a staircase
+## of separate notes that the game doesn't have.
 func _listen_test() -> void:
 	if not "--only=listen" in OS.get_cmdline_user_args():
 		return
@@ -3518,6 +3521,9 @@ func _listen_test() -> void:
 			out = a.get_slice("=", 1)
 		elif a.begins_with("--car="):
 			only = int(a.get_slice("=", 1))
+	if not OS.has_feature("movie"):
+		push_warning("listen: use --write-movie, or rising sounds come out as steps")
+	get_viewport().disable_3d = true
 	DirAccess.make_dir_recursive_absolute(out)
 	var rec := AudioEffectRecord.new()
 	AudioServer.add_bus_effect(0, rec)
@@ -3546,5 +3552,6 @@ func _listen_test() -> void:
 		var wav := rec.get_recording()
 		wav.save_to_wav("%s/%s.wav" % [out, CARS[i].display_name.to_snake_case()])
 		print("  recorded %s" % CARS[i].display_name)
+	get_viewport().disable_3d = false
 	floor_.queue_free()
 	car.respawn()

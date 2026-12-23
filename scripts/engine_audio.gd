@@ -35,6 +35,7 @@ var _extras: Array = []
 var _electric := false
 var _load := 0.0
 var _boost := 0.0
+var _pull := 0.0
 var _turbo: AudioStreamPlayer
 var _blow: AudioStreamPlayer
 var _pop: AudioStreamPlayer
@@ -130,7 +131,8 @@ func _engine(delta: float, throttle: float, frac: float, dead: bool) -> void:
 	var mix := clampf(log(now / float(_speeds[lo])) / log(float(_speeds[lo + 1]) / float(_speeds[lo])), 0.0, 1.0)
 	var loud: float
 	if _electric:  # silent standing still
-		loud = clampf(frac * 5.0 + throttle * 0.35, 0.0, 1.0) * (0.45 + 0.35 * gearbox.revs) * (0.6 + 0.4 * _load)
+		_pull = lerpf(_pull, throttle, 1.0 - exp(-3.5 * delta))  # swells in: at once, it's a struck note
+		loud = clampf(frac * 5.0 + _pull * 0.35, 0.0, 1.0) * (0.45 + 0.35 * gearbox.revs) * (0.6 + 0.4 * _load)
 	else:
 		loud = (0.62 + 0.38 * gearbox.revs) * (0.68 + 0.32 * _load)
 	if dead:

@@ -29,4 +29,4 @@ wheelbase = 2.6
 body_color = Color(0.68, 0, 0.01, 1)
 camera_scale = 1.0
 engine_sound = "fiamma"
-gears = 8
+gears = 7
