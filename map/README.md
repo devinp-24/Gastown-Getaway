@@ -14,6 +14,7 @@ curl -LO https://download.bbbike.org/osm/bbbike/Vancouver/Vancouver.osm.pbf
 python3 tools/osm_extract.py Vancouver.osm.pbf build/osm_raw.pkl
 python3 tools/build_city.py build/osm_raw.pkl map
 python3 tools/make_races.py build/osm_raw.pkl map/vancouver.json races/blitz.json
+python3 tools/make_props.py
 ```
 
 Then open the project in Godot so it re-imports `vancouver.glb`.
@@ -29,6 +30,8 @@ Then open the project in Godot so it re-imports `vancouver.glb`.
   bounds.
 - **roads.json**: the street graph for traffic: junctions (with traffic lights and stop
   signs from OSM) and street segments with lane counts, one-way flags and widths.
+- **props.json**: newspaper boxes, mailboxes, bins, hydrants, parking meters and signs
+  (kind, x, z, direction, colour), from `tools/make_props.py`.
 
 Coordinates are metres with x = east, y = up and z = south, with (0, 0) fixed at
 latitude 49.289, longitude -123.1265. The area covered is latitude 49.262 to 49.317 and longitude -123.1655 to -123.095:

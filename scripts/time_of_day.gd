@@ -40,20 +40,62 @@ func apply(i: int) -> void:
 	index = i
 	var p: Dictionary = PRESETS[i]
 	sun.rotation_degrees = Vector3(-p["elev"], p["yaw"], 0.0)
-	sun.light_color = p["sun"]
-	sun.light_energy = p["energy"]
+	# The weather goes on top: grey skies, a weaker sun, thicker air.
+	var w := Weather.now()
+	var grey: float = w["grey"]
+	var top := _overcast(p["top"], p["horizon"], grey, 0.82)
+	var horizon := _overcast(p["horizon"], p["horizon"], grey, 0.95)
+	sun.light_color = (p["sun"] as Color).lerp(Color(0.9, 0.94, 1.0), grey * 0.8)
+	sun.light_energy = p["energy"] * float(w["sun"])
+	sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY if grey > 0.5 else DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
+	sun.directional_shadow_max_distance = w["shadows"]
+	# Under cloud there are no hard edges between light and shade.
+	sun.shadow_opacity = 1.0 - 0.65 * grey
 	var sky := env.sky.sky_material as ProceduralSkyMaterial
-	sky.sky_top_color = p["top"]
-	sky.sky_horizon_color = p["horizon"]
-	sky.ground_horizon_color = p["horizon"]
-	sky.ground_bottom_color = (p["top"] as Color).darkened(0.4)
-	env.ambient_light_energy = p["ambient"]
-	env.fog_light_color = p["horizon"]
+	sky.sky_top_color = top
+	sky.sky_horizon_color = horizon
+	sky.ground_horizon_color = horizon
+	sky.ground_bottom_color = top.darkened(0.4)
+	sky.sky_cover = _clouds() if grey > 0.0 else null
+	sky.sky_cover_modulate = Color(horizon.r, horizon.g, horizon.b, grey * 0.55)
+	env.ambient_light_energy = p["ambient"] * float(w["ambient"])
+	env.fog_light_color = horizon
+	env.fog_density = w["fog"]
 	var night: float = p["night"]
 	# Neon and windows bloom a little after dark.
 	env.glow_enabled = night > 0.3
 	env.glow_intensity = 0.6 + night * 0.6
 	env.glow_hdr_threshold = 1.0
-	city.set_night(night)
-	city.set_scenery_colours(p["rock"], p["snow"], p["water"])
-	changed.emit(p["name"], night)
+	city.set_night(maxf(night, w["lit"]))
+	city.set_weather(w["wet"], w["snow"])
+	city.set_scenery_colours((p["rock"] as Color).lerp(p["snow"], float(w["snow"]) * 0.6).lerp(horizon, grey * 0.35),
+			(p["snow"] as Color).lerp(horizon, grey * 0.35), (p["water"] as Color).lerp(horizon.darkened(0.55), grey * 0.4))
+	changed.emit(p["name"], maxf(night, w["lit"]))
+
+
+## A sky colour under cloud: no hue left, and about as bright as the horizon was.
+func _overcast(c: Color, horizon: Color, grey: float, level: float) -> Color:
+	var l := horizon.get_luminance() * level * 0.85
+	return c.lerp(Color(l * 0.96, l, l * 1.05), grey)
+
+
+var _cover: ImageTexture
+
+
+## Soft grey clouds for the whole sky, made once.
+func _clouds() -> ImageTexture:
+	if _cover == null:
+		var noise := FastNoiseLite.new()
+		noise.seed = 8
+		noise.frequency = 0.018
+		noise.fractal_octaves = 4
+		var img := noise.get_seamless_image(512, 256, false, false, 0.15, true)
+		img.convert(Image.FORMAT_RGBA8)
+		for y in 256:
+			for x in 512:
+				var v := smoothstep(0.35, 0.75, img.get_pixel(x, y).r)
+				# Thinner towards the horizon and none below it.
+				var up := clampf((118.0 - y) / 50.0, 0.0, 1.0)
+				img.set_pixel(x, y, Color(1, 1, 1, v * up))
+		_cover = ImageTexture.create_from_image(img)
+	return _cover

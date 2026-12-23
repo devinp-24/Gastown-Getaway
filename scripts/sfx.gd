@@ -8,6 +8,9 @@ var _cache := {}
 var _bang: AudioStreamPlayer  # its own player, so a crash never cuts off a chime
 var _bangs: Array[AudioStreamWAV] = []
 var _last_bang := 0
+var _clank: AudioStreamPlayer
+var _clanks: Array[AudioStreamWAV] = []
+var _maker := 0
 var _scrape: AudioStreamPlayer
 var car: Node3D  # yours, for the sound of scraping along a wall
 
@@ -29,6 +32,23 @@ func _ready() -> void:
 	add_child(_scrape)
 	for i in 3:
 		_bangs.append(_make_bang(i))
+	_clank = AudioStreamPlayer.new()
+	_clank.bus = "Effects"
+	_clank.max_polyphony = 5
+	add_child(_clank)
+	# These take half a second to make: in the background, long before you hit anything.
+	_maker = WorkerThreadPool.add_task(_make_clanks)
+
+
+func _make_clanks() -> void:
+	var made: Array[AudioStreamWAV] = []
+	for k in 7:
+		made.append(_make_clank(k))
+	_clanks = made
+
+
+func _exit_tree() -> void:
+	WorkerThreadPool.wait_for_task_completion(_maker)
 
 
 ## Metal on something solid. `hit`: speed lost in it (m/s).
@@ -130,6 +150,54 @@ func _play(key: String, notes: Array, volume := -6.0) -> void:
 func _process(_delta: float) -> void:
 	if car:
 		scrape(0.0 if get_tree().paused or not car.model.visible else car.scraping)
+
+
+## Street furniture going over. `kind`: see street_props.gd. `loud` 0..1.
+func clatter(kind: int, loud: float) -> void:
+	if _clanks.is_empty():
+		return  # still being made
+	_clank.stream = _clanks[kind]
+	_clank.volume_db = linear_to_db(maxf(loud, 0.02)) - 3.0
+	_clank.pitch_scale = randf_range(0.88, 1.14)
+	_clank.play()
+
+
+## Hollow boxes thud, posts ring, and all of it lands again a moment later.
+func _make_clank(kind: int) -> AudioStreamWAV:
+	# [length, thud pitch, thud, ring pitch, ring, how fast the ring dies]
+	var how: Array = [
+		[0.7, 170.0, 0.9, 640.0, 0.25, 13.0], [0.7, 110.0, 1.0, 420.0, 0.3, 11.0], [0.8, 210.0, 0.7, 890.0, 0.35, 10.0],
+		[0.8, 90.0, 0.9, 1250.0, 0.35, 8.0], [0.7, 260.0, 0.3, 1900.0, 0.5, 9.0], [0.9, 230.0, 0.3, 1500.0, 0.5, 7.0],
+		[1.5, 80.0, 0.9, 520.0, 0.6, 3.6]][kind]
+	var count := int(how[0] * RATE)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 300 + kind
+	var tones: Array = []
+	for i in 5:
+		tones.append(float(how[3]) * [1.0, 1.51, 2.34, 2.97, 4.12][i] * rng.randf_range(0.97, 1.03))
+	var hits := [[0.0, 1.0], [0.19 + kind * 0.02, 0.45], [0.36 + kind * 0.03, 0.22]]
+	var low := 0.0
+	for i in count:
+		var t := float(i) / RATE
+		var x := rng.randf_range(-1.0, 1.0)
+		low = lerpf(low, x, 0.3)
+		var v := 0.0
+		for h: Array in hits:
+			var u: float = t - h[0]
+			if u < 0.0:
+				continue
+			var a: float = h[1] * minf(1.0, u * 1200.0)
+			v += a * (sin(TAU * how[1] * u) * exp(-u * 26.0) * how[2] + low * exp(-u * 40.0) * 0.9)
+			for n: float in tones:
+				v += a * sin(TAU * n * u) * exp(-u * how[5]) * how[4] * 0.2
+		data.encode_s16(i * 2, int(clampf(v * 0.8, -1.0, 1.0) * 30000.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = RATE
+	wav.data = data
+	return wav
 
 
 ## Running along a wall: `speed` in m/s (0 = not). Called every frame.

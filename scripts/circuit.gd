@@ -89,6 +89,8 @@ func _close_streets() -> void:
 	_barriers.name = "Barriers"
 	add_child(_barriers)
 	_barriers.build(race["walls"], race["turns"], _ring)
+	if props:
+		props.clear_beside(race["walls"])
 	_was_open = [traffic.density, people.density, traffic.patrols]
 	traffic.patrols = 0
 	traffic.density = 0.0
@@ -105,6 +107,8 @@ func stop() -> void:
 		_barriers.get_node("Solid").process_mode = Node.PROCESS_MODE_DISABLED
 		_barriers = null
 		car.road_finder = _finder
+		if props:
+			props.put_back()
 		traffic.density = _was_open[0]
 		people.density = _was_open[1]
 		traffic.patrols = _was_open[2]

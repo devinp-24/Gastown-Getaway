@@ -12,6 +12,7 @@ signal go(setup: Dictionary)
 signal quit_game
 ## Time of day picked on the Races screen: previewed live behind the menus.
 signal time_preview(index: int)
+signal weather_preview(index: int)
 
 const TIMES := ["Afternoon", "Sunset", "Night", "Sunrise"]
 const OPPONENTS := [3, 5, 7]
@@ -56,9 +57,11 @@ var opponents := 1  # index into OPPONENTS
 var level := 0  # index into Versus.SKILLS
 var start := 0
 var time := 0
+var weather := 0
 var traffic := 2  # index into DENSITIES
 var peds := 2
 var police := 2
+var _time_sel: MenuSelector
 var car := 0
 var screen := ""
 
@@ -122,6 +125,7 @@ func open(at := "title") -> void:
 	_load_choices()
 	_root.visible = true
 	if at == "title":
+		weather_preview.emit(weather)
 		time_preview.emit(time)  # the fly-by starts in your last time of day
 	show_screen(at)
 
@@ -304,6 +308,22 @@ func _races() -> void:
 		b.toggled.connect(func(on: bool):
 			if on:
 				_mode_button = b)
+	# The conditions go with every mode, so they sit under the modes.
+	modes.add_child(_gap(4))
+	modes.add_child(UiKit.heading("Time of Day"))
+	_time_sel = MenuSelector.new(TIMES.map(func(t): return {"text": t}), time)
+	_time_sel.changed.connect(func(i: int):
+		time = i
+		time_preview.emit(i))
+	modes.add_child(_time_sel)
+	modes.add_child(UiKit.heading("Weather"))
+	var wsel := MenuSelector.new(Weather.STATES.map(func(w): return {"text": w["name"]}), weather)
+	wsel.changed.connect(func(i: int):
+		weather = i
+		weather_preview.emit(i))
+	modes.add_child(wsel)
+	for sel in [_time_sel, wsel]:
+		sel.custom_minimum_size = Vector2(330, 48)
 	row.add_child(right)
 	_nav(_main, "Select Vehicle", _vehicles)
 	_fill_race_side(right)
@@ -317,7 +337,7 @@ func _fill_race_side(right: VBoxContainer) -> void:
 	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	desc.custom_minimum_size = Vector2(500, 0)
 	var info := UiKit.label("", 22, UiKit.WHITE, UiKit.SEMI)
-	var tsel: MenuSelector = MenuSelector.new(TIMES.map(func(t): return {"text": t}), time)
+	var tsel := _time_sel
 	var lap_sel: MenuSelector = null
 	if mode == "circuit":
 		lap_sel = MenuSelector.new(range(1, MAX_LAPS + 1).map(func(n): return {"text": str(n)}), laps - 1)
@@ -392,9 +412,9 @@ func _fill_race_side(right: VBoxContainer) -> void:
 	# A circuit is closed to traffic, pedestrians and police, so it has laps to pick instead.
 	# The last place in the bottom row stays empty: the arrow button is there.
 	var rows: Array = {
-		"circuit": [["Time of Day", "Laps", ""], ["Opponents", "Skill", ""]],
-		"checkpoint": [["Traffic", "Pedestrians", "Police"], ["Time of Day", "Opponents", "Skill"]],
-	}.get(mode, [["Traffic", "Pedestrians", "Police"], ["Time of Day", "", ""]])
+		"circuit": [["Laps", "Opponents", "Skill"]],
+		"checkpoint": [["Traffic", "Pedestrians", "Police"], ["Opponents", "Skill", ""]],
+	}.get(mode, [["Traffic", "Pedestrians", "Police"]])
 	for names: Array in rows:
 		var opts := HBoxContainer.new()
 		opts.add_theme_constant_override("separation", 8)
@@ -410,11 +430,6 @@ func _fill_race_side(right: VBoxContainer) -> void:
 			match which:
 				"Laps":
 					dsel = lap_sel
-				"Time of Day":
-					dsel = tsel
-					dsel.changed.connect(func(i: int):
-						time = i
-						time_preview.emit(i))
 				"Traffic":
 					dsel = MenuSelector.new(levels, traffic)
 					dsel.changed.connect(func(i: int): traffic = i)
@@ -892,7 +907,7 @@ static func _pad_axis(axis: int, dir: float) -> String:
 func _go() -> void:
 	_save_choices()
 	go.emit({"mode": mode, "race": _race_index(), "laps": laps,
-			"opponents": OPPONENTS[opponents], "level": level, "start": start, "time": time, "car": car,
+			"opponents": OPPONENTS[opponents], "level": level, "start": start, "time": time, "weather": weather, "car": car,
 			"traffic": DENSITIES[traffic][1], "pedestrians": DENSITIES[peds][1],
 			"police": DENSITIES[police][1],
 			"paint": PAINTS[_paint.get(cars[car].display_name, 0)][1]})
@@ -917,6 +932,7 @@ func _load_choices() -> void:
 	level = clampi(int(SaveData.setting("level", 0)), 0, Versus.SKILLS.size() - 1)
 	start = clampi(int(SaveData.setting("start", 0)), 0, places.size())
 	time = clampi(int(SaveData.setting("time", 0)), 0, TIMES.size() - 1)
+	weather = clampi(int(SaveData.setting("weather", 0)), 0, Weather.STATES.size() - 1)
 	car = clampi(int(SaveData.setting("car", 0)), 0, maxi(cars.size() - 1, 0))
 	traffic = clampi(int(SaveData.setting("traffic_level", 2)), 0, DENSITIES.size() - 1)
 	peds = clampi(int(SaveData.setting("pedestrian_level", 2)), 0, DENSITIES.size() - 1)
@@ -934,6 +950,7 @@ func _save_choices() -> void:
 	SaveData.set_setting("level", level)
 	SaveData.set_setting("start", start)
 	SaveData.set_setting("time", time)
+	SaveData.set_setting("weather", weather)
 	SaveData.set_setting("car", car)
 	SaveData.set_setting("traffic_level", traffic)
 	SaveData.set_setting("pedestrian_level", peds)

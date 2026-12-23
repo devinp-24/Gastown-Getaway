@@ -128,6 +128,7 @@ var _last_vel := Vector3.ZERO
 var scraping := 0.0
 var _steady := 0.0  # > 0: someone just hit us
 var _looks: CarDamage
+var _spray: Spray
 var in_handbrake := false
 var _yaw_kick := 0.0  # spin left over from being knocked (rad/s)
 
@@ -149,6 +150,10 @@ func _ready() -> void:
 		_looks.name = "Damage"
 		_looks.car = self
 		model.add_child(_looks)
+		_spray = Spray.new()
+		_spray.name = "Spray"
+		_spray.car = self
+		model.add_child(_spray)
 	if display_only:
 		ball.freeze = true
 		ball.collision_layer = 0
@@ -372,14 +377,14 @@ func _physics_process(delta: float) -> void:
 		# Throttle: strong at low speed, fading out toward top speed.
 		if throttle > 0.0:
 			if speed < -0.5:
-				force += fwd * stats.brake_strength * throttle
+				force += fwd * stats.brake_strength * Weather.brake * throttle
 			else:
 				var room := clampf(1.0 - speed / top, 0.0, 1.0)
-				force += fwd * stats.acceleration * throttle * sqrt(room)
+				force += fwd * stats.acceleration * Weather.power * throttle * sqrt(room)
 		# Brake, then reverse once stopped.
 		if brake > 0.0:
 			if speed > 0.5:
-				force -= fwd * stats.brake_strength * brake
+				force -= fwd * stats.brake_strength * Weather.brake * brake
 			else:
 				var rev_top := stats.reverse_speed_mph / MPH
 				var room_r := clampf(1.0 + speed / rev_top, 0.0, 1.0)
@@ -389,7 +394,7 @@ func _physics_process(delta: float) -> void:
 		if wrecked:
 			force -= fwd * signf(speed) * minf(absf(speed) * 2.0, 5.0)  # rolls to a stop
 		# Grip: cancel sideways sliding. Handbrake lets the back step out.
-		var grip := stats.handbrake_grip if handbrake else stats.grip
+		var grip := (stats.handbrake_grip if handbrake else stats.grip) * Weather.grip
 		if _steady > 0.0:
 			grip *= 1.0 + steady_grip
 		force -= rgt * lateral * grip
@@ -613,7 +618,7 @@ func _update_model(delta: float, lateral: float) -> void:
 
 func _build_model() -> void:
 	for c in model.get_children():
-		if c != _looks:
+		if c != _looks and c != _spray:
 			c.queue_free()
 	if _looks:
 		_looks.new_body()

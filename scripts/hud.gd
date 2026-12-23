@@ -13,6 +13,7 @@ Camera:  C
 Change car:  Tab or 1-6
 City map:  M
 Time of day:  T
+Weather (Cruise):  Y
 Show/hide help:  F1
 Pause:  Esc
 

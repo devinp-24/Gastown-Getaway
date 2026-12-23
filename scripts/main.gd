@@ -8,6 +8,7 @@ extends Node3D
 ##     --at=LANDMARK      ...starting near a landmark (e.g. steam_clock, bc_place)
 ##     --view=N --car=N   ...with this camera view and car
 ##     --aerial           ...seen from high up instead of the chase camera
+##     --weather=N        ...in weather (0 sunny, 1 cloudy, 2 rain, 3 snow)
 ##     --time=N           ...at a time of day (0 afternoon, 1 sunset, 2 night, 3 sunrise)
 ##     --goto=X,Z[,YAW]   ...on the road nearest this spot
 ##     --cam=X,Y,Z,LX,LY,LZ  free camera at X,Y,Z looking at LX,LY,LZ
@@ -49,6 +50,8 @@ var menu_cam: Camera3D
 var traffic: Traffic
 var people: Pedestrians
 var police: Police
+var weather: Weather
+var props: StreetProps
 
 @onready var city: Node3D = $City
 @onready var car: Node3D = $Car
@@ -84,6 +87,14 @@ func _ready() -> void:
 	add_child(time_of_day)
 	time_of_day.apply(0)
 	time_of_day.changed.connect(_on_time_changed)
+	weather = Weather.new()
+	weather.name = "Weather"
+	weather.camera = cam
+	weather.car = car
+	weather.time_of_day = time_of_day
+	weather.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(weather)
+	weather.changed.connect(func(i: int): hud.toast(String(Weather.STATES[i]["name"]).to_upper()))
 
 	city_map = preload("res://scripts/city_map.gd").new()
 	city_map.city = city
@@ -131,6 +142,15 @@ func _ready() -> void:
 	sfx = preload("res://scripts/sfx.gd").new()
 	add_child(sfx)
 	sfx.car = car
+	props = StreetProps.new()
+	props.name = "StreetProps"
+	props.city = city
+	props.player = car
+	props.traffic = traffic
+	props.sfx = sfx
+	props.camera = cam
+	props.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(props)
 	car.crashed.connect(sfx.crash)
 	car.crashed.connect(cam.shake)
 	car.broke_down.connect(_on_wrecked)
@@ -160,6 +180,7 @@ func _ready() -> void:
 		v.finished.connect(_on_race_finished)
 	for m: Blitz in [blitz, versus, circuit]:
 		m.police = police
+		m.props = props
 		m.finished.connect(func(_r, _ok, _t): police.stand_down())
 	police.rivals = func() -> Array: return versus.racers
 	cam.cull_mask &= ~Barriers.MAP_LAYER
@@ -183,6 +204,7 @@ func _ready() -> void:
 	add_child(front_end)
 	front_end.go.connect(_on_go)
 	front_end.time_preview.connect(func(i: int): time_of_day.apply(i))
+	front_end.weather_preview.connect(func(i: int): weather.apply(i))
 	front_end.quit_game.connect(func(): get_tree().quit())
 	menu_cam = preload("res://scripts/menu_camera.gd").new()
 	menu_cam.city = city
@@ -192,6 +214,8 @@ func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	var testing := false
 	for a in args:
+		if a.begins_with("--weather="):  # 0 sunny, 1 cloudy, 2 rain, 3 snow
+			weather.apply(int(a.get_slice("=", 1)))
 		if a == "--autotest":
 			testing = true
 			_autotest()
@@ -220,6 +244,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	elif event.is_action_pressed("next_car"):
 		select_car((car_index + 1) % CARS.size())
+	elif event.is_action_pressed("weather") and not race_mode().in_race():
+		weather.apply(Weather.index + 1)  # not in a race: everyone's grip is settled at the start
 	elif event is InputEventKey and event.pressed and not event.echo:
 		var k: int = event.physical_keycode
 		if k >= KEY_1 and k < KEY_1 + CARS.size():
@@ -341,7 +367,7 @@ func select_car(i: int) -> void:
 	car.paint_override = front_end.paint_for(CARS[i]) if front_end else Color(0, 0, 0, 0)
 	car.swap_stats(CARS[i])
 	police.on_car_changed()
-	car.set_headlights(time_of_day.PRESETS[time_of_day.index]["night"] > 0.3)
+	car.set_headlights(maxf(time_of_day.PRESETS[time_of_day.index]["night"], Weather.now()["lit"]) > 0.3)
 	hud.toast(CARS[i].display_name)
 
 
@@ -380,10 +406,12 @@ func _on_go(setup: Dictionary) -> void:
 	car_index = int(setup["car"])
 	car.paint_override = setup["paint"]
 	car.swap_stats(CARS[car_index])
-	time_of_day.apply(int(setup["time"]))
+	time_of_day.index = int(setup["time"])
+	weather.apply(int(setup.get("weather", 0)))
 	traffic.density = float(setup.get("traffic", 1.0))
 	people.density = float(setup.get("pedestrians", 1.0))
 	police.set_density(float(setup.get("police", 0.0)))
+	props.reset()
 	get_tree().paused = false
 	if setup["mode"] == "blitz":
 		var r: Dictionary = blitz.races[int(setup["race"])]
@@ -413,6 +441,7 @@ func _on_go(setup: Dictionary) -> void:
 	if not _warm:
 		_warm = true
 		CarDamage.warm_up(car.model)
+		props.warm_up(car.model)
 	hud.show_help(12.0)
 
 
@@ -556,6 +585,8 @@ func _autotest() -> void:
 	await _collision_test()
 	await _damage_test()
 	await _police_test()
+	await _prop_test()
+	await _weather_test()
 
 	await _bounce_test()
 	await _bridge_test()
@@ -2805,6 +2836,14 @@ func _screenshot(path: String) -> void:
 			car.restore_after = 60.0
 			car.take_damage(want)
 			await get_tree().create_timer(2.0).timeout
+		elif a.begins_with("--smash="):  # just after hitting one of this kind (0 newspaper box ... 6 lamp)
+			var run := _run_at(int(a.get_slice("=", 1)), props._first_lamp if a.ends_with("6") else 0, 9.0)
+			var t: Vector3 = run[2]
+			car._teleport(car._surface_below(run[1] + Vector3.UP), atan2(-t.x, -t.z))
+			await get_tree().physics_frame
+			car.ball.linear_velocity = t * 17.0
+			for f in 50:
+				await get_tree().physics_frame
 		elif a.begins_with("--chase="):  # this many police cars right behind
 			police.set_density(1.4)
 			var f: Vector3 = car.forward()
@@ -3017,6 +3056,7 @@ func _pace_test() -> void:
 		var v := a.get_slice("=", 1)
 		match a.get_slice("=", 0):
 			"--race": ri = int(v)
+			"--weather": weather.apply(int(v))
 			"--level": mode.level = int(v)
 			"--car": seat = int(v)
 			"--slip", "--late", "--top", "--behind", "--ahead", "--even": mode.tweak[a.get_slice("=", 0).trim_prefix("--")] = float(v)
@@ -3053,7 +3093,7 @@ func _pace_test() -> void:
 			peak[x] = maxf(peak[x], x.car.speed)
 		if get_tree().paused:
 			_resume()
-	print("PACE %s %s %s (you: %s %s, %s): %s" % [mode.race["name"], Versus.SKILLS[mode.level]["name"], mode.tweak, Versus.ordinal(mode.player_place), car.stats.display_name,
+	print("PACE %s %s %s %s (you: %s %s, %s): %s" % [mode.race["name"], Versus.SKILLS[mode.level]["name"], weather.now()["name"], mode.tweak, Versus.ordinal(mode.player_place), car.stats.display_name,
 			Menu.clock(mode.elapsed) if mode.player_finished else "not done", ", ".join(mode.racers.map(func(x: Racer) -> String:
 				return "%s %s %.0f mph wall %.1fs dmg %.2f%s" % [x.car.stats.display_name, Menu.clock(x.finish_time) if x.finished else "DNF", peak[x] * MPH,
 						walls[x], x.car.damage, " stuck %d/%d" % [x.backups, x.rescues] if x.backups + x.rescues > 0 else ""]))])
@@ -3061,3 +3101,193 @@ func _pace_test() -> void:
 	_end_autopilot(bot)
 	_resume()
 	mode.stop()
+	weather.apply(0)
+
+
+# --- Street props and weather -----------------------------------------------------------------
+
+## A standing prop of this kind with a clear run-up along its kerb: [index, start, direction].
+func _run_at(kind: int, from := 0, back := 14.0) -> Array:
+	var space := get_world_3d().direct_space_state
+	for i in range(from, props._kind.size()):
+		if props._kind[i] != kind or props._down[i] or props._at[i].y > 0.2:
+			continue
+		var at := props._at[i]
+		var here := traffic.net.locate(at, 20.0)
+		if here.is_empty():
+			continue
+		var t := traffic.net.tangent_at(here[0], here[1], 1)
+		var start := at - t * back
+		var q := PhysicsRayQueryParameters3D.create(start - t * 3.0 + Vector3.UP, at + t * 12.0 + Vector3.UP, 1 | 4)
+		if not space.intersect_ray(q).is_empty() or not _clear_box(start + Vector3.UP * 0.9, Vector3(2.4, 1.2, 5.0)):
+			continue
+		return [i, start, t]
+	return []
+
+
+## Props stand clear of roads and walls; every kind goes flying when hit, costs a little
+## speed and no damage, and comes back; bumping one at walking pace just stops you.
+func _prop_test() -> void:
+	var space := get_world_3d().direct_space_state
+	var ball := SphereShape3D.new()
+	ball.radius = 0.2
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = ball
+	q.collision_mask = 1 | 4
+	var stuck := 0
+	var in_road := 0
+	for i in props._first_lamp:
+		q.transform = Transform3D(Basis(), props._at[i] + Vector3.UP * 0.8)
+		var hit := space.intersect_shape(q, 1)
+		if not hit.is_empty():
+			stuck += 1
+			print("    inside %s: %s at %.1f, %.1f" % [hit[0]["collider"].name, StreetProps.KINDS[props._kind[i]]["name"], props._at[i].x, props._at[i].z])
+		for e: int in traffic.net.edges_near(props._at[i], 40.0):
+			var pts := traffic.net.e_pts[e]
+			for k in pts.size() - 1:
+				var c := Geometry3D.get_closest_point_to_segment(props._at[i], pts[k], pts[k + 1])
+				if absf(c.y - props._at[i].y) < 2.0 and Vector2(c.x - props._at[i].x, c.z - props._at[i].z).length() < traffic.net.e_width[e] * 0.5 + 0.1:
+					in_road += 1
+	print("  props: %d standing, %d inside something solid, %d in a road" % [props._first_lamp, stuck, in_road])
+	_check(stuck == 0, "%d props are inside walls or trees" % stuck)
+	_check(in_road == 0, "%d props stand in a road" % in_road)
+	select_car(0)
+	traffic.density = 0.0
+	traffic.reset_around()
+	props.reset()
+	for kind in StreetProps.KINDS.size():
+		var name: String = StreetProps.KINDS[kind]["name"]
+		var run := _run_at(kind, props._first_lamp if kind == StreetProps.LAMP else 0)
+		_check(not run.is_empty(), "no %s to drive at" % name)
+		if run.is_empty():
+			continue
+		var i: int = run[0]
+		var t: Vector3 = run[2]
+		car.repair()
+		car._teleport(car._surface_below(run[1] + Vector3.UP), atan2(-t.x, -t.z))
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		car.ball.linear_velocity = t * 20.0
+		car._last_vel = car.ball.linear_velocity
+		var before := props.knocked
+		var was := 20.0
+		var lost := 0.0
+		for f in 60:
+			await get_tree().physics_frame
+			var v: float = car.ball.linear_velocity.length()
+			if props._down[i] and lost == 0.0:
+				lost = was - v
+			was = v
+		var loose := props._bodies.filter(func(b: RigidBody3D) -> bool: return b.visible and b.global_position.distance_to(props._at[i]) > 1.0).size()
+		print("  %s: knocked %s, cost %.1f mph, %d loose, damage %.2f" % [name, props._down[i] == 1, lost * MPH, loose, car.damage])
+		_check(props._down[i] == 1 and props.knocked > before, "driving into a %s did nothing" % name)
+		_check(car.damage == 0.0, "a %s damaged the car (%.2f)" % [name, car.damage])
+		_check(loose > 0, "the %s didn't fly" % name)
+		_check(lost < 2.6, "a %s cost %.1f m/s" % [name, lost])
+		if kind == StreetProps.LAMP:
+			var mm: MultiMesh = city._lamp_mm[i - props._first_lamp]
+			_check(city._lamp_slot[i - props._first_lamp] >= mm.visible_instance_count, "a knocked-over lamp is still drawn")
+	# Walking pace: a lamp holds.
+	props.reset()
+	var run := _run_at(StreetProps.LAMP, props._first_lamp, 5.0)
+	var t: Vector3 = run[2]
+	car._teleport(car._surface_below(run[1] + Vector3.UP), atan2(-t.x, -t.z))
+	await get_tree().physics_frame
+	for f in 150:
+		car.ball.linear_velocity = t * minf(maxf(car.ball.linear_velocity.dot(t), 0.0) + 0.2, 2.5)
+		await get_tree().physics_frame
+	_check(props._down[run[0]] == 0, "a lamp fell over at walking pace")
+	_check((car.ball.global_position - props._at[run[0]]).dot(t) < 0.0, "drove through a standing lamp")
+	# Everything back, and the lamps' bookkeeping still right after a lot of shuffling.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	var places := {}
+	for i in 60:
+		places[i] = city._lamp_mm[i].get_instance_transform(city._lamp_slot[i]).origin
+	for k in 400:
+		city.show_lamp(rng.randi() % 60, rng.randf() < 0.5)
+	for i in 60:
+		city.show_lamp(i, true)
+	var moved := 0
+	for i in 60:
+		var mm: MultiMesh = city._lamp_mm[i]
+		if mm.get_instance_transform(city._lamp_slot[i]).origin.distance_to(places[i]) > 0.01 or city._lamp_slot[i] >= mm.visible_instance_count:
+			moved += 1
+	_check(moved == 0, "%d lamps are lost after being knocked down and put back" % moved)
+	props.reset()
+	_check(props._down.count(1) == 0, "props still down after a reset")
+	_check(sfx._clanks.size() == 7, "the knock sounds weren't ready")
+	var slowest := 0
+	for k in StreetProps.KINDS.size():
+		var run2 := _run_at(k, props._first_lamp if k == StreetProps.LAMP else 0)
+		var t0 := Time.get_ticks_usec()
+		props._hit(run2[0], car, run2[2] * 20.0, 20.0, run2[2])
+		slowest = maxi(slowest, Time.get_ticks_usec() - t0)
+	print("  slowest knock: %.2f ms" % (slowest / 1000.0))
+	_check(slowest < 4000, "knocking something over stalls the game for %.1f ms" % (slowest / 1000.0))
+	props.reset()
+	# A circuit's barriers clear what they touch, and it's all back afterwards.
+	circuit.start(0)
+	await get_tree().physics_frame
+	var cleared := props._cleared.size()
+	_check(cleared > 0 and props._down.count(1) == cleared, "a circuit left props in its barriers (%d cleared)" % cleared)
+	circuit.stop()
+	_check(props._down.count(1) == 0, "props missing after a circuit")
+	print("  %d props cleared for %s" % [cleared, circuit.races[0]["name"]])
+	car.repair()
+	car.respawn()
+	_log("street props checked")
+
+
+## Sunny changes nothing; rain and snow lengthen braking and widen corners, in that order;
+## the city gets wet or white and dries again; and the menu's choice reaches the game.
+func _weather_test() -> void:
+	select_car(3)
+	traffic.density = 0.0
+	traffic.reset_around()
+	_check(Weather.STATES[0]["grip"] == 1.0 and Weather.STATES[0]["brake"] == 1.0 and Weather.STATES[0]["power"] == 1.0
+			and Weather.STATES[1]["grip"] == 1.0 and Weather.STATES[1]["brake"] == 1.0 and Weather.STATES[1]["power"] == 1.0, "dry weather changes how cars drive")
+	var stops: Array[float] = []
+	var turns: Array[float] = []
+	var floor_ := _slab(Vector3(800, 1, 800), Vector3(0, 299.5, 0))
+	var spot := Vector3(0, 300, 0)
+	for w in Weather.STATES.size():
+		weather.apply(w)
+		_check(Weather.now()["name"] == Weather.STATES[w]["name"], "weather %d didn't take" % w)
+		car._teleport(spot, 0.0)
+		for f in 5:
+			await get_tree().physics_frame
+		car.ball.linear_velocity = car.forward() * 22.0
+		car._last_vel = car.ball.linear_velocity
+		Input.action_press("brake")
+		var start: Vector3 = car.ball.global_position
+		for f in 400:
+			await get_tree().physics_frame
+			if car.ball.linear_velocity.length() < 0.6:
+				break
+		Input.action_release("brake")
+		stops.append(start.distance_to(car.ball.global_position))
+		car._teleport(spot, 0.0)
+		for f in 5:
+			await get_tree().physics_frame
+		car.ball.linear_velocity = car.forward() * 20.0
+		car._last_vel = car.ball.linear_velocity
+		Input.action_press("steer_left")
+		start = car.ball.global_position
+		for f in 45:
+			await get_tree().physics_frame
+		var moved: Vector3 = car.ball.global_position - start
+		turns.append(absf(moved.x))
+		Input.action_release("steer_left")
+	print("  braking from 49 mph: %s m;  sideways after 0.75 s of full lock: %s m" % [stops.map(func(x: float) -> String: return "%.1f" % x), turns.map(func(x: float) -> String: return "%.1f" % x)])
+	_check(absf(stops[0] - stops[1]) < 0.5, "cloudy brakes differently from sunny")
+	_check(stops[2] > stops[0] * 1.1 and stops[3] > stops[2] * 1.1, "rain and snow don't lengthen braking: %s" % [stops])
+	_check(turns[2] < turns[0] * 0.97 and turns[3] < turns[2] * 0.97, "rain and snow don't widen corners: %s" % [turns])
+	_on_go({"weather": 3, "time": time_of_day.index, "mode": "cruise", "car": 0, "paint": Color(0, 0, 0, 0), "start": 0})
+	await get_tree().physics_frame
+	_check(Weather.index == 3, "the menu's weather didn't reach the game")
+	floor_.queue_free()
+	weather.apply(0)
+	_check(Weather.grip == 1.0, "it's still slippery after the snow")
+	car.respawn()
+	_log("weather checked")

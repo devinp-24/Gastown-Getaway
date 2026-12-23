@@ -560,7 +560,7 @@ func _physics_process(delta: float) -> void:
 
 
 func _drive(c: TrafficCar, delta: float, ppos: Vector3, pvel: Vector3) -> void:
-	var limit := net.speed_limit(c.edge if not c.turning else c.next_edge) * c.factor
+	var limit := net.speed_limit(c.edge if not c.turning else c.next_edge) * c.factor * Weather.traffic
 	var want := limit
 	var span := c.span
 	var to_end := span.y - c.s if not c.turning else 0.0
@@ -707,12 +707,13 @@ func _may_enter(c: TrafficCar, to_end: float) -> bool:
 	if not net.is_junction(node):
 		return true
 	# Someone from the next lane, or another street, is already turning into the lane we
-	# want: let them in first.
+	# want, or across our path to it: let them in first.
 	if c.claim != node and c.next_edge >= 0:
 		for u in _claims.get(node, []):
 			var o := u as TrafficCar
 			if o != c and o.turning and o.next_edge == c.next_edge and o.next_dir == c.next_dir \
-					and o.next_lane == c.next_lane and (o.edge != c.edge or o.lane != c.lane):
+					and (o.next_lane == c.next_lane and (o.edge != c.edge or o.lane != c.lane)
+					or o.edge == c.edge and o.dir == c.dir and (o.lane - c.lane) * (o.next_lane - c.next_lane) < 0):
 				return false
 	var flags := net.node_flags[node]
 	if flags & RoadNet.FLAG_LIGHTS:

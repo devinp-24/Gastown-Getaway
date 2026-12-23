@@ -3,15 +3,17 @@
 A free-roam arcade city racer set in Vancouver, inspired by **Midtown Madness** (1999).
 Built with Godot 4.8, runs on macOS (Intel and Apple Silicon) and Windows.
 
-**Status:** Milestone 6 is done: cars dent, smoke and finally give out, and the police come
-after you for speeding, hit-and-runs and running into them. Lose them, wreck them, or pull
-over. Before that: eight Checkpoint races through live traffic and eight
+**Status:** Milestone 7 is done: race in sun, cloud, rain or snow, and drive straight through
+lamp posts, newspaper boxes, mailboxes, bins, hydrants, parking meters and signs. Before
+that: damage, and police who come after you for speeding, hit-and-runs and running into them
+(lose them, wreck them, or pull over); eight Checkpoint races through live traffic and eight
 Circuit races on closed lap courses, against up to seven AI drivers at three skill levels (on
 Legendary their cars do their real top speeds); traffic and buses that keep
 to their lanes, stop at Vancouver's real traffic lights and stop signs, honk, and go flying
 when you hit them; pedestrians who leap out of your way; Blitz races through real downtown
 Vancouver (built from OpenStreetMap); the menus, with a rotating car in the showroom; and
-six cars: sedan, police car, SUV, supercar, hypercar and city bus. Next up: weather. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
+six cars: sedan, police car, SUV, supercar, hypercar and city bus. Next up: cars that only
+appear in traffic, then unlockable cars, music and better sound. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
 
 ![Gastown Getaway: Science World](docs/screenshot.png)
 ![Gastown Getaway: downtown from above](docs/aerial.png)
@@ -58,6 +60,7 @@ the windows, shopfronts, street lamps and Granville's neon light up.
 | Change car | Tab or 1-6 | Right bumper |
 | City map (click a place to go there) | M | D-pad down |
 | Time of day | T | D-pad up |
+| Weather (Cruise only) | Y | |
 | Show / hide help | F1 | |
 | Frame rate counter | F3 | Right stick click |
 | Menu: pause, Blitz races, quit | Esc | Start / Menu |
@@ -101,6 +104,9 @@ scripts/
   vancouver.gd     loads the city, materials, water, mountains, trees, street names
   landmarks.gd     hand-built landmark models, Granville neon and venue signs
   time_of_day.gd   afternoon / sunset / night / sunrise
+  weather.gd       sunny / cloudy / rain / snow: grip, sky, rain and snowflakes
+  spray.gd         spray and snow off the wheels
+  street_props.gd  lamp posts, boxes, bins and signs you can knock over
   city_map.gd      full-screen map with fast travel
   blitz.gd         Blitz races: gates, timer, checkpoints
   versus.gd        Checkpoint races: the grid, places, wrecks

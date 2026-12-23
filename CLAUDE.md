@@ -33,6 +33,11 @@ the content rule.
   (`races/circuit.json`) and the
   opponents' racing lines (`races/lines/`) come from `tools/make_races.py`: edit the lists there
   (checkpoints by landmark key, OSM name or street) and regenerate; never hand-edit the JSON.
+- `map/props.json` (street props) comes from `tools/make_props.py`; rerun it after the map and
+  check `--only=prop`. Never hand-edit it.
+- Weather acts through the static multipliers in `scripts/weather.gd`. Sunny and Cloudy must stay
+  at 1.0: the difficulty was tuned there and Dev has signed it off. Check with `--only=weather`,
+  and `--only=pace --weather=2` or `3`.
 - After changing damage or police numbers, run `--only=damage`, `--only=police` and a few
   `--only=chase` runs (see "Police" in `docs/DESIGN.md`), plus `--only=checkpoint --all-races`:
   opponents mustn't wreck themselves.

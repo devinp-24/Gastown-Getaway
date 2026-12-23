@@ -223,10 +223,17 @@ uniform sampler2DArray albedo_tex : source_color, filter_linear_mipmap_anisotrop
 uniform sampler2DArray night_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 tint[MAXM] : source_color;
 uniform vec4 look[MAXM];  // texture layer (-1 = plain colour), uv scale x, uv scale y, lit windows
-uniform vec2 pbr[MAXM];   // roughness, metallic
+uniform vec3 pbr[MAXM];   // roughness, metallic, how much snow settles on it
 uniform float night = 0.0;
+uniform sampler2D patches : filter_linear_mipmap, repeat_enable;
+uniform float wet = 0.0;
+uniform float snow = 0.0;
 varying flat int m;
+varying vec3 at;
+varying float up;
 void vertex() {
+	at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	up = normalize(MODEL_NORMAL_MATRIX * NORMAL).y;
 	m = int(UV2.x + 0.5);
 	UV = UV * look[m].yz;
 }
@@ -240,8 +247,23 @@ void fragment() {
 			EMISSION = texture(night_tex, uvw).rgb * night * l.w;
 		}
 	}
+	float rough = pbr[m].x;
+	if (wet + snow > 0.0 && up > 0.3) {
+		// Uneven patches across the city: where puddles lie and snow drifts. -1 to 1.
+		float lie = texture(patches, at.xz * 0.013).r * 2.0 - 1.0;
+		float fine = texture(patches, at.zx * 0.071).r * 2.0 - 1.0;
+		float flat_up = smoothstep(0.5, 0.95, up);
+		c *= 1.0 - 0.42 * wet * flat_up;
+		float puddle = smoothstep(0.12, 0.3, lie + fine * 0.35);
+		float shine = wet * flat_up * step(0.6, pbr[m].x);
+		rough = mix(rough, mix(0.3, 0.05, puddle), shine);
+		SPECULAR = mix(0.5, 0.95, shine);
+		float settle = snow * smoothstep(0.35, 0.8, up) * clamp(pbr[m].z + (lie * 0.9 + fine * 0.9) * (1.0 - pbr[m].z), 0.0, 1.0);
+		c = mix(c, vec3(0.74, 0.78, 0.84), settle);
+		rough = mix(rough, 0.95, settle);
+	}
 	ALBEDO = c;
-	ROUGHNESS = pbr[m].x;
+	ROUGHNESS = rough;
 	METALLIC = pbr[m].y;
 }
 """
@@ -257,7 +279,7 @@ class SurfaceMerger:
 	var _night_images: Array[Image] = []
 	var _tint := PackedColorArray()
 	var _look: Array[Vector4] = []
-	var _pbr: Array[Vector2] = []
+	var _pbr: Array[Vector3] = []
 	## Materials with night windows whose brightness follows `night` (others that glow
 	## are left as they are).
 	var lit_materials: Array = []
@@ -297,7 +319,7 @@ class SurfaceMerger:
 				result = _tint.size()
 				_tint.append(sm.albedo_color)
 				_look.append(Vector4(layer, sm.uv1_scale.x, sm.uv1_scale.y, 1.0 if lit else 0.0))
-				_pbr.append(Vector2(sm.roughness, sm.metallic))
+				_pbr.append(Vector3(sm.roughness, sm.metallic, float(sm.get_meta("snow", 0.95))))
 		_index[mat] = result
 		return result
 
@@ -410,11 +432,11 @@ class SurfaceMerger:
 			material.set_shader_parameter("night_tex", night_tex)
 		var tints := PackedColorArray(_tint)
 		var looks: Array[Vector4] = _look.duplicate()
-		var pbrs: Array[Vector2] = _pbr.duplicate()
+		var pbrs: Array[Vector3] = _pbr.duplicate()
 		while tints.size() < MERGED_MATERIALS:
 			tints.append(Color.WHITE)
 			looks.append(Vector4(-1, 1, 1, 0))
-			pbrs.append(Vector2(1, 0))
+			pbrs.append(Vector3(1, 0, 1))
 		material.set_shader_parameter("tint", tints)
 		material.set_shader_parameter("look", looks)
 		material.set_shader_parameter("pbr", pbrs)
@@ -622,7 +644,10 @@ uniform float cut = 140.0;
 uniform bool far_set = false;
 uniform vec4 wood : source_color;
 uniform vec4 leaves : source_color;
+uniform float snow = 0.0;
+varying float up;
 void vertex() {
+	up = NORMAL.y;
 	vec3 at = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	float d = distance(at.xz, CAMERA_POSITION_WORLD.xz);
 	if ((d < cut) == far_set) {
@@ -630,7 +655,7 @@ void vertex() {
 	}
 }
 void fragment() {
-	ALBEDO = mix(wood.rgb, leaves.rgb, COLOR.r);
+	ALBEDO = mix(mix(wood.rgb, leaves.rgb, COLOR.r), vec3(0.82, 0.86, 0.92), snow * COLOR.r * smoothstep(-0.15, 0.6, up));
 	ROUGHNESS = 1.0;
 }
 """
@@ -638,6 +663,7 @@ void fragment() {
 var _tree_cells := [{}, {}]  # street / forest: Vector2i -> PackedFloat32Array (MultiMesh buffer)
 var _near_trees: Array[MultiMesh] = []
 var _tree_centre := Vector3(1e9, 0, 1e9)
+var _tree_mats: Array = []
 
 
 func _build_trees() -> void:
@@ -653,6 +679,7 @@ func _build_trees() -> void:
 			m.set_shader_parameter("wood", (_materials["trunk"] as StandardMaterial3D).albedo_color)
 			m.set_shader_parameter("leaves", (_materials["conifer" if forest else "leaves"] as StandardMaterial3D).albedo_color)
 			mats[[forest, far]] = m
+	_tree_mats = mats.values()
 	var meshes := [_tree_mesh(false, false, mats[[false, false]]), _tree_mesh(true, false, mats[[true, false]])]
 	var far_meshes := [_tree_mesh(false, true, mats[[false, true]]), _tree_mesh(true, true, mats[[true, true]])]
 	var trunk := CylinderShape3D.new()
@@ -789,12 +816,18 @@ func _build_lamps() -> void:
 	var head := BoxMesh.new()
 	head.size = Vector3(0.35, 0.14, 0.7)
 	_append(mesh, head, Transform3D(Basis.IDENTITY, Vector3(0, 6.85, -1.6)), _lamp_heads)
+	lamp_mesh = mesh
+	_wet_lamp_mesh = mesh.duplicate() as ArrayMesh
+	_add_reflection(_wet_lamp_mesh)
+	_lamp_slot.resize(lamps.size())
+	_lamp_mm.resize(lamps.size())
 	var buckets := {}
-	for l in lamps:
+	for li in lamps.size():
+		var l: Array = lamps[li]
 		var key := Vector2i(floori(l[0] / TREE_CHUNK), floori(l[1] / TREE_CHUNK))
 		if not buckets.has(key):
 			buckets[key] = []
-		buckets[key].append(l)
+		buckets[key].append(li)
 	var root := Node3D.new()
 	root.name = "StreetLamps"
 	add_child(root)
@@ -805,7 +838,9 @@ func _build_lamps() -> void:
 		mm.mesh = mesh
 		mm.instance_count = list.size()
 		for i in list.size():
-			var l: Array = list[i]
+			var l: Array = lamps[list[i]]
+			_lamp_mm[list[i]] = mm
+			_lamp_slot[list[i]] = i
 			var lh: float = l[3] if l.size() > 3 else 0.0  # bridge lamps stand on the deck
 			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, l[2]), Vector3(l[0], lh, l[1])))
 		var mmi := MultiMeshInstance3D.new()
@@ -818,6 +853,94 @@ func _build_lamps() -> void:
 		mmi.visibility_range_end = 450.0
 		mmi.visibility_range_end_margin = 50.0
 		root.add_child(mmi)
+		mm.visible_instance_count = list.size()
+		mm.set_meta("who", PackedInt32Array(list))
+		_lamp_nodes.append(mmi)
+
+
+var lamp_mesh: ArrayMesh
+var _wet_lamp_mesh: ArrayMesh
+var _lamp_nodes: Array[MultiMeshInstance3D] = []
+var _lamp_mm: Array = []  # each lamp's MultiMesh
+var _lamp_slot := PackedInt32Array()  # and its place in it
+var _shine: ShaderMaterial
+
+
+## Takes one lamp away (someone drove into it) or puts it back. The ones being drawn are
+## kept packed at the front of the list.
+func show_lamp(i: int, on: bool) -> void:
+	var mm: MultiMesh = _lamp_mm[i]
+	var who: PackedInt32Array = mm.get_meta("who")
+	var mine := _lamp_slot[i]
+	var shown := mm.visible_instance_count
+	if on == (mine < shown):
+		return
+	var other := shown if on else shown - 1
+	var a := mm.get_instance_transform(mine)
+	mm.set_instance_transform(mine, mm.get_instance_transform(other))
+	mm.set_instance_transform(other, a)
+	var j := who[other]
+	who[other] = i
+	who[mine] = j
+	_lamp_slot[i] = other
+	_lamp_slot[j] = mine
+	mm.set_meta("who", who)
+	mm.visible_instance_count = shown + (1 if on else -1)
+
+
+## On a wet night each lamp has a streak of its light on the road, exactly where a mirror
+## would show it: on the line from your eye to a lamp hanging as far below the street.
+const SHINE_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+uniform float strength = 0.0;
+varying float fade;
+void vertex() {
+	vec3 head = (MODEL_MATRIX * vec4(0.0, 6.8, -1.6, 1.0)).xyz;
+	float road = MODEL_MATRIX[3].y;
+	vec3 cam = CAMERA_POSITION_WORLD;
+	float above = max(cam.y - road, 0.3);
+	float up = head.y - road;
+	vec2 to = head.xz - cam.xz;
+	float k = above / (above + up);
+	vec2 spot = cam.xz + to * k;
+	float d = length(to);
+	vec2 dir = to / max(d, 0.01);
+	vec2 across = vec2(-dir.y, dir.x);
+	float off = d * k;
+	vec2 at = spot + dir * VERTEX.z * (0.6 + off * 0.6) + across * VERTEX.x * (0.35 + off * 0.02);
+	fade = strength * smoothstep(2.0, 5.0, off) * (1.0 - smoothstep(90.0, 150.0, d));
+	POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(at.x, road + 0.05, at.y, 1.0);
+}
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float a = (1.0 - p.x * p.x) * pow(1.0 - abs(p.y), 1.5);
+	ALBEDO = vec3(1.0, 0.8, 0.5) * a * fade;
+	ALPHA = a * fade;
+}
+"""
+
+
+func _add_reflection(mesh: ArrayMesh) -> void:
+	var sh := Shader.new()
+	sh.code = SHINE_SHADER
+	_shine = ShaderMaterial.new()
+	_shine.shader = sh
+	var q := PlaneMesh.new()
+	q.size = Vector2(2, 2)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, q.surface_get_arrays(0))
+	mesh.surface_set_material(mesh.get_surface_count() - 1, _shine)
+
+
+func _set_reflections(strength: float) -> void:
+	if _shine == null:
+		return
+	_shine.set_shader_parameter("strength", strength)
+	var on := strength > 0.0
+	for n in _lamp_nodes:
+		n.multimesh.mesh = _wet_lamp_mesh if on else lamp_mesh
+		# A streak can lie a long way from its lamp.
+		n.custom_aabb = n.multimesh.get_aabb().grow(80.0) if on else AABB()
 
 
 ## A tree as one surface coloured per vertex (trunk and leaves), drawn with `mat`. The
@@ -910,6 +1033,9 @@ func _make_materials() -> void:
 	_plain("trunk", Color(0.32, 0.23, 0.15), 1.0)
 	_plain("leaves", Color(0.24, 0.42, 0.18), 1.0)
 	_plain("conifer", Color(0.12, 0.27, 0.16), 1.0)
+	# How much snow settles: traffic keeps the roads half clear.
+	for k in {"asphalt": 0.3, "cobble": 0.4, "pavement": 0.8, "line_yellow": 0.3, "line_white": 0.3}:
+		(_materials[k] as StandardMaterial3D).set_meta("snow", {"asphalt": 0.3, "cobble": 0.4, "pavement": 0.8, "line_yellow": 0.3, "line_white": 0.3}[k])
 	var water := _plain("water", Color(0.07, 0.2, 0.27), 0.18)
 	water.metallic = 0.15
 	water.metallic_specular = 0.6
@@ -961,6 +1087,27 @@ func set_night(amount: float) -> void:
 		lm.set_night(amount)
 
 
+## Rain on the streets, or snow on everything. `wet` and `snow` run from 0 to 1.
+func set_weather(wet: float, snow: float) -> void:
+	for mg in _mergers:
+		mg.material.set_shader_parameter("patches", _patch_texture())
+		mg.material.set_shader_parameter("wet", wet)
+		mg.material.set_shader_parameter("snow", snow)
+	for m in _tree_mats:
+		(m as ShaderMaterial).set_shader_parameter("snow", snow)
+	_set_reflections(0.6 * wet * smoothstep(0.3, 0.9, _night) if wet > 0.6 else 0.0)
+	# Bridge decks and road markings aren't in the merged meshes: tint their materials.
+	for k: String in ["asphalt", "cobble", "pavement", "line_yellow", "line_white"]:
+		var m: StandardMaterial3D = _materials[k]
+		if not m.has_meta("dry"):
+			m.set_meta("dry", [m.albedo_color, m.roughness])
+		var dry: Array = m.get_meta("dry")
+		var c := (dry[0] as Color) * (1.0 - 0.42 * wet)
+		c.a = 1.0
+		m.albedo_color = c.lerp(Color(0.74, 0.78, 0.84), snow * float(m.get_meta("snow")))
+		m.roughness = lerpf(dry[1], 0.4, wet)
+
+
 func _plain(key: String, c: Color, rough: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = c
@@ -1004,6 +1151,23 @@ func _cobble_texture() -> ImageTexture:
 			img.set_pixel(x, y, Color(0.3, 0.28, 0.26) if joint else Color(0.48 * v, 0.3 * v, 0.24 * v))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
+
+
+var _patch_tex: ImageTexture
+
+
+## Where puddles and snow collect: soft blobs, tiling.
+func _patch_texture() -> ImageTexture:
+	if _patch_tex == null:
+		var noise := FastNoiseLite.new()
+		noise.seed = 31
+		noise.frequency = 0.028
+		noise.fractal_octaves = 3
+		var img := noise.get_seamless_image(256, 256, false, false, 0.2, true)
+		img.convert(Image.FORMAT_RGB8)
+		img.generate_mipmaps()
+		_patch_tex = ImageTexture.create_from_image(img)
+	return _patch_tex
 
 
 var _noise_tex: ImageTexture

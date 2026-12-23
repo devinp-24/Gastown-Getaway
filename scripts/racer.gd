@@ -116,7 +116,7 @@ func _plan_speeds() -> void:
 	var n := points.size()
 	speeds.resize(n)
 	# Sideways slip we're happy with (m/s) times grip is the cornering force.
-	var corner := s.grip * (slip if slip > 0.0 else lerpf(1.6, 3.0, skill)) * (0.86 if tidy else 1.0)
+	var corner := s.grip * Weather.grip * (slip if slip > 0.0 else lerpf(1.6, 3.0, skill)) * (0.86 if tidy else 1.0)
 	var turn := s.steer_rate * 0.72
 	var cap := minf(car.top_speed() * 0.97, top_cap)
 	_cap = cap
@@ -129,7 +129,7 @@ func _plan_speeds() -> void:
 		var ac := Vector2(c.x - a.x, c.z - a.z)
 		var k := 2.0 * absf(ab.cross(ac)) / maxf(ab.length() * bc.length() * ac.length(), 0.001)
 		speeds[i] = minf(cap, minf(sqrt(corner / maxf(k, 0.0001)), turn / maxf(k, 0.0001)))
-	var brake := s.brake_strength * (late if late > 0.0 else lerpf(0.4, 0.62, skill))
+	var brake := s.brake_strength * Weather.brake * (late if late > 0.0 else lerpf(0.4, 0.62, skill))
 	for i in range(n - 2, -1, -1):
 		speeds[i] = minf(speeds[i], sqrt(speeds[i + 1] * speeds[i + 1] + 2.0 * brake * STEP))
 
@@ -341,7 +341,7 @@ func _look_around(pos: Vector3, v: float) -> void:
 				cost += (8.0 + 14.0 * (look_ahead - when)) * clampf(overlap / clear_w + 0.3, 0.0, 1.0)
 				var stop := maxf(float(t[2]), 0.0)
 				var room := maxf(ahead - gap_l - manners, 0.0)
-				block = minf(block, sqrt(stop * stop + 2.0 * s.brake_strength * 0.55 * room))
+				block = minf(block, sqrt(stop * stop + 2.0 * s.brake_strength * Weather.brake * 0.55 * room))
 		if cost < best_cost:
 			best_cost = cost
 			best_side = c

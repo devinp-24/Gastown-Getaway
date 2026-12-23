@@ -67,9 +67,9 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 - [x] North Shore mountains on the horizon.
 - [ ] More landmarks: Granville Island sign and market, Lions Gate Bridge towers, Granville
       Street neon, Olympic Village, Kits Pool, the Aquarium.
-- [ ] Knock-over street props (lamp posts, mailboxes, newspaper boxes).
+- [x] Knock-over street props (lamp posts, mailboxes, newspaper boxes).
 - [x] Time of day: sunrise, afternoon, sunset, night (T). Lit windows, shops, lamps and neon at night.
-- [ ] Weather: sunny, cloudy, rain, snow.
+- [x] Weather: sunny, cloudy, rain, snow.
 - [x] Ambient traffic that follows lanes and stops at traffic lights. *(Milestone 4)*
 - [x] Pedestrians on sidewalks who dive out of the way (they never get hit, as in the original).
 - [x] Police who chase you for speeding or crashing into them. *(Milestone 6)*
@@ -121,7 +121,9 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 6. **Damage and police** ✅ Cars dent, smoke and give out; patrol cars chase you for
    speeding and hit-and-runs. See "Damage" and "Police" below. (Pedestrians came with the
    traffic in Milestone 4.)
-7. **Weather and time of day.**
+7. **Weather and knock-over street props** ✅ Sunny, cloudy, rain and snow, each with its own
+   grip; 16,600 lamp posts, boxes, bins, meters and signs to drive through. See "Weather" and
+   "Street props" below.
 8. **Menus, the full car roster, sound and music.**
 9. **Cops & Robbers online.** Godot's high-level multiplayer API; host on one PC, friends join.
 
@@ -279,6 +281,41 @@ someone else shouldn't).
   an AI in your seat to flee along a race route and prints how it went: `--level=1..3`,
   `--bot=N` (top speed, m/s), `--race=N`, `--car=N`. Use it after changing any number here.
 - **Contact** between cars you can ram is in `contacts.gd` (opponents, police and you).
+
+## Weather (Milestone 7)
+
+`weather.gd` has one row per state in `STATES`. **Sunny and Cloudy change nothing about how
+cars drive** (the difficulty was tuned there: keep it so). Rain has 70% of the grip and 78% of
+the brakes, snow 50% and 60%. They're static multipliers (`Weather.grip`, `brake`, `power`,
+`traffic`) that the player's car, the opponents, the police and the traffic all read, and the
+opponents plan their corners and braking with them, so races stay as close as they are in the
+dry: on Legendary, laps are 6-7% slower in rain and 15-20% in snow.
+
+- Falling rain and snow is one mesh of 1,500 pieces, moved by its shader and wrapped round the
+  camera: one draw call and no work per frame. A ray straight up hides it under bridges.
+- `time_of_day.gd` mixes the weather into the sky, sun, fog and shadows; `vancouver.gd`
+  `set_weather()` wets or whitens the ground, roofs and trees in the shaders they already have.
+- On a wet night each lamp's light is mirrored on the road (`SHINE_SHADER`): a second surface
+  on the lamp mesh, worked out in the vertex shader, swapped in only when it can be seen.
+- The menu's choice is used for every kind of race. The Y key changes it in Cruise only.
+
+## Street props (Milestone 7)
+
+- `tools/make_props.py` places the small ones (`map/props.json`) at the kerb of streets that
+  have lamps, clear of roads, junctions, trees and each other. Run it after `build_city.py`;
+  if `--only=prop` then reports any inside a wall, add them to `BLOCKED` in the tool.
+- Standing props have no physics. Each tick the player, opponents and police look up the props
+  around them in an 8 m grid. One that's hit is taken out of the drawing and one of 28 pooled
+  bodies takes its place and tumbles away.
+- **They never damage a car** and cost it 1 to 5% of its speed (`loss`), at most 2.2 m/s, which
+  is under what `car.gd` counts as a crash. Below `low` m/s they hold and just stop you.
+- Small ones are drawn within 130 m, one MultiMesh per kind, gathered every 12 m. Lamps stay in
+  `vancouver.gd`'s chunks: `show_lamp()` swaps a fallen one past `visible_instance_count`.
+- The seven knock sounds take half a second to synthesise, so `sfx.gd` makes them on a worker
+  thread at launch. Never build sounds the first time they're needed.
+- On a circuit, whatever is within 1 m of a barrier is taken away, lamps aside (`clear_beside()`), so nobody
+  loses speed to a prop on the other side of a wall.
+- All of it stands again at the start of a race, or after 75 s once you're 220 m away.
 
 ## Streets, lanes and bridges
 

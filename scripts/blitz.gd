@@ -30,6 +30,7 @@ var time_choice := -1
 var _gates: Array[Node3D] = []
 ## The police (scripts/police.gd), if there are any.
 var police: Police
+var props: StreetProps
 var _over := false
 ## The race ended because your car did.
 var wrecked_out := false
@@ -87,6 +88,8 @@ func start(i: int) -> void:
 	time_left = float(race.get("time_limit", 0.0))
 	elapsed = 0.0
 	_line_up()
+	if props:
+		props.reset()
 	if police:
 		police.clear()
 	car.repair()
