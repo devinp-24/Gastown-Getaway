@@ -138,7 +138,7 @@ func _pool(mine: CarStats) -> Array[CarStats]:
 	var out: Array[CarStats] = []
 	for s in roster:
 		var ratio := s.top_speed_mph / mine.top_speed_mph
-		if not s.emergency_lights and ratio > 0.72 and ratio < 1.4:
+		if s.in_opponent_pool and not s.emergency_lights and ratio > 0.72 and ratio < 1.38:
 			out.append(s)
 	if out.is_empty():
 		out.append(mine)

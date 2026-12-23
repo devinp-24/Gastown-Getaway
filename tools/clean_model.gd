@@ -11,7 +11,12 @@ extends SceneTree
 ##   tail, where badges sit. Plates stay, blank.
 ## - writes a fresh .glb.
 ##
-##   godot --headless --script tools/clean_model.gd -- in.glb out.glb
+##   godot --headless --script tools/clean_model.gd -- in.glb out.glb [--gentle]
+##
+## --gentle is for ordinary cars, with nothing written on their sides: it takes only the
+## round badges in the middle of the nose and tail, the model name on the boot lid and the
+## emblems on the wheel hubs. (Without it, detailed wheels lose their spokes, and doors
+## their handles.)
 
 const NODE_KEYS := ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr", "body"]
 const MATERIAL_KEYS := ["lights_front", "lights_rear", "paint", "glass", "trim"]
@@ -48,8 +53,9 @@ func _init() -> void:
 					if mat.resource_name.to_lower().begins_with(key):
 						mat.resource_name = key
 	var removed := 0
+	var gentle := "--gentle" in args
 	for n in root.find_children("*", "MeshInstance3D", true, false):
-		removed += _remove_badges(n as MeshInstance3D, String(n.name) == "body")
+		removed += _remove_badges(n as MeshInstance3D, String(n.name) == "body", gentle)
 	print("removed %d lettering and badge triangles" % removed)
 	var out_doc := GLTFDocument.new()
 	var out_state := GLTFState.new()
@@ -61,7 +67,7 @@ func _init() -> void:
 
 
 ## Removes text and badge pieces from a mesh. Returns how many triangles went.
-func _remove_badges(mi: MeshInstance3D, is_body: bool) -> int:
+func _remove_badges(mi: MeshInstance3D, is_body: bool, gentle: bool) -> int:
 	var mesh := mi.mesh as ArrayMesh
 	if mesh == null:
 		return 0
@@ -95,6 +101,42 @@ func _remove_badges(mi: MeshInstance3D, is_body: bool) -> int:
 		return (p[1] as Array).size() <= max_tris and minf(sz.x, minf(sz.y, sz.z)) < 0.004 \
 				and maxf(sz.x, maxf(sz.y, sz.z)) < max_size
 	var drop := {}
+	if gentle:
+		_find_badges(pieces, mat_names, aabb, is_body, drop)
+	else:
+		_find_lettering(pieces, mat_names, aabb, is_body, thin, drop)
+	return _without(mi, mesh, surfaces, pieces, drop)
+
+
+## Badges and boot-lid names only.
+func _find_badges(pieces: Array, mat_names: Array[String], aabb: AABB, is_body: bool, drop: Dictionary) -> void:
+	var strokes: Array[int] = []
+	for i in pieces.size():
+		var c: Vector3 = pieces[i][2]
+		var sz: Vector3 = pieces[i][3]
+		var size := maxf(sz.x, maxf(sz.y, sz.z))
+		if not mat_names[pieces[i][0]].begins_with("trim"):
+			continue
+		if not is_body:
+			if size < 0.055 and Vector2(c.y, c.z).length() < 0.02:
+				drop[i] = true
+			continue
+		if c.z > aabb.position.z + 0.35 and c.z < aabb.end.z - 0.35:
+			continue
+		if absf(c.x) < 0.05 and size < 0.228:
+			drop[i] = true
+		elif size < 0.033 and (pieces[i][1] as Array).size() == 2:
+			strokes.append(i)
+	for i in strokes:
+		var near := 0
+		for j in strokes:
+			if j != i and (pieces[i][2] as Vector3).distance_to(pieces[j][2]) < 0.07:
+				near += 1
+		if near >= 2:
+			drop[i] = true
+
+
+func _find_lettering(pieces: Array, mat_names: Array[String], aabb: AABB, is_body: bool, thin: Callable, drop: Dictionary) -> void:
 	# Text: a cluster of tiny paper-thin strokes (letters converted to a mesh).
 	var strokes: Array[int] = []
 	for i in pieces.size():
@@ -149,6 +191,9 @@ func _remove_badges(mi: MeshInstance3D, is_body: bool) -> int:
 				drop[i] = true
 		if is_body and absf(c.x) < 0.25 and (c.z < aabb.position.z + 0.35 or c.z > aabb.end.z - 0.35):
 			drop[i] = true
+
+
+func _without(mi: MeshInstance3D, mesh: ArrayMesh, surfaces: Array, pieces: Array, drop: Dictionary) -> int:
 	if drop.is_empty():
 		return 0
 	# Pass 2: rebuild each surface without the dropped triangles.

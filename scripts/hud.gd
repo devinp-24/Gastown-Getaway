@@ -10,7 +10,7 @@ Handbrake slide:  Space
 Horn (siren in the Cruiser):  H
 Reset car:  R
 Camera:  C
-Change car:  Tab or 1-6
+Change car:  Tab or 1-7
 City map:  M
 Time of day:  T
 Weather (Cruise):  Y
@@ -54,6 +54,8 @@ var _arrow: Polygon2D
 var _map_timer := 0.0
 var _toast: Label
 var _toast_time := 0.0
+var _area: Label
+var _area_time := 0.0
 var police: Police
 var _damage_bar: Control
 var _damage_fill: ColorRect
@@ -81,6 +83,16 @@ func set_mode_text(t: String) -> void:
 func toast(t: String, seconds := 1.6) -> void:
 	_toast.text = t
 	_toast_time = seconds
+
+
+## The neighbourhood you've just driven into: big in Cruise, but in a race it's down by the
+## street name, so it never hides the corner you're about to take.
+func show_area(place: String) -> void:
+	if _in_race:
+		_area.text = place.to_upper()
+		_area_time = 3.5
+	elif _place != "" or _toast_time <= 0.0:
+		toast(place.to_upper(), 2.8)
 
 
 ## Shows the controls overlay for a while (it fades out by itself).
@@ -186,6 +198,8 @@ func _process(delta: float) -> void:
 			_help.visible = false
 	_toast_time -= delta
 	_toast.modulate.a = clampf(_toast_time, 0.0, 1.0)
+	_area_time -= delta
+	_area.modulate.a = clampf(_area_time, 0.0, 1.0)
 	if car == null or car.stats == null:
 		return
 	_speed.text = "%d" % roundi(absf(car.speed) * MPH)
@@ -198,8 +212,7 @@ func _process(delta: float) -> void:
 			_street.text = street
 		var place: String = city.place_at(p)
 		if place != "" and place != _place:
-			if _place != "" or _toast_time <= 0.0:
-				toast(place.to_upper(), 2.8)
+			show_area(place)
 			_place = place
 	_car_name.text = car.stats.display_name
 	_show_damage(delta)
@@ -288,6 +301,14 @@ func _build() -> void:
 	_street.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_street.position.y -= 30
 	root.add_child(_street)
+	# The neighbourhood, just above it (in races).
+	_area = _label("", 28, HORIZONTAL_ALIGNMENT_CENTER)
+	_area.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_area.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_area.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_area.position.y -= 62
+	_area.add_theme_color_override("font_color", Color(1.0, 0.82, 0.25))
+	root.add_child(_area)
 
 	_build_minimap(root)
 	_build_race_hud(root)

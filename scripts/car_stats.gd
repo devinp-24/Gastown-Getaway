@@ -31,6 +31,8 @@ extends Resource
 @export_range(0.4, 4.0) var toughness := 1.0
 
 @export_group("Look")
+## Whether opponents may drive it. Adding a car to their pool changes how hard the races are.
+@export var in_opponent_pool := true
 ## Optional .glb model (see cars/models/README.md). Without one, the car is built
 ## from boxes using the sizes below.
 @export var model: PackedScene

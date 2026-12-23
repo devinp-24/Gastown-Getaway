@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="CarStats" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/car_stats.gd" id="1_stats"]
+[ext_resource type="PackedScene" path="res://cars/models/compact_sedan.glb" id="2_model"]
+
+[resource]
+script = ExtResource("1_stats")
+display_name = "Lonsdale"
+description = "Traffic only: small sedan."
+top_speed_mph = 120.0
+mass = 1380.0
+model = ExtResource("2_model")
+recolor_paint = false
+body_size = Vector3(1.8, 0.75, 4.64)
+ground_clearance = 0.13
+wheel_radius = 0.326
+wheelbase = 2.71
+body_color = Color(0.95, 0.94, 0.94, 1)

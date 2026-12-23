@@ -1,0 +1,33 @@
+[gd_resource type="Resource" script_class="CarStats" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/car_stats.gd" id="1_stats"]
+[ext_resource type="PackedScene" path="res://cars/models/sports_sedan.glb" id="2_model"]
+
+[resource]
+script = ExtResource("1_stats")
+display_name = "Tantalus"
+description = "Rear-drive sports sedan with a turbo straight-six. Four doors, but it turns in like something half its size."
+top_speed_mph = 155.0
+acceleration = 15.6
+brake_strength = 26.5
+reverse_speed_mph = 24.0
+steer_rate = 2.5
+grip = 6.9
+handbrake_grip = 0.8
+ball_radius = 0.6
+mass = 1620.0
+toughness = 0.95
+model = ExtResource("2_model")
+recolor_paint = false
+in_opponent_pool = false
+body_size = Vector3(1.82, 0.75, 4.64)
+cabin_size = Vector3(1.6, 0.6, 2.2)
+cabin_offset_z = 0.2
+ground_clearance = 0.14
+wheel_radius = 0.33
+wheel_width = 0.22
+wheelbase = 2.81
+body_color = Color(0.2, 0.47, 0.95, 1)
+camera_scale = 1.04
+engine_pitch = 1.12
+gears = 8

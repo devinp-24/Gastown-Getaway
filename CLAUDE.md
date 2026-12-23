@@ -38,6 +38,8 @@ the content rule.
 - Weather acts through the static multipliers in `scripts/weather.gd`. Sunny and Cloudy must stay
   at 1.0: the difficulty was tuned there and Dev has signed it off. Check with `--only=weather`,
   and `--only=pace --weather=2` or `3`.
+- Traffic uses only `cars/traffic/*.tres`, the bus and patrols, never a car people race. A new
+  playable car gets `in_opponent_pool = false` unless Dev wants the races to change.
 - After changing damage or police numbers, run `--only=damage`, `--only=police` and a few
   `--only=chase` runs (see "Police" in `docs/DESIGN.md`), plus `--only=checkpoint --all-races`:
   opponents mustn't wreck themselves.

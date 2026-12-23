@@ -19,17 +19,19 @@ extends Node3D
 ##     --results          ...with the results screen of that race
 ##     --siren            ...with the police car's lights on
 ##     --traffic[=N]      ...with traffic and pedestrians (density N, default 1)
+##     --look-at=K[,back] ...looking at the nearest traffic car of kind K (traffic.gd KINDS)
 ##     --perf             ...and print average render stats (draw calls, triangles) over 30 frames
 ##     --damage=X         ...with the car knocked about (1 = wrecked)
 ##     --chase=N          ...with N police cars after you
 ##     --menu=NAME        ...with a menu open: title, main, races, vehicles, controls,
 ##                        options, records (the front end), or pause
 
-## The roster, slowest to fastest after the default; the bus last. Keys 1-6 in Cruise.
+## The roster, slowest to fastest after the default; the bus last. Keys 1-7 in Cruise.
 const CARS: Array[CarStats] = [
 	preload("res://cars/cascade.tres"),
 	preload("res://cars/cruiser.tres"),
 	preload("res://cars/cypress.tres"),
+	preload("res://cars/tantalus.tres"),
 	preload("res://cars/fiamma.tres"),
 	preload("res://cars/velox.tres"),
 	preload("res://cars/metro_bus.tres"),
@@ -224,7 +226,7 @@ func _ready() -> void:
 			_screenshot(a.get_slice("=", 1))
 	if not testing:
 		# Your last car and colour, then the title screen.
-		var last := clampi(int(SaveData.setting("car", 0)), 0, CARS.size() - 1)
+		var last := FrontEnd.saved_car(CARS)
 		car.paint_override = front_end.paint_for(CARS[last])
 		car_index = last
 		car.set_stats(CARS[last])
@@ -848,8 +850,15 @@ func _performance_test() -> void:
 	var a: Vector2 = best[1]
 	var b: Vector2 = best[2]
 	var d := (b - a).normalized()
-	var order := [5, 0, 1, 2, 3, 4]  # slowest to fastest: bus, Cascade, Cruiser, Cypress, Fiamma, Velox
+	var order := [6, 0, 1, 2, 3, 4, 5]  # slowest to fastest: the bus, then the roster in order
 	var results := {}
+	# An empty road, whatever ran before.
+	var density := [traffic.density, traffic.patrols, people.density]
+	traffic.density = 0.0
+	traffic.patrols = 0
+	people.density = 0.0
+	traffic.reset_around()
+	people.reset_around()
 	for i in CARS.size():
 		select_car(i)
 		car._teleport(car._surface_below(Vector3(a.x, 40.0, a.y) + Vector3(d.x, 0, d.y) * 5.0), atan2(-d.x, -d.y))
@@ -860,6 +869,9 @@ func _performance_test() -> void:
 		print("  drag race %-10s %5.1f mph after 4 s, %5.1f m  (top %3.0f mph)" % [
 			CARS[i].display_name, results[i][0], results[i][1], CARS[i].top_speed_mph])
 		Input.action_release("accelerate")
+	traffic.density = density[0]
+	traffic.patrols = density[1]
+	people.density = density[2]
 	for k in order.size() - 1:
 		var slow: int = order[k]
 		var fast: int = order[k + 1]
@@ -891,6 +903,20 @@ func _traffic_test() -> void:
 	# Park the player out of the way, beside the road.
 	_travel_to(Vector3.ZERO, spot)
 	car.controls_enabled = false
+	# Racers stand out: nothing in traffic is a car you'd race (buses and patrols aside).
+	for i in Traffic.KINDS.size():
+		var stats := load(Traffic.KINDS[i][0]) as CarStats
+		_check(not CARS.any(func(c: CarStats) -> bool: return c.model == stats.model and not c.emergency_lights and not Traffic.KINDS[i][3]),
+				"%s is in traffic and in the line-up" % stats.display_name)
+	# Who you race against decides how hard the races are: adding cars mustn't change it.
+	for want: Array in [["Cascade", ["Cascade", "Cypress"]], ["Cypress", ["Cascade", "Cypress", "Fiamma"]],
+			["Fiamma", ["Cypress", "Fiamma", "Velox"]], ["Velox", ["Fiamma", "Velox"]],
+			["Tantalus", ["Cascade", "Cypress", "Fiamma"]]]:
+		for c in CARS:
+			if c.display_name == want[0]:
+				var got := versus._pool(c).map(func(o: CarStats) -> String: return o.display_name)
+				got.sort()
+				_check(got == want[1], "driving a %s you race %s, not %s" % [want[0], got, want[1]])
 	t._rng.seed = 2026  # the same traffic whatever ran before
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--seed="):  # other traffic
@@ -945,7 +971,7 @@ func _traffic_test() -> void:
 	print("  traffic: %d of %d cars drove more than 15 m in 15 s, %d overlaps, %d red lights run, %.2f ms a frame" % [
 		moved, counted, overlaps, t.red_runs, ms])
 	_check(moved >= counted * 0.5, "traffic is not moving (%d of %d)" % [moved, counted])
-	_check(overlaps <= 2, "traffic cars drive through each other (%d)" % overlaps)
+	_check(overlaps <= 1, "traffic cars drive through each other (%d)" % overlaps)
 	_check(t.red_runs == 0, "traffic ran %d red lights" % t.red_runs)
 	_check(ms < 2.5, "traffic costs %.2f ms a frame" % ms)
 
@@ -2000,6 +2026,18 @@ func _circuit_test() -> void:
 		if a.begins_with("--race="):
 			only = int(a.get_slice("=", 1))
 	_check(circuit.races.size() >= 8, "expected 8 circuits")
+	# In a race the neighbourhood's name keeps out of the middle of the screen; in Cruise it's there.
+	circuit.start(0)
+	await get_tree().process_frame
+	hud._toast.text = ""
+	hud.show_area("Gastown")
+	await get_tree().process_frame
+	_check(hud._toast.text == "" and hud._area.text == "GASTOWN" and hud._area.modulate.a > 0.9, "the place name isn't by the street name in a race")
+	_check(hud._area.get_global_rect().position.y > get_viewport().get_visible_rect().size.y * 0.8, "the place name is in the way in a race")
+	_check(not hud._area.get_global_rect().intersects(hud._street.get_global_rect().grow(-4.0)), "the place name covers the street name")
+	circuit.stop()
+	hud.show_area("Yaletown")
+	_check(hud._toast.text == "YALETOWN", "the place name isn't shown in Cruise")
 	for ri in circuit.races.size():
 		if only < 0 or ri == only:
 			await _course_check(ri)
@@ -2424,7 +2462,7 @@ func _damage_test() -> void:
 		_check(took[[i, 15.0]] < 0.08 and took[[i, 35.0]] > took[[i, 15.0]] and took[[i, 60.0]] > took[[i, 35.0]], "damage doesn't grow with speed")
 		_check(car._looks.dents > 0, "no dents after a 60 mph crash")
 		_check(took[[i, 60.0]] < 0.6, "one crash nearly wrecks the %s" % CARS[i].display_name)
-	_check(took[[5, 60.0]] < took[[3, 60.0]], "the bus isn't tougher than the sports car")
+	_check(took[[CARS.size() - 1, 60.0]] < took[[4, 60.0]], "the bus isn't tougher than the sports car")
 	select_car(0)
 	# Along a wall at a shallow angle: noise, not harm.
 	car.respawn()
@@ -2864,6 +2902,9 @@ func _screenshot(path: String) -> void:
 		if a.begins_with("--menu="):
 			SaveData.path = "user://screenshot_progress.cfg"
 			SaveData.unlock(3)
+			for b in OS.get_cmdline_user_args():
+				if b.begins_with("--car="):
+					SaveData.set_setting("car_name", CARS[int(b.get_slice("=", 1))].display_name)
 			SaveData.unlock(3, "checkpoint")
 			SaveData.unlock(3, "circuit")
 			var drop := -1
@@ -2921,6 +2962,23 @@ func _screenshot(path: String) -> void:
 			for c in traffic.cars:
 				var tc: Traffic.TrafficCar = c
 				print("car kind %d at %s dist %.0f in view %s edge %s" % [tc.kind, tc.pos, tc.pos.distance_to(car.ball.global_position), cam.is_position_in_frustum(tc.pos), traffic.net.e_type[tc.edge]])
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--look-at="):  # a traffic car of this kind (traffic.gd KINDS), up close
+			var kind := int(a.get_slice("=", 1).get_slice(",", 0))
+			var side := -1.0 if a.ends_with(",back") else 1.0
+			var found: Traffic.TrafficCar = null
+			for c: Traffic.TrafficCar in traffic.cars:
+				if c.kind == kind and (found == null or c.pos.distance_to(car.ball.global_position) < found.pos.distance_to(car.ball.global_position)):
+					found = c
+			if found:
+				cam.set_physics_process(false)
+				cam.fov = 50.0
+				for i in 6:  # ride along while it's drawn there
+					var f := -found.xf.basis.z * side
+					cam.global_position = found.xf.origin + f * 5.6 + f.cross(Vector3.UP) * 3.4 + Vector3.UP * 1.7
+					cam.look_at(found.xf.origin + Vector3.UP * 0.6)
+					cam.reset_physics_interpolation()
+					await get_tree().physics_frame
 	if "--siren" in OS.get_cmdline_user_args():
 		car.toggle_siren()
 		await get_tree().create_timer(0.25).timeout
@@ -3046,7 +3104,7 @@ func _slab(size: Vector3, at: Vector3) -> StaticBody3D:
 func _pace_test() -> void:
 	var mode: Versus = circuit
 	var ri := 0
-	var seat := 3
+	var seat := 4
 	circuit.level = 2
 	versus.level = 2
 	for a in OS.get_cmdline_user_args():
@@ -3242,7 +3300,7 @@ func _prop_test() -> void:
 ## Sunny changes nothing; rain and snow lengthen braking and widen corners, in that order;
 ## the city gets wet or white and dries again; and the menu's choice reaches the game.
 func _weather_test() -> void:
-	select_car(3)
+	select_car(4)
 	traffic.density = 0.0
 	traffic.reset_around()
 	_check(Weather.STATES[0]["grip"] == 1.0 and Weather.STATES[0]["brake"] == 1.0 and Weather.STATES[0]["power"] == 1.0

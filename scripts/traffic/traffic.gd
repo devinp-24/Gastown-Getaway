@@ -14,15 +14,14 @@ const LAYER := 8
 const CAR_SCRIPT := preload("res://scripts/car.gd")
 ## Kinds of traffic: car settings, how common, repaint with traffic colours, main roads only.
 const KINDS := [
-	["res://cars/cascade.tres", 0.5, true, false],
-	["res://cars/cypress.tres", 0.22, true, false],
-	["res://cars/fiamma.tres", 0.05, true, false],
-	["res://cars/velox.tres", 0.02, false, false],
+	["res://cars/traffic/kerrisdale.tres", 0.37, true, false],
+	["res://cars/traffic/lonsdale.tres", 0.34, true, false],
+	["res://cars/traffic/capilano.tres", 0.2, true, false],
 	["res://cars/metro_bus.tres", 0.09, false, true],
 	["res://cars/cruiser.tres", 0.0, false, false],
 ]
 ## The police car's place in that list: `patrols` says how many, not chance.
-const POLICE := 5
+const POLICE := 4
 ## Everyday car colours: mostly white, black, silver and grey.
 const PAINTS := [
 	[Color(0.92, 0.92, 0.9), 22], [Color(0.05, 0.05, 0.06), 20], [Color(0.62, 0.64, 0.67), 17],
@@ -50,6 +49,11 @@ const MAX_DENSITY := 1.4
 @export var far_lod := 140.0
 ## Seconds a light stays green for each direction.
 @export var green_time := 13.0
+
+## Turning left, a car gives way to anyone this many seconds from the junction, but after
+## waiting `give_way_most` seconds it goes in the first gap between cars already crossing.
+@export var give_way_time := 2.6
+@export var give_way_most := 5.0
 
 ## 0 = no traffic, 1 = normal, 1.5 = heavy. Set from the Races screen.
 var density := 1.0
@@ -128,6 +132,9 @@ class TrafficCar:
 	var blocked_by_player := 0.0
 	var span := Vector2.ZERO  # usable stretch of the current lane
 	var bend := 0.0  # how sharp the coming turn is
+	var left := false  # ...and whether it's to the left, across oncoming traffic
+	var route := PackedVector3Array()  # points along the coming turn, to see whose way it crosses
+	var route_key := -1
 	var phase := 0  # which frame a far car thinks on
 	var skipped := 0.0  # time since it last thought
 
@@ -715,6 +722,8 @@ func _may_enter(c: TrafficCar, to_end: float) -> bool:
 					and (o.next_lane == c.next_lane and (o.edge != c.edge or o.lane != c.lane)
 					or o.edge == c.edge and o.dir == c.dir and (o.lane - c.lane) * (o.next_lane - c.next_lane) < 0):
 				return false
+	if c.next_edge >= 0 and to_end < 14.0 and _way_crossed(c, node):
+		return false
 	var flags := net.node_flags[node]
 	if flags & RoadNet.FLAG_LIGHTS:
 		var state := light_state(node, approach_group(c.edge, c.dir))
@@ -737,6 +746,72 @@ func _may_enter(c: TrafficCar, to_end: float) -> bool:
 	return true
 
 
+## Someone's in the junction whose path crosses ours (wait till they've passed), or we're
+## turning left and someone's coming the other way.
+func _way_crossed(c: TrafficCar, node: int) -> bool:
+	var users: Array = _claims.get(node, [])
+	for u in users:
+		var o := u as TrafficCar
+		if o == c or not o.turning or o.edge == c.edge and o.dir == c.dir and o.lane == c.lane:
+			continue
+		_plan(c)
+		if _routes_cross(c.route, o.route, int(o.t * ROUTE_STEPS)):
+			return true
+	if not net.node_flags[node] & RoadNet.FLAG_LIGHTS or c.wait > give_way_most:
+		return false
+	_plan(c)
+	if not c.left:
+		return false
+	for u in cars:
+		var o := u as TrafficCar
+		if o.turning or o.knocked or o == c or o.next_edge < 0 or c.fwd.dot(o.fwd) > -0.5 \
+				or absf(o.pos.x - c.pos.x) + absf(o.pos.z - c.pos.z) > 90.0 or net.end_node(o.edge, o.dir) != node:
+			continue
+		if o.span.y - o.s > maxf(o.speed * give_way_time, 9.0):
+			continue
+		_plan(o)
+		if not o.left and _routes_cross(c.route, o.route, 0):
+			return true
+	return false
+
+
+const ROUTE_STEPS := 9
+## How near two routes' points come where they cross (m): less than a lane's width.
+const ROUTE_ROOM := 2.4
+
+
+static func _routes_cross(a: PackedVector3Array, b: PackedVector3Array, from: int) -> bool:
+	for j in range(from, b.size()):
+		for p in a:
+			if p.distance_squared_to(b[j]) < ROUTE_ROOM * ROUTE_ROOM:
+				return true
+	return false
+
+
+## The curve a car will take through the junction ahead.
+func _plan(c: TrafficCar) -> void:
+	var key := ((c.edge * 2 + (1 if c.dir > 0 else 0)) * 8 + c.lane) * 1000000 + (c.next_edge * 2 + (1 if c.next_dir > 0 else 0)) * 8 + c.next_lane
+	if c.route_key == key:
+		return
+	c.route_key = key
+	var span := net.lane_span(c.edge, c.dir)
+	var p0 := net.lane_point(c.edge, c.dir, c.lane, span.y)
+	var t0 := net.tangent_at(c.edge, span.y if c.dir > 0 else net.e_len[c.edge] - span.y, c.dir)
+	var s1 := net.lane_span(c.next_edge, c.next_dir).x
+	var p3 := net.lane_point(c.next_edge, c.next_dir, c.next_lane, s1)
+	var t3 := net.tangent_at(c.next_edge, s1 if c.next_dir > 0 else net.e_len[c.next_edge] - s1, c.next_dir)
+	var L := maxf(p0.distance_to(p3), 1.0)
+	c.bez = PackedVector3Array([p0, p0 + t0 * L * 0.4, p3 - t3 * L * 0.4, p3])
+	c.left = t0.x * t3.z - t0.z * t3.x < -0.5
+	c.route.resize(ROUTE_STEPS + 1)
+	var len := 0.0
+	for i in ROUTE_STEPS + 1:
+		c.route[i] = _bezier(c.bez, float(i) / ROUTE_STEPS)
+		if i > 0:
+			len += c.route[i - 1].distance_to(c.route[i])
+	c.bez_len = maxf(len, 0.5)
+
+
 func _start_turn(c: TrafficCar) -> void:
 	var node := net.end_node(c.edge, c.dir)
 	if net.is_junction(node) and net.node_flags[node] & RoadNet.FLAG_LIGHTS \
@@ -747,21 +822,7 @@ func _start_turn(c: TrafficCar) -> void:
 			_claims[node] = []
 		(_claims[node] as Array).append(c)
 		c.claim = node
-	var span := net.lane_span(c.edge, c.dir)
-	var p0 := net.lane_point(c.edge, c.dir, c.lane, span.y)
-	var t0 := net.tangent_at(c.edge, span.y if c.dir > 0 else net.e_len[c.edge] - span.y, c.dir)
-	var s1 := net.lane_span(c.next_edge, c.next_dir).x
-	var p3 := net.lane_point(c.next_edge, c.next_dir, c.next_lane, s1)
-	var t3 := net.tangent_at(c.next_edge, s1 if c.next_dir > 0 else net.e_len[c.next_edge] - s1, c.next_dir)
-	var L := maxf(p0.distance_to(p3), 1.0)
-	c.bez = PackedVector3Array([p0, p0 + t0 * L * 0.4, p3 - t3 * L * 0.4, p3])
-	var len := 0.0
-	var prev := p0
-	for i in range(1, 9):
-		var q := _bezier(c.bez, i / 8.0)
-		len += prev.distance_to(q)
-		prev = q
-	c.bez_len = maxf(len, 0.5)
+	_plan(c)
 	c.t = 0.0
 	c.turning = true
 

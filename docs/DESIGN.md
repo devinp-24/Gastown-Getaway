@@ -34,15 +34,17 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 - [x] Each race mode is a list of missions; winning one unlocks the next. Best times saved.
 
 ### Cars
-- [x] Several cars with very different handling, from a compact to a city bus. *(3 so far)*
+- [x] Several cars with very different handling, from a compact to a city bus. *(7 so far)*
 - [x] Custom `.glb` car models: see `cars/models/README.md`.
 - [ ] 10 total: 5 to start with and 5 to unlock (for example, by finishing top 3 in two races).
 - [x] Roster so far, all with made-up names (models made by Dev, cleaned with
       `tools/clean_model.gd`): Cascade (sedan, the default), Cruiser (police pursuit car:
       flashers, and the horn button works the siren, like the original's cop car),
-      Cypress (luxury SUV), Fiamma (mid-engined supercar), Velox (hypercar, the fastest),
+      Cypress (luxury SUV), Tantalus (sports sedan), Fiamma (mid-engined supercar), Velox (hypercar, the fastest),
       Metro Bus. Performance is scaled from real-world figures; the autotest drag-races
-      them to keep the order (bus < Cascade < Cruiser < Cypress < Fiamma < Velox).
+      them to keep the order (bus < Cascade < Cruiser < Cypress < Tantalus < Fiamma < Velox).
+      The Tantalus isn't one of the opponents' cars (`in_opponent_pool`): who you race decides
+      how hard the races are, and that was settled before it arrived.
 - [ ] More to unlock later.
 - [x] Damage: smoke as it builds up, then the car is disabled. That fails a Blitz or Checkpoint
       race. In Circuit or Cruise, the car is restored after a short delay. *(Milestone 6)*
@@ -116,8 +118,8 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 5. **Checkpoint and Circuit races** ✅ Eight races through live traffic and eight closed
    lap courses against AI opponents, at three skill levels. See "Checkpoint races" and
    "Circuit races" below.
-   *Planned later:* cars that only appear in traffic. Racers and traffic share models for
-   now, so in a Checkpoint race it's hard to tell who you're racing.
+   Traffic has its own cars (`cars/traffic/`: Kerrisdale, Lonsdale, Capilano) and the bus;
+   nothing you race is in it, so in a Checkpoint race you can tell who's who.
 6. **Damage and police** ✅ Cars dent, smoke and give out; patrol cars chase you for
    speeding and hit-and-runs. See "Damage" and "Police" below. (Pedestrians came with the
    traffic in Milestone 4.)
@@ -493,6 +495,10 @@ of landmarks (`menu_camera.gd`), which also previews the time of day you pick.
 - **To do later.** Traffic doesn't react to wrecks blocking a lane beyond queueing; no
   indicators or brake lights yet; pedestrians don't cross streets.
 
+**Giving way.** Before a car enters a junction it plans its curve (`_plan`) and waits if that
+crosses the curve of anyone already in there (`_way_crossed`). Turning left, it also waits for
+oncoming cars less than `give_way_time` seconds away. `--only=traffic --seed=N` tries other traffic.
+
 ## How the handling works (Milestone 1)
 
 The car is an invisible, frictionless sphere (`RigidBody3D`) pushed by forces. The visible
@@ -513,6 +519,3 @@ car body sits on top of it and is never simulated. Each physics tick, the code:
    (`wedged_turn`), so it can't get stuck in a corner.
 
 Every number that shapes a car's feel lives in its `.tres` file in `cars/`.
-
-Known limitation: in tight junctions two traffic cars turning together now and then clip
-through each other's corners for a moment.

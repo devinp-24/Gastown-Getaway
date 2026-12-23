@@ -913,6 +913,18 @@ func _go() -> void:
 			"paint": PAINTS[_paint.get(cars[car].display_name, 0)][1]})
 
 
+## The car you drove last. (Saved by name, so adding cars to the roster doesn't change it;
+## older saves had its place in the list of six.)
+static func saved_car(list: Array) -> int:
+	var last := String(SaveData.setting("car_name", ""))
+	if last == "":
+		last = ["Cascade", "Cruiser", "Cypress", "Fiamma", "Velox", "Metro Bus"][clampi(int(SaveData.setting("car", 0)), 0, 5)]
+	for i in list.size():
+		if list[i].display_name == last:
+			return i
+	return 0
+
+
 ## The paint chosen for a car (alpha 0 = its own colour).
 func paint_for(stats: CarStats) -> Color:
 	if _paint.is_empty():
@@ -933,7 +945,7 @@ func _load_choices() -> void:
 	start = clampi(int(SaveData.setting("start", 0)), 0, places.size())
 	time = clampi(int(SaveData.setting("time", 0)), 0, TIMES.size() - 1)
 	weather = clampi(int(SaveData.setting("weather", 0)), 0, Weather.STATES.size() - 1)
-	car = clampi(int(SaveData.setting("car", 0)), 0, maxi(cars.size() - 1, 0))
+	car = saved_car(cars)
 	traffic = clampi(int(SaveData.setting("traffic_level", 2)), 0, DENSITIES.size() - 1)
 	peds = clampi(int(SaveData.setting("pedestrian_level", 2)), 0, DENSITIES.size() - 1)
 	police = clampi(int(SaveData.setting("police_level", 2)), 0, DENSITIES.size() - 1)
@@ -951,7 +963,7 @@ func _save_choices() -> void:
 	SaveData.set_setting("start", start)
 	SaveData.set_setting("time", time)
 	SaveData.set_setting("weather", weather)
-	SaveData.set_setting("car", car)
+	SaveData.set_setting("car_name", cars[car].display_name)
 	SaveData.set_setting("traffic_level", traffic)
 	SaveData.set_setting("pedestrian_level", peds)
 	SaveData.set_setting("police_level", police)

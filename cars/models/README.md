@@ -29,6 +29,10 @@ Run every new model through the cleaner, then copy the result here:
 godot --headless --script tools/clean_model.gd -- MyCar.glb cars/models/mycar.glb
 ```
 
+Add `--gentle` for ordinary cars with nothing written on their sides: it takes only the badges
+on the nose, tail and wheel hubs and the model name on the boot. Without it, detailed wheels
+lose their spokes and doors their handles. Look at the car afterwards either way.
+
 It keeps only the vehicle (Blender files often carry other models along), strips the
 suffixes Blender adds to names (`wheel_fl.Urus` becomes `wheel_fl`), and removes lettering
 and badges, since the game has no real brand names or logos: text turned into a mesh,
@@ -39,3 +43,10 @@ file after the kind of vehicle (`suv.glb`), not the real model, and give the car
 Colours can be vertex colours (what most Blender scripts produce) or material colours;
 both work, and the paint picker recolours either. A police car can set
 `emergency_lights = true` (flashers, horn button works the siren) and `door_text`.
+
+## A car that only appears in traffic
+
+Put its `.tres` in `cars/traffic/` and add it to `KINDS` in `scripts/traffic/traffic.gd` with how
+common it is (the numbers should add up to 1), whether to repaint it, and whether it keeps to
+main roads. `POLICE` below it is the police car's place in that list. Check it with
+`--screenshot=/tmp/a.png --traffic --look-at=N`.
