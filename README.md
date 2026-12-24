@@ -15,7 +15,7 @@ to their lanes, stop at Vancouver's real traffic lights and stop signs, honk, an
 when you hit them; pedestrians who leap out of your way; Blitz races through real downtown
 Vancouver (built from OpenStreetMap); the menus, with a rotating car in the showroom; and
 ten cars, from a hatchback and an electric pickup to a hypercar and a city bus, plus taxis and
-sedans that only appear in traffic, so racers stand out. Next up: Cops & Robbers online. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
+sedans that only appear in traffic, so racers stand out. Next up: menus you drive around in, then ghost racing. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
 
 ![Gastown Getaway: Science World](docs/screenshot.png)
 ![Gastown Getaway: downtown from above](docs/aerial.png)
