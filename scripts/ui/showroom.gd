@@ -1,6 +1,6 @@
 class_name Showroom
 extends SubViewportContainer
-## The vehicle screen's turntable: the car slowly rotating on a lit platform in its own
+## The "New car!" turntable: the car slowly rotating on a lit platform in its own
 ## little 3D studio, so you see it from every side. Drag with the mouse (or the right
 ## stick) to spin it yourself; it carries on turning by itself after a moment.
 
@@ -144,19 +144,17 @@ func set_paint(paint: Color) -> void:
 
 
 ## Just its shape, in the dark: a car you haven't earned yet.
-func set_locked(on: bool) -> void:
-	if _car == null or not on:
-		return
+static func darken(c: Node3D) -> void:
 	if _dark == null:
 		_dark = StandardMaterial3D.new()
 		_dark.albedo_color = Color(0.02, 0.025, 0.03)
 		_dark.roughness = 0.35
 		_dark.metallic_specular = 0.5
-	for m in _car.model.find_children("*", "MeshInstance3D", true, false):
+	for m in c.model.find_children("*", "MeshInstance3D", true, false):
 		var mi := m as MeshInstance3D
 		for i in mi.mesh.get_surface_count():
 			mi.set_surface_override_material(i, _dark)
-	_car.set_headlights(false)
+	c.set_headlights(false)
 
 
 ## Fit the platform and camera to the car's size (a bus needs a lot more room).

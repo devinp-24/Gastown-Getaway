@@ -99,7 +99,7 @@ func _ready() -> void:
 
 
 ## A simple person: legs, body, arms and head, 1.75 m tall, facing -Z.
-func _person_mesh() -> ArrayMesh:
+static func _person_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var pants := Color(0.16, 0.18, 0.26)

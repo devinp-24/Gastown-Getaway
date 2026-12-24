@@ -28,8 +28,8 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_panel = PanelContainer.new()
 	var box := StyleBoxFlat.new()
-	box.bg_color = Color(0.1, 0.12, 0.2, 0.97)
-	box.border_color = UiKit.YELLOW
+	box.bg_color = Color(0.03, 0.04, 0.07, 0.98)
+	box.border_color = UiKit.accent
 	box.set_border_width_all(2)
 	box.set_corner_radius_all(8)
 	box.set_content_margin_all(5)

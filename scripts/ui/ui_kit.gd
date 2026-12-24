@@ -1,8 +1,7 @@
 class_name UiKit
 extends RefCounted
-## The look of the menus: a modern take on Midtown Madness' front end. Tilted colour
-## panels with a thin frame line, marker-pen titles, yellow street signs, pill buttons
-## and big arrow buttons, over a live fly-by of the city.
+## The look of the menus, to go with the rooftop at night: dark glass panels edged in neon,
+## marker-pen titles like lit signs, pill buttons and big arrow buttons.
 
 const MARKER := preload("res://fonts/PermanentMarker-Regular.ttf")
 const BODY := preload("res://fonts/BarlowCondensed-Medium.ttf")
@@ -14,16 +13,12 @@ const INK := Color(0.07, 0.06, 0.05)
 const WHITE := Color(1, 1, 1)
 const DIM := Color(1, 1, 1, 0.55)
 
-## One colour per screen, like the original.
-const ORANGE := Color(0.95, 0.56, 0.13)
-const BLUE := Color(0.14, 0.26, 0.66)
 const GREEN := Color(0.09, 0.5, 0.25)
-const PURPLE := Color(0.43, 0.21, 0.62)
-const TEAL := Color(0.04, 0.44, 0.5)
-const RED := Color(0.74, 0.17, 0.2)
 const NIGHT := Color(0.06, 0.08, 0.14)
 
 static var _theme: Theme
+## The colour of the panel that's open.
+static var accent := YELLOW
 
 
 static func theme() -> Theme:
@@ -131,15 +126,15 @@ static func label(text: String, size := 22, colour := WHITE, font: Font = BODY) 
 	return l
 
 
-## Big marker-pen screen title: black letters with a yellow edge, like the original.
-static func title(text: String, size := 92) -> Label:
-	var l := label(text, size, INK, MARKER)
-	l.add_theme_color_override("font_outline_color", YELLOW)
-	l.add_theme_constant_override("outline_size", 7)
-	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.5))
-	l.add_theme_constant_override("shadow_offset_x", 4)
-	l.add_theme_constant_override("shadow_offset_y", 5)
-	l.rotation_degrees = -2.0
+## A title like a neon sign: white, in a glow of this colour.
+static func title(text: String, size := 92, colour := YELLOW) -> Label:
+	var l := label(text, size, WHITE, MARKER)
+	l.add_theme_color_override("font_outline_color", Color(colour, 0.95))
+	l.add_theme_constant_override("outline_size", 9)
+	l.add_theme_color_override("font_shadow_color", Color(colour, 0.22))
+	l.add_theme_constant_override("shadow_offset_x", 0)
+	l.add_theme_constant_override("shadow_offset_y", 0)
+	l.add_theme_constant_override("shadow_outline_size", 30)
 	return l
 
 

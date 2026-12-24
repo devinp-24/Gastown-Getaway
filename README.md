@@ -3,7 +3,8 @@
 A free-roam arcade city racer set in Vancouver, inspired by **Midtown Madness** (1999).
 Built with Godot 4.8, runs on macOS (Intel and Apple Silicon) and Windows.
 
-**Status:** Milestone 8 is done: ten cars, five of them earned by racing; engines that each sound
+**Status:** the main menu is now a place: a rooftop car meet at night that you drive around,
+from the moment the game opens. Before that: ten cars, five of them earned by racing; engines that each sound
 like what they are, from the police car's V8 rumble to the hum of the electrics; and an original
 soundtrack. Before that: race in sun, cloud, rain or snow, and drive straight through
 lamp posts, newspaper boxes, mailboxes, bins, hydrants, parking meters and signs. Before
@@ -13,10 +14,11 @@ Circuit races on closed lap courses, against up to seven AI drivers at three ski
 Legendary their cars do their real top speeds); traffic and buses that keep
 to their lanes, stop at Vancouver's real traffic lights and stop signs, honk, and go flying
 when you hit them; pedestrians who leap out of your way; Blitz races through real downtown
-Vancouver (built from OpenStreetMap); the menus, with a rotating car in the showroom; and
+Vancouver (built from OpenStreetMap); and
 ten cars, from a hatchback and an electric pickup to a hypercar and a city bus, plus taxis and
-sedans that only appear in traffic, so racers stand out. Next up: menus you drive around in, then ghost racing. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
+sedans that only appear in traffic, so racers stand out. Next up: ghost racing. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
 
+![Gastown Getaway: the rooftop menu](docs/menu.png)
 ![Gastown Getaway: Science World](docs/screenshot.png)
 ![Gastown Getaway: downtown from above](docs/aerial.png)
 
@@ -33,11 +35,15 @@ sedans that only appear in traffic, so racers stand out. Next up: menus you driv
 
 The first time you open it, Godot takes a minute or so to import the city.
 
-You start on cobbled Water Street in Gastown, facing the Steam Clock. The street you're on
+You start on a parkade roof: drive into a glowing bay to open Races, Free Roam, Garage, Records or
+Options, or pull up to a parked car and press **E** to take it. In a hurry? Keys **1** to **5** go
+straight there.
+
+Free Roam starts on cobbled Water Street in Gastown, facing the Steam Clock. The street you're on
 shows at the bottom of the screen, and the neighbourhood name pops up as you enter it.
 Fall into the water and you're put back on the nearest road.
 
-**Blitz races:** press **Esc** and choose **Blitz races**. Drive through every checkpoint
+**Blitz races:** pick one in the **Races** bay. Drive through every checkpoint
 in order before the clock runs out, taking any route you like: follow the yellow arrow and
 the light beam over the next checkpoint. Winning a race unlocks the next one, and your best
 times are saved. There are six races, from a Gastown warm-up to a lap of Stanley Park and
@@ -58,6 +64,7 @@ the windows, shopfronts, street lamps and Granville's neon light up.
 | Handbrake (slide) | Space | B |
 | Horn (siren in the police car) | H | Left stick click |
 | Reset car upright | R | Y |
+| Take a parked car (rooftop menu) | E | Y |
 | Change camera | C | Back / View |
 | Change car | Tab or 1-9, 0 | Right bumper |
 | City map (click a place to go there) | M | D-pad down |
@@ -66,7 +73,7 @@ the windows, shopfronts, street lamps and Granville's neon light up.
 | Next song | N | |
 | Show / hide help | F1 | |
 | Frame rate counter | F3 | Right stick click |
-| Menu: pause, Blitz races, quit | Esc | Start / Menu |
+| Pause; on the roof, the shortcuts | Esc | Start / Menu |
 
 ## Share it with friends (Mac + Windows)
 
@@ -124,9 +131,9 @@ scripts/
   contacts.gd      cars bumping into each other
   traffic/         road graph (road_net.gd), traffic AI (traffic.gd), traffic lights,
                    pedestrians
-  front_end.gd     the menus: title, main, races, vehicles (showroom), controls, options, records
-  menu_camera.gd   the slow fly-by of Vancouver behind the menus
-  ui/              menu look (ui_kit.gd) and widgets: tilted panel, street sign, selector,
+  rooftop.gd       the main menu: a parkade roof you drive around, its bays and parked cars
+  front_end.gd     its panels: races, free roam, garage, records, options, controls
+  ui/              menu look (ui_kit.gd) and widgets: neon panel, selector,
                    stat bar, arrow button, showroom (3D turntable)
   settings.gd      volumes, fullscreen, VSync
   menu.gd          in-game pause menu and race results
@@ -155,7 +162,7 @@ This drives scripted checks (start in Gastown on Water Street, throttle, brake, 
 every car, up the Burrard Bridge, a swim in False Creek, a reset, night mode, the city map
 fast travel to every place, a full Blitz race with unlock, save and time-out, all three
 False Creek bridges both ways, traffic (lanes, lights, stopping, honking, a crash), pedestrians leaping clear, and the
-menus from title to Go Drive!) and a bounce test: flat out down the 16 longest straight streets, failing
+menus from the rooftop to Go Drive!) and a bounce test: flat out down the 16 longest straight streets, failing
 if the car is ever kicked into the air on level ground. It prints `AUTOTEST PASSED` or the
 problems it found.
 

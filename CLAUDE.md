@@ -62,7 +62,9 @@ the content rule.
   keyboard and gamepad bindings.
 - Placeholder art is built in code (boxes, SurfaceTool). That's fine until a real art pass.
 - Menus use `scripts/ui/ui_kit.gd` (fonts, colours, theme) and the widgets beside it. New
-  screens go in `scripts/front_end.gd` and are built with `_frame()` and `_nav()`.
+  screens go in `scripts/front_end.gd` and are built with `_frame()` and `_nav()`. The main menu is a
+  place you drive around (`scripts/rooftop.gd`, see "The menus" in `docs/DESIGN.md`): check it with
+  `--only=rooftop,menu,selector`.
 - Units: metres and seconds internally; MPH only on the HUD, like the original.
 
 ## Testing

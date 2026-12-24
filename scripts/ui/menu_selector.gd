@@ -37,15 +37,16 @@ func _ready() -> void:
 	_field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_field.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_style = StyleBoxFlat.new()
-	_style.bg_color = Color(0.72, 0.8, 0.98, 0.92)
-	_style.border_color = Color(1, 1, 1, 0.9)
+	_style.bg_color = Color(1, 1, 1, 0.08)
+	_style.border_color = Color(1, 1, 1, 0.38)
 	_style.set_border_width_all(2)
 	_style.set_corner_radius_all(6)
 	_style.content_margin_left = 14
 	_style.content_margin_right = 12
 	_style_focus = _style.duplicate()
-	_style_focus.border_color = UiKit.YELLOW
-	_style_focus.set_border_width_all(4)
+	_style_focus.border_color = UiKit.accent
+	_style_focus.bg_color = Color(UiKit.accent, 0.2)
+	_style_focus.set_border_width_all(3)
 	_field.add_theme_stylebox_override("panel", _style)
 	row.add_child(_field)
 	var inner := HBoxContainer.new()
@@ -55,14 +56,14 @@ func _ready() -> void:
 	_swatch.custom_minimum_size = Vector2(28, 28)
 	_swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	inner.add_child(_swatch)
-	_label = UiKit.label("", 25, UiKit.INK, UiKit.SEMI)
+	_label = UiKit.label("", 25, UiKit.WHITE, UiKit.SEMI)
 	_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
 	_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	inner.add_child(_label)
 	var drop := _Chevron.new()
 	drop.direction = 0
-	drop.colour = UiKit.INK
+	drop.colour = UiKit.WHITE
 	drop.custom_minimum_size = Vector2(14, 14) if compact else Vector2(22, 22)
 	drop.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	inner.add_child(drop)
@@ -154,7 +155,7 @@ func _refresh() -> void:
 	var it := current()
 	_label.text = String(it.get("text", ""))
 	var locked: bool = it.get("locked", false)
-	_label.add_theme_color_override("font_color", Color(UiKit.INK, 0.45) if locked else UiKit.INK)
+	_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.45) if locked else UiKit.WHITE)
 	_swatch.visible = it.has("swatch")
 	if it.has("swatch"):
 		_swatch.color = it["swatch"]
@@ -163,8 +164,8 @@ func _refresh() -> void:
 func _arrow(d: int) -> Control:
 	var c := _Chevron.new()
 	c.direction = d
-	c.colour = UiKit.YELLOW
-	c.custom_minimum_size = Vector2(34, 52)
+	c.colour = UiKit.accent.lerp(UiKit.WHITE, 0.25)
+	c.custom_minimum_size = Vector2(34, 40)
 	c.mouse_filter = Control.MOUSE_FILTER_STOP
 	c.gui_input.connect(func(e: InputEvent):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:

@@ -13,6 +13,7 @@ func _ready() -> void:
 	_add("handbrake", [KEY_SPACE], [JOY_BUTTON_B], [])
 	_add("horn", [KEY_H], [JOY_BUTTON_LEFT_STICK], [])
 	_add("reset_car", [KEY_R], [JOY_BUTTON_Y], [])
+	_add("take_car", [KEY_E, KEY_ENTER], [JOY_BUTTON_Y], [])  # on the rooftop menu
 	_add("camera", [KEY_C], [JOY_BUTTON_BACK], [])
 	_add("next_car", [KEY_TAB], [JOY_BUTTON_RIGHT_SHOULDER], [])
 	_add("toggle_help", [KEY_F1], [], [])

@@ -57,6 +57,8 @@ var _wheels: Array = []  # [steer_pivot: Node3D, spin: Node3D, is_front: bool]
 var _body_pivot: Node3D
 ## Off during a race countdown and after the finish.
 var controls_enabled := true
+## Off on the rooftop menu, where R means something else.
+var can_reset := true
 ## Half the body length, for the wall bumpers (from stats or the custom model).
 var _half_length := 2.0
 var _light_materials: Array[StandardMaterial3D] = []
@@ -347,7 +349,7 @@ func _physics_process(delta: float) -> void:
 		brake = 0.0
 		steer_in = 0.0
 		handbrake = true
-	elif driver == null and Input.is_action_just_pressed("reset_car"):
+	elif driver == null and can_reset and Input.is_action_just_pressed("reset_car"):
 		reset_upright()
 		return
 	throttle_amount = throttle

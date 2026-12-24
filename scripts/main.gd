@@ -23,7 +23,7 @@ extends Node3D
 ##     --perf             ...and print average render stats (draw calls, triangles) over 30 frames
 ##     --damage=X         ...with the car knocked about (1 = wrecked)
 ##     --chase=N          ...with N police cars after you
-##     --menu=NAME        ...with a menu open: title, main, races, vehicles, controls,
+##     --menu=NAME        ...with a menu open: main, races, cruise, garage, controls,
 ##                        options, records (the front end), or pause
 
 ## The roster: five to start with, then five to unlock (see garage.gd). Keys 1-9 and 0 in Cruise.
@@ -51,7 +51,8 @@ var circuit: Circuit
 var menu: CanvasLayer
 var sfx: Node
 var front_end: CanvasLayer
-var menu_cam: Camera3D
+var roof: Rooftop
+var _indoors: Array[Node] = []  # what stops while the menus are open
 var traffic: Traffic
 var people: Pedestrians
 var police: Police
@@ -216,10 +217,29 @@ func _ready() -> void:
 	front_end.time_preview.connect(func(i: int): time_of_day.apply(i))
 	front_end.weather_preview.connect(func(i: int): weather.apply(i))
 	front_end.quit_game.connect(func(): get_tree().quit())
-	menu_cam = preload("res://scripts/menu_camera.gd").new()
-	menu_cam.city = city
-	menu_cam.fade = front_end.fade_rect()
-	add_child(menu_cam)
+	roof = Rooftop.new()
+	roof.name = "Rooftop"
+	roof.car = car
+	roof.cars = Array(CARS)
+	roof.paint_for = front_end.paint_for
+	roof.fade = front_end.fade_rect()
+	roof.sfx = sfx
+	roof.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(roof)
+	_indoors = [traffic, people, lights, police, props, blitz, versus, circuit]
+	roof.bay_entered.connect(front_end.show_screen)
+	roof.beside.connect(front_end.show_beside)
+	roof.ramp_taken.connect(front_end.show_screen.bind("leaving"))
+	roof.swap_wanted.connect(_on_roof_swap)
+	front_end.bay_wanted.connect(roof.jump)
+	front_end.panel_closed.connect(_on_panel_closed)
+	front_end.stay.connect(func():
+		await roof.restart()
+		front_end.show_screen("main"))
+	front_end.bar_used.connect(roof.hold)
+	front_end.take_car.connect(roof.take)
+	front_end.try_car.connect(_on_try_car)
+	front_end.try_paint.connect(func(c: Color): car.set_paint(c))
 
 	var args := OS.get_cmdline_user_args()
 	var testing := false
@@ -238,7 +258,7 @@ func _ready() -> void:
 		car.paint_override = front_end.paint_for(CARS[last])
 		car_index = last
 		car.set_stats(CARS[last])
-		open_front_end.call_deferred("title")
+		open_front_end.call_deferred("main", true)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -351,6 +371,10 @@ func _on_chase_ended(how: String) -> void:
 
 func _on_time_changed(preset: String, night: float) -> void:
 	hud.toast(preset)
+	if roof:
+		roof.set_night(night)
+		if roof.visible:
+			sun.directional_shadow_max_distance = 50.0  # only your car needs one up there
 	if traffic:
 		traffic.night = night > 0.6
 	car.set_headlights(night > 0.3)
@@ -408,29 +432,80 @@ func _people_centre() -> Vector3:
 	return c / people.people.size()
 
 
-## The menus, with the city fly-by behind them. The game waits underneath.
-func open_front_end(at := "main") -> void:
+## The menus: up on the parkade roof, in the car you were driving. `opening`: with the
+## shot the game starts on.
+func open_front_end(at := "main", opening := false) -> void:
 	if race_mode().in_race():
 		race_mode().stop()
 	menu.close()
 	if city_map.is_open():
 		city_map.toggle()
-	get_tree().paused = true
+	police.clear()
+	get_tree().paused = false
+	for n in _indoors:
+		n.process_mode = Node.PROCESS_MODE_DISABLED
+	city_map.set_process_input(false)
+	time_of_day.set_process_unhandled_input(false)
 	hud.visible = false
-	car.model.visible = false
-	menu_cam.start()
 	music.menus()
-	front_end.open(at)
+	front_end.open("main")
+	front_end.car = car_index
+	roof.current = car_index
+	roof.open(opening)
+	_roof_light()
+	if at in ["races", "cruise", "garage", "records", "options"]:
+		roof.jump(at)
+	elif at != "main":
+		front_end.show_screen(at)
+
+
+## It's always a clear night up there, except while you're picking a race's weather.
+func _roof_light() -> void:
+	weather.apply(0)
+	time_of_day.apply(2)
+
+
+func _on_panel_closed() -> void:
+	_roof_light()
+	if roof.current != front_end.car:
+		roof.current = front_end.car
+		car_index = front_end.car
+	roof.refresh_parked()
+	roof.leave()
+
+
+## Taking the car you pulled up to.
+func _on_roof_swap(i: int) -> void:
+	car_index = i
+	front_end.car = i
+	roof.current = i
+	car.paint_override = front_end.paint_for(CARS[i])
+	car.set_stats(CARS[i])
+	car.set_headlights(true)
+	SaveData.set_setting("car_name", CARS[i].display_name)
+	roof.refresh_parked()
+
+
+## In the garage: this car, here in the bay (only its shape, if you haven't earned it).
+func _on_try_car(i: int) -> void:
+	car.paint_override = front_end.paint_for(CARS[i])
+	car.swap_stats(CARS[i])
+	car.set_headlights(true)
+	if not Garage.is_open(CARS[i]):
+		Showroom.darken(car)
 
 
 ## "Go Drive!": set up the car, paint, time of day and mode from the menus, and go.
 func _on_go(setup: Dictionary) -> void:
 	front_end.close()
+	roof.close()
+	for n in _indoors:
+		n.process_mode = Node.PROCESS_MODE_PAUSABLE
+	city_map.set_process_input(true)
+	time_of_day.set_process_unhandled_input(true)
 	music.drive()
-	menu_cam.stop()
 	cam.make_current()
 	hud.visible = true
-	car.model.visible = true
 	race_mode().stop()
 	car_index = int(setup["car"])
 	car.paint_override = setup["paint"]
@@ -633,6 +708,7 @@ func _autotest() -> void:
 	await _circuit_test()
 	await _selector_test()
 	await _menu_test()
+	await _rooftop_test()
 
 	print("AUTOTEST ", "PASSED" if _ok else "FAILED")
 	get_tree().quit(0 if _ok else 1)
@@ -1392,8 +1468,8 @@ func _fps_counter_test() -> void:
 	_log("frame rate counter checked")
 
 
-## The front end: title, main menu, races, the vehicle showroom, Go Drive!, pause back
-## to the menus, and a night cruise from a chosen start.
+## The front end: the rooftop, its bays, the garage, Go Drive!, pause back to the menus,
+## and a night cruise from a chosen start.
 func _click(at: Vector2) -> void:
 	for down in [true, false]:
 		var e := InputEventMouseButton.new()
@@ -1405,6 +1481,7 @@ func _click(at: Vector2) -> void:
 		await get_tree().process_frame
 
 
+## Sends an action as if a key was pressed, through the menus first.
 func _press_action(action: String) -> void:
 	for down in [true, false]:
 		var e := InputEventAction.new()
@@ -1425,10 +1502,10 @@ func _selector_test() -> void:
 	# Wide, tall and very wide windows: the arrow buttons sit in different places.
 	for size: Vector2i in [Vector2i(1280, 720), Vector2i(1440, 900), Vector2i(1600, 700)]:
 		get_window().size = size
-		for screen in ["cruise", "blitz", "checkpoint", "circuit", "vehicles"]:
-			if screen != "vehicles":
+		for screen in ["cruise", "blitz", "checkpoint", "circuit", "garage"]:
+			if screen not in ["garage", "cruise"]:
 				front_end.mode = screen
-			front_end.show_screen("vehicles" if screen == "vehicles" else "races")
+			front_end.show_screen(screen if screen in ["garage", "cruise"] else "races")
 			await get_tree().create_timer(0.7).timeout
 			for n in front_end._layer.find_children("*", "MenuSelector", true, false):
 				var sel := n as MenuSelector
@@ -1481,43 +1558,49 @@ func _selector_test() -> void:
 func _menu_test() -> void:
 	SaveData.path = "user://autotest_menus.cfg"
 	SaveData.reset()
-	open_front_end("title")
+	open_front_end("main", true)
+	_on_roof_swap(0)
 	await get_tree().create_timer(0.5).timeout
-	_check(get_tree().paused and front_end.is_open(), "menus did not open paused")
-	_check(menu_cam.current and menu_cam.is_running(), "menu fly-by camera is not on")
-	_check(not hud.visible, "HUD showing behind the menus")
-	var key := InputEventKey.new()
-	key.physical_keycode = KEY_ENTER
-	key.keycode = KEY_ENTER
-	key.pressed = true
-	Input.parse_input_event(key)
+	_check(front_end.is_open() and front_end.screen == "main" and roof.state == Rooftop.ROAM, "the menus did not open on the roof")
+	_check(roof.view.current and roof.visible, "the rooftop camera is not on")
+	_check(not hud.visible, "HUD showing on the roof")
+	_check(car.grounded and roof.here().distance_to(Rooftop.START) < 1.0, "the car is not standing on the roof (at %s)" % roof.here())
+	# Every shortcut opens its bay's panel, with the car in the bay, and closing it lets go.
+	for b in Rooftop.BAYS:
+		front_end._pick(b[0])
+		await get_tree().create_timer(0.8).timeout
+		_check(front_end.screen == b[0] and roof.state == Rooftop.PARKED, "the shortcut to %s opened %s" % [b[0], front_end.screen])
+		_check(absf(roof.here().x - float(b[2])) < 1.0 and absf(roof.here().z - Rooftop.BAY_Z) < 1.0, "the car is not in the %s bay" % b[0])
+		if b[0] == "options":
+			front_end.show_screen("controls")
+			_check(front_end.screen == "controls", "could not open the controls")
+			front_end._back.call()
+			_check(front_end.screen == "options", "Back from the controls did not go to the options")
+		front_end._back.call()
+		await get_tree().create_timer(1.0).timeout
+		_check(front_end.screen == "main" and roof.state == Rooftop.ROAM and car.controls_enabled, "%s did not close" % b[0])
+	# The garage: another car, another colour, on the car itself.
+	front_end._pick("garage")
+	await get_tree().create_timer(0.8).timeout
+	var sel: Array[Node] = front_end._layer.find_children("*", "MenuSelector", true, false)
+	(sel[0] as MenuSelector).step(1)  # the second car
+	(sel[1] as MenuSelector).step(4)  # English Bay Blue
 	await get_tree().process_frame
+	_check(car.stats == CARS[1], "the garage did not switch cars")
+	_check(car.paint_override == front_end.PAINTS[4][1], "the garage did not repaint the car")
+	# A locked one is only looked at.
+	(sel[0] as MenuSelector).choose(_car_named("Velox"))
 	await get_tree().process_frame
-	_check(front_end.screen == "main", "a key on the title did not go to the main menu (at %s)" % front_end.screen)
+	_check(car.stats == CARS[_car_named("Velox")], "the garage did not show the locked car")
+	front_end._back.call()
+	await get_tree().create_timer(1.0).timeout
+	_check(car.stats == CARS[1] and car_index == 1, "left the garage in a locked car")
 	front_end.mode = "blitz"
 	front_end.race = 0
-	front_end.show_screen("races")
-	await get_tree().create_timer(0.3).timeout
+	front_end._pick("races")
+	await get_tree().create_timer(0.8).timeout
 	var next := front_end._layer.find_child("Next", true, false) as ArrowButton
-	_check(next != null and not next.button().disabled, "Select Vehicle is not available for race 1")
-	for which in ["controls", "options", "records"]:
-		front_end.show_screen(which)
-		await get_tree().process_frame
-		_check(front_end.screen == which, "could not open the %s screen" % which)
-	front_end.show_screen("vehicles")
-	await get_tree().create_timer(0.6).timeout
-	var room: Showroom = front_end._showroom
-	_check(room != null and room.car() != null, "showroom has no car")
-	if room and room.car():
-		var a0: float = room.angle
-		await get_tree().create_timer(2.5).timeout
-		_check(room.angle > a0 + 0.2, "showroom car is not turning")
-		var sel: Array[Node] = front_end._layer.find_children("*", "MenuSelector", true, false)
-		(sel[0] as MenuSelector).step(1)  # vehicle: the second car
-		(sel[1] as MenuSelector).step(4)  # colour: English Bay Blue
-		await get_tree().process_frame
-		_check(room.car().stats == CARS[1], "showroom did not switch cars")
-		_check(room.car().paint_override == front_end.PAINTS[4][1], "showroom did not repaint the car")
+	_check(next != null and not next.button().disabled, "Go Drive! is not available for race 1")
 	front_end.traffic = 0
 	front_end.peds = 0
 	front_end._go()
@@ -1526,11 +1609,11 @@ func _menu_test() -> void:
 	_check(traffic.density == 0.0 and traffic.active_count() == 0 and people.people.is_empty(), "traffic set to None but there are cars or people")
 	_check(cam.current and hud.visible and car.model.visible, "game view not back after Go Drive!")
 	_check(blitz.in_race() and int(blitz.race["index"]) == 0, "Go Drive! did not start Blitz race 1")
-	_check(car.stats == CARS[1] and car.paint_override == front_end.PAINTS[4][1], "the chosen car or colour was not used")
+	_check(car.stats == CARS[1] and car.paint_override == front_end.PAINTS[4][1], "the chosen car or colour was not used (%s, %s)" % [car.stats.display_name, car.paint_override])
 	_log("menus: started Blitz race 1 in a blue %s" % CARS[1].display_name)
 	menu.main_menu_pressed.emit()
 	await get_tree().create_timer(0.3).timeout
-	_check(front_end.is_open() and front_end.screen == "main" and get_tree().paused, "Main menu from pause did not open the menus")
+	_check(front_end.is_open() and front_end.screen == "main" and roof.state == Rooftop.ROAM, "Main menu from pause did not open the menus")
 	_check(not blitz.in_race(), "race still running behind the menus")
 	var sw := -1
 	for i in front_end.places.size():
@@ -1555,11 +1638,12 @@ func _menu_test() -> void:
 	_log("menus: night cruise from Science World")
 	# A Checkpoint race from the menus, in the bus, against seven professionals.
 	open_front_end("main")
+	front_end.show_screen("races")
 	front_end.mode = "checkpoint"
 	front_end.show_screen("races")
 	await get_tree().create_timer(0.3).timeout
 	next = front_end._layer.find_child("Next", true, false) as ArrowButton
-	_check(next != null and not next.button().disabled, "Select Vehicle is not available for Checkpoint race 1")
+	_check(next != null and not next.button().disabled, "Go Drive! is not available for Checkpoint race 1")
 	front_end.versus_race = 0
 	front_end.opponents = 2
 	front_end.level = 1
@@ -1586,6 +1670,188 @@ func _menu_test() -> void:
 	_check(not versus.in_race() and versus.racers.is_empty() and car.controls_enabled and hud._place_box.visible == false,
 			"leaving a Checkpoint race did not go back to free roam")
 	time_of_day.apply(0)
+	SaveData.reset()
+	SaveData.path = "user://progress.cfg"
+
+
+## The roof itself: every bay by driving in, taking a parked car, a locked one, the ramp
+## (and changing your mind), and nothing gets over the walls.
+func _rooftop_test() -> void:
+	SaveData.path = "user://autotest_roof.cfg"
+	SaveData.reset()
+	open_front_end("main", true)
+	var tallest := 0.0
+	await get_tree().create_timer(0.3).timeout
+	for x in range(-42, 80, 3):  # no building sticks up through it, or into the camera's way
+		for z in range(-30, 60, 3):
+			var at := roof.to_global(Vector3(x, 160.0, z))
+			var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(at, at - Vector3.UP * 159.0, 1))
+			if not hit.is_empty():
+				var body: Node = hit.collider
+				if not roof.is_ancestor_of(body):
+					tallest = maxf(tallest, 160.0 - (at.y - hit.position.y))
+	_check(tallest < 0.5, "a building sticks up %.1f m through the roof" % tallest)
+	for who in ["Cascade", "Metro Bus", "Velox"]:
+		car_index = _car_named(who)
+		_on_roof_swap(car_index)
+		for b in Rooftop.BAYS:
+			# Straight at it from the middle, at whatever speed that gives.
+			var from := Vector3(float(b[2]) * 0.35, 0, 14.0)
+			roof._put(from, atan2(from.x - float(b[2]), from.z - Rooftop.BAY_Z))
+			await get_tree().create_timer(0.2).timeout
+			Input.action_press("accelerate")
+			for f in 400:
+				await get_tree().physics_frame
+				if roof.state == Rooftop.PARKED:
+					break
+			Input.action_release("accelerate")
+			_check(roof.state == Rooftop.PARKED and front_end.screen == b[0], "%s: driving into %s did not open it (at %s)" % [who, b[0], roof.here()])
+			if roof.state != Rooftop.PARKED:
+				continue
+			var worst := 0.0
+			for f in 90:
+				await get_tree().physics_frame
+				worst = maxf(worst, Rooftop.BAY_Z - roof.here().z)
+			_check(worst < 6.0 and absf(roof.here().z - Rooftop.BAY_Z) < 0.6, "%s slid %.1f m past the %s bay" % [who, worst, b[0]])
+			front_end._back.call()
+			await get_tree().create_timer(1.0).timeout
+			_check(roof.state == Rooftop.ROAM and front_end.screen == "main", "%s: %s did not let go" % [who, b[0]])
+			_check(roof.global_basis.z.dot(car.forward()) > 0.95, "%s was not turned round to leave %s" % [who, b[0]])
+			await _hold("accelerate", 1.0)
+			_check(roof.state == Rooftop.ROAM, "%s: %s opened again on the way out" % [who, b[0]])
+	_log("roof: 3 cars into 5 bays")
+	# Flat out in every direction: the walls hold.
+	for i in 16:
+		roof._put(Rooftop.START, i * TAU / 16.0)
+		roof._armed = false
+		Input.action_press("accelerate")
+		for f in 200:
+			roof._armed = false
+			await get_tree().physics_frame
+			var p := roof.here()
+			if roof.state != Rooftop.ROAM:
+				break
+			_check(p.y > -Rooftop.RAMP_DROP - 1.0 and p.y < 2.5 and p.x > -42.5 and absf(p.z) < 30.5, "left the roof at %s" % p)
+			if not _ok:
+				break
+		Input.action_release("accelerate")
+		if roof.state == Rooftop.GONE:
+			front_end.stay.emit()
+			await get_tree().create_timer(0.6).timeout
+	_log("roof: walls hold")
+	# Pull up to a car and take it; a locked one stays where it is.
+	for pick in [["Kits", true], ["Metro Bus", true], ["Fiamma", false]]:
+		var i := _car_named(pick[0])
+		var slot: Transform3D = roof._slots[i]
+		var was := car_index
+		roof._put(slot.origin - slot.basis.z * (roof.cars[i].body_size.z * 0.5 + 4.0), slot.basis.get_euler().y + PI * 0.5)
+		await get_tree().create_timer(0.4).timeout
+		_check(roof._near == i, "pulled up to the %s but nothing says so (near %d)" % [pick[0], roof._near])
+		_check((front_end._prompt_text as Label).text.contains(pick[0]), "no word about the %s" % pick[0])
+		await _press_action("take_car")
+		await get_tree().create_timer(0.7).timeout
+		_check(car_index == (i if pick[1] else was), "%s: %s" % [pick[0], "could not take it" if pick[1] else "drove off in a locked car"])
+		_check(car.stats == CARS[car_index] and car.grounded, "%s: not sitting in it properly" % pick[0])
+		if pick[1]:
+			await _hold("accelerate", 0.8)
+			_check(car.speed > 2.0 and roof.here().distance_to(slot.origin) > 1.0, "%s: could not drive out of its place" % pick[0])
+	_log("roof: took parked cars")
+	# Out by the ramp, and back.
+	roof._put(Vector3(28.0, 0, (Rooftop.GAP.x + Rooftop.GAP.y) * 0.5), -PI * 0.5)
+	await get_tree().create_timer(0.2).timeout
+	Input.action_press("accelerate")
+	for f in 500:
+		await get_tree().physics_frame
+		if roof.state == Rooftop.GONE:
+			break
+	Input.action_release("accelerate")
+	_check(front_end.screen == "leaving", "the ramp did not ask about leaving (at %s)" % roof.here())
+	front_end.stay.emit()
+	await get_tree().create_timer(0.8).timeout
+	_check(front_end.screen == "main" and roof.here().distance_to(Rooftop.START) < 1.5 and car.controls_enabled, "could not change your mind on the ramp")
+	# Esc hands the keys to the shortcuts, and back.
+	await _press_action("pause")
+	_check(front_end._bar_held and not car.controls_enabled, "Esc did not go to the shortcuts")
+	await _press_action("pause")
+	_check(not front_end._bar_held and car.controls_enabled, "Esc did not go back to driving")
+	# In the game proper there's no roof hanging over Gastown.
+	front_end.mode = "cruise"
+	front_end.start = 0
+	front_end._go()
+	await get_tree().create_timer(0.5).timeout
+	_check(not roof.visible and city.street_at(car.ball.global_position) == "Water Street", "free roam did not start on Water Street")
+	var over: Vector3 = car._surface_below(roof.site + Vector3.UP * 100.0)
+	_check(over.y < roof.site.y - 1.0, "the roof is still solid during the game")
+	_check(car.can_reset and is_equal_approx(car.armour, 1.0), "the car still has its rooftop settings")
+	_log("roof checked")
+	SaveData.reset()
+	SaveData.path = "user://progress.cfg"
+
+
+## Tool, not a check: photographs the menus, in a window (with a real renderer):
+## `--autotest --only=tour [--shots=open,main,races...] [--out=folder]`. `X;Z;DEGREES` is the car there.
+func _tour_test() -> void:
+	SaveData.path = "user://tour.cfg"
+	SaveData.reset()
+	SaveData.unlock(3)
+	SaveData.unlock(3, "checkpoint")
+	SaveData.unlock(3, "circuit")
+	var out := "/tmp/shots"
+	var shots := "open,main,beside,locked,races,checkpoint,circuit,cruise,garage,records,options,controls,leaving,bar"
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--out="):
+			out = a.get_slice("=", 1)
+		elif a.begins_with("--shots="):
+			shots = a.get_slice("=", 1)
+		elif a == "--unlocked":
+			SaveData.set_setting("unlock_all_cars", true)
+	open_front_end("main", true)
+	get_viewport().disable_3d = true
+	for which in shots.split(","):
+		while roof.state != Rooftop.ROAM:
+			front_end._back.call()
+			await get_tree().create_timer(1.2).timeout
+		roof._driven = which != "open"
+		if ";" in which or which in ["main", "beside", "locked", "bar"]:
+			var v: PackedFloat64Array = {"main": "0;7;0", "beside": "-27;1.5;60", "locked": "27;11;-60", "bar": "0;7;0"}.get(which, which).split_floats(";")
+			roof._put(Vector3(v[0], 0, v[1]), deg_to_rad(v[2]))
+		elif which == "leaving":
+			roof._put(Vector3(Rooftop.WIDTH * 0.5 + 14.0, -3.0, (Rooftop.GAP.x + Rooftop.GAP.y) * 0.5), -PI * 0.5)
+		elif which in ["checkpoint", "circuit"]:
+			roof.jump("races")
+			await get_tree().create_timer(0.6).timeout
+			front_end.mode = which
+			front_end._races()
+		elif which == "bus":  # the longest car, in the garage
+			roof.jump("garage")
+			await get_tree().create_timer(0.6).timeout
+			(front_end._layer.find_children("*", "MenuSelector", true, false)[0] as MenuSelector).choose(_car_named("Metro Bus"))
+		elif which == "rain":
+			roof.jump("races")
+			await get_tree().create_timer(0.6).timeout
+			front_end._time_sel.choose(2)
+			front_end._weather_sel.choose(2)
+		elif which == "controls":
+			roof.jump("options")
+			await get_tree().create_timer(0.6).timeout
+			front_end._controls()
+		elif which != "open":
+			roof.jump(which)
+		await get_tree().create_timer(2.6).timeout
+		if which == "bar":
+			front_end._hold_bar(true)
+		roof._moved = 0.0 if which == "open" else 1.0
+		roof._aim_camera(1.0, true)
+		get_viewport().disable_3d = false
+		for i in 6:
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("%s/tour_%s.png" % [out, which.replace(";", "_")])
+		print("  saved tour_%s: %d draw calls, %d thousand triangles" % [which.replace(";", "_"),
+				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000.0])
+		get_viewport().disable_3d = true
+		if which == "bar":
+			front_end._hold_bar(false)
 	SaveData.reset()
 	SaveData.path = "user://progress.cfg"
 
@@ -2880,6 +3146,7 @@ func _screenshot(path: String) -> void:
 	await get_tree().create_timer(0.8).timeout
 	await _hold("accelerate", drive)
 	await get_tree().create_timer(0.4).timeout
+	var shots := 0
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--cam="):
 			# --cam=X,Y,Z,LX,LY,LZ: put the camera here, looking at that point.
@@ -2889,6 +3156,12 @@ func _screenshot(path: String) -> void:
 			cam.look_at(Vector3(v[3], v[4], v[5]), Vector3.UP)
 			cam.fov = 60.0
 			await get_tree().create_timer(0.3).timeout
+			shots += 1
+			if shots > 1 or Array(OS.get_cmdline_user_args()).filter(func(b: String): return b.begins_with("--cam=")).size() > 1:
+				# Several --cam= views: saved one by one as NAME_1.png, NAME_2.png...
+				await RenderingServer.frame_post_draw
+				get_viewport().get_texture().get_image().save_png(path.replace(".png", "_%d.png" % shots))
+				print("saved ", path.replace(".png", "_%d.png" % shots))
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--damage="):  # knocked about this much (0..1)
 			for wait in 200:  # let it roll to a stop
@@ -2959,20 +3232,17 @@ func _screenshot(path: String) -> void:
 				menu._new_car(CARS[FrontEnd.saved_car(CARS)], func() -> void: pass)
 				await get_tree().create_timer(1.0).timeout
 			else:
-				open_front_end(which)
-				if "--locked" in OS.get_cmdline_user_args():
-					for i in 9:
-						(front_end._layer.find_children("*", "MenuSelector", true, false)[0] as MenuSelector).step(1)
+				open_front_end(which, "--opening" in OS.get_cmdline_user_args())
+				for b in OS.get_cmdline_user_args():
+					if b.begins_with("--roof="):  # --roof=X,Z,DEGREES: the car there
+						var v := b.get_slice("=", 1).split_floats(",")
+						roof._driven = true
+						roof._moved = 1.0
+						roof._put(Vector3(v[0], 0, v[1]), deg_to_rad(v[2]))
 				await get_tree().create_timer(2.2).timeout
 				if drop >= 0:  # --open-list=N: with the Nth selector's list open
 					(front_end._layer.find_children("*", "MenuSelector", true, false)[drop] as MenuSelector).open_list()
 					await get_tree().create_timer(0.3).timeout
-				for b in OS.get_cmdline_user_args():
-					if b.begins_with("--spin=") and front_end._showroom:
-						# Showroom from a set angle (degrees; 0 = from the front).
-						front_end._showroom.spin = false
-						front_end._showroom.angle = deg_to_rad(float(b.get_slice("=", 1))) + atan2(-0.62, -0.78)
-						await get_tree().create_timer(0.3).timeout
 	if traffic.density > 0.0:
 		traffic.reset_around()
 		people.reset_around()

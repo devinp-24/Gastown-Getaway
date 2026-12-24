@@ -83,8 +83,8 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 - [x] Chase cameras (near and far) and a hood camera.
 - [x] North-up minimap, plus a full city map (M) with landmarks and fast travel.
 - [x] Speed in MPH. Engine sound with gear changes, and a horn.
-- [x] Main menu, car select screen with car stats, race results screen. *(Menus pass,
-      see "The menus" below)*
+- [x] Main menu, car select screen with car stats, race results screen. *(A rooftop you drive
+      around: see "The menus" below)*
 - [x] Radio-style music: four original tracks. *(Milestone 8, see "Sound and music")*
 
 ## Milestones
@@ -130,8 +130,7 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
    "Street props" below.
 8. **Full car roster, unlockable cars, sound and music** ✅ See "Unlocking cars" and "Sound and
    music" below.
-9. **Interactive menus** (next). The menu screens become somewhere you drive: you control your car
-   from the moment the game opens, and pick an option by driving to it. Design being chosen.
+9. **Interactive menus** ✅ A rooftop car meet you drive around. See "The menus" below.
 
 Agreed after that, in this order (not started):
 
@@ -148,6 +147,13 @@ Agreed after that, in this order (not started):
 14. **World leaderboard.** Best times online, with a board per car. Each time is sent with its ghost,
     so anyone can race the record and a faked time shows. Needs a small online service, not multiplayer.
 15. **Cops & Robbers online.** Godot's high-level multiplayer API; host on one PC, friends join.
+
+When to do it is still open: **the UBC campus**. It's 8 km west of downtown, well outside today's
+map (which ends just past Kits Beach). The OpenStreetMap extract already covers it: about 1,300 buildings
+(567 with heights), 35 km of streets, and names down to the Computer Science building. The land between
+has another 20,700 buildings, nearly all houses: importing them all would give the map nearly four times
+as many buildings. The plan to beat: the whole campus, joined to Kits by a few real roads (4th Avenue, NW
+Marine Drive) with only the buildings along them.
 
 ## How the map is made (Milestone 2)
 
@@ -491,30 +497,38 @@ after, about 640 draw calls and 0.8 million. Rules that got it there:
   to its middle and both sides, preferring roads that point at it. The car arrives facing
   it. The autotest travels to every one and checks the view (`_travel_test`).
 
-## The menus
+## The menus: a rooftop car meet
 
-A modern take on the original's front end (`scripts/front_end.gd`, look in `scripts/ui/`):
-each screen is a tilted colour panel with a thin offset frame line, a marker-pen title,
-a yellow Vancouver street sign, pill buttons and big arrow buttons with tilted captions
-("Select Race", "Select Vehicle", "Go Drive!"). Behind it, the city itself: a slow fly-by
-of landmarks (`menu_camera.gd`), which also previews the time of day you pick.
+The main menu is somewhere you drive (Dev's idea, from platformers whose menu options are
+platforms). You're on the roof of a Gastown parkade at night, by the Steam Clock, facing Harbour
+Centre, and in control from the first frame.
 
-- **Title** → **Let's Drive** (main: Drive, Records, Controls, Options, Quit, and a card
-  like the original's driver panel) → **Races** (mode, race or start spot, time of day) →
-  **Vehicles** (showroom, colour, stats) → Go Drive!
-- **Vehicles**: the car turns on a lit turntable in its own little 3D world
-  (`ui/showroom.gd`); drag with the mouse or the right stick to spin it. Twelve paint
-  colours named after Vancouver, saved per car. Stat bars are relative to the roster.
+- **The place** (`scripts/rooftop.gd`): glowing bays for Records, Free Roam, Races, Garage and
+  Options along the skyline side. Drive or drift into one and the car eases into the middle, the
+  camera swings round and the panel opens beside it. Closing it spins you round to drive out.
+- **The cars** are really parked there. Pull up to one and press E (Y) to swap into it; locked ones
+  sit under covers and say how to earn them. The ramp on the right leads out of the game (it asks).
+- **The panels** (`scripts/front_end.gd`, look in `scripts/ui/`): dark glass edged in the bay's
+  colour. Picking a race's time and weather changes the sky around you; the garage repaints and swaps
+  the car in front of you. Otherwise it's always a clear night.
+- **Without driving:** keys 1-5, clicking the chips, or Esc (Start) and left/right. "Race again" repeats your
+  last race. `Rooftop.jump()` cuts through black to the bay.
+- It hangs over the real city and only exists while the menus are open: `open_front_end()` and
+  `_on_go()` in `main.gd` stop and restart everything else (`_indoors`). Outside the menus it's
+  hidden and not solid. The car can't be damaged up there.
+- **Cheap to draw:** boxes are merged by material (`_slab`, `_pour`), parked cars cast no shadow, and
+  only your car's surroundings do. About as heavy as driving downtown; keep it that way.
+- Neon is `_neon()`: a `TextMesh` bright enough to bloom, a `Label3D` for its edge, and a soft haze.
 - **Races** also sets Traffic, Pedestrians and Police: None, Light, Normal or Heavy (saved).
-- **Checkpoint** and **Circuit** add Opponents (3, 5, 7) and Skill (Amateur, Professional,
+  **Checkpoint** and **Circuit** add Opponents (3, 5, 7) and Skill (Amateur, Professional,
   Legendary). Circuit has Laps instead of Traffic, Pedestrians and Police. Picking a race sets its
   own time of day (and laps), which you can then change.
 - **Selectors** (`ui/menu_selector.gd`): the arrows, left/right or the wheel step; clicking
   the value, Enter or A opens the whole list (`ui/drop_list.gd`). `_selector_test` clicks
   every one with real mouse events in three window shapes: invisible boxes around other
   controls can cover them (set those to `MOUSE_FILTER_IGNORE`).
-- Mouse, keyboard and gamepad everywhere. Esc / B goes back.
-- The autotest walks the whole flow (`_menu_test`).
+- Checks: `--only=rooftop` drives into every bay, takes cars, tries the ramp and rams the walls;
+  `--only=menu` walks the whole flow. `--only=tour` (in a window) photographs every panel.
 
 ## Traffic and pedestrians (Milestone 4)
 

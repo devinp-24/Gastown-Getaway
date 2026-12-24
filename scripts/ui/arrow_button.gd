@@ -1,7 +1,6 @@
 class_name ArrowButton
 extends Control
-## The big round "next" button with a tilted caption ("Select Vehicle", "Go Drive!"), or
-## the smaller "back" one. Mouse, Enter or the gamepad's A button.
+## The big button that starts things ("Go Drive!"), or the smaller "back" one. Mouse, Enter or the gamepad's A button.
 
 signal pressed
 
@@ -16,25 +15,17 @@ func _init(text := "", is_forward := true) -> void:
 
 
 func _ready() -> void:
-	# Only the oval itself takes clicks: this box also spans the caption, and would
-	# swallow clicks meant for whatever is behind it (the Skill arrows, for one).
+	# Only the oval itself takes clicks, not the box around it.
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var w := 190.0 if forward else 120.0
-	var h := 74.0 if forward else 58.0
-	custom_minimum_size = Vector2(w + 20, h + (46 if caption != "" else 0))
-	if caption != "":
-		var l := UiKit.label(caption, 34, UiKit.YELLOW, UiKit.MARKER)
-		l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.6))
-		l.add_theme_constant_override("shadow_offset_x", 2)
-		l.add_theme_constant_override("shadow_offset_y", 3)
-		l.rotation_degrees = 4.0
-		l.position = Vector2(4, -6)
-		add_child(l)
+	var h := 58.0
+	var text_w := UiKit.MARKER.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 32).x if caption != "" else 0.0
+	var w := text_w + 104.0 if forward else 110.0
+	custom_minimum_size = Vector2(w + 20, h)
 	_button = Button.new()
 	_button.position = Vector2(10, custom_minimum_size.y - h)
 	_button.size = Vector2(w, h)
 	var bg := forward
-	_button.add_theme_stylebox_override("normal", _oval(UiKit.YELLOW if bg else Color(0.75, 0.82, 1.0), UiKit.INK))
+	_button.add_theme_stylebox_override("normal", _oval(UiKit.YELLOW if bg else Color(1, 1, 1, 0.12), UiKit.INK if bg else Color(1, 1, 1, 0.5)))
 	_button.add_theme_stylebox_override("hover", _oval(Color(1, 0.95, 0.6), UiKit.INK))
 	_button.add_theme_stylebox_override("pressed", _oval(UiKit.YELLOW.darkened(0.25), UiKit.INK))
 	_button.add_theme_stylebox_override("disabled", _oval(Color(0.5, 0.5, 0.5, 0.6), Color(0, 0, 0, 0.6)))
@@ -49,6 +40,13 @@ func _ready() -> void:
 	var arrows := _Arrows.new()
 	arrows.forward = forward
 	arrows.set_anchors_preset(Control.PRESET_FULL_RECT)
+	if caption != "":
+		arrows.offset_left = text_w + 16.0
+		var l := UiKit.label(caption, 32, UiKit.INK, UiKit.MARKER)
+		l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
+		l.position = Vector2(28, 5)
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_button.add_child(l)
 	arrows.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_button.add_child(arrows)
 
@@ -92,4 +90,4 @@ class _Arrows extends Control:
 			var tip := c + Vector2(off + h * 0.9 * d, 0)
 			var pts := PackedVector2Array([tip, tip + Vector2(-h * 1.6 * d, -h), tip + Vector2(-h * 1.1 * d, 0),
 					tip + Vector2(-h * 1.6 * d, h)])
-			draw_colored_polygon(pts, UiKit.INK if forward else Color(0.15, 0.2, 0.45))
+			draw_colored_polygon(pts, UiKit.INK if forward else UiKit.WHITE)
