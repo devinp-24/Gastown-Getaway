@@ -130,7 +130,24 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
    "Street props" below.
 8. **Full car roster, unlockable cars, sound and music** ✅ See "Unlocking cars" and "Sound and
    music" below.
-9. **Cops & Robbers online.** Godot's high-level multiplayer API; host on one PC, friends join.
+9. **Interactive menus** (next). The menu screens become somewhere you drive: you control your car
+   from the moment the game opens, and pick an option by driving to it. Design being chosen.
+
+Agreed after that, in this order (not started):
+
+10. **Ghost racing and medals.** Race a see-through replay of your own best run, with the time gap at
+    each checkpoint. Bronze, silver and gold times for every race, and an instant restart. Ghosts are
+    files, so friends can swap them.
+11. **Hidden collectibles and secret cars.** Small finds all over the city unlock paint jobs and wheels
+    a few at a time. Two or three secret cars can't be won by racing, only found: parked under a cover
+    somewhere, with a clue instead of a map marker. They should be odd and special, not the
+    fastest, and stay out of the opponents' pool. Dev makes the models and picks the hiding places.
+12. **Taxi mode.** Pick people up and drop them at real landmarks; each fare adds time to the clock.
+13. **Bus driver mode.** Drive a real route, stop on time, go easy on the passengers. Traffic buses
+    start pulling in at the real stops too, and are more common on the main bus streets.
+14. **World leaderboard.** Best times online, with a board per car. Each time is sent with its ghost,
+    so anyone can race the record and a faked time shows. Needs a small online service, not multiplayer.
+15. **Cops & Robbers online.** Godot's high-level multiplayer API; host on one PC, friends join.
 
 ## How the map is made (Milestone 2)
 
