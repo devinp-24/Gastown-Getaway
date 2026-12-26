@@ -1,5 +1,6 @@
+class_name Vancouver
 extends Node3D
-## Downtown Vancouver, built from OpenStreetMap data by tools/build_city.py.
+## Vancouver, built from OpenStreetMap data by tools/build_city.py.
 ##
 ## Loads map/vancouver.glb (streets, buildings, bridges, with collision baked in
 ## by Godot's importer) and map/vancouver.json (trees, landmarks, street and
@@ -9,6 +10,10 @@ extends Node3D
 
 const CITY_SCENE := "res://map/vancouver.glb"
 const CITY_DATA := "res://map/vancouver.json"
+## The second piece of the map: UBC and the roads out to it (tools/build_west.py). It joins
+## on along the city's western edge.
+const WEST_SCENE := "res://map/west.glb"
+const WEST_DATA := "res://map/west.json"
 const FLOOR := 3.2
 const BAY := 3.6
 const WATER_LEVEL := -1.4
@@ -26,10 +31,14 @@ const STREET_CELL := 40.0
 const TREE_CHUNK := 400.0
 ## Collision layer for trees: the car hits them, the camera ignores them.
 const TREE_LAYER := 4
+## For meshes gathered round the camera wherever it is: never culled.
+const EVERYWHERE := AABB(Vector3(-16000, -100, -16000), Vector3(32000, 400, 32000))
 
 ## Where the player starts: Water Street in Gastown, facing the Steam Clock.
 var spawn_point := Transform3D.IDENTITY
-## Map limits in game coordinates: x0, z0, x1, z1.
+## Map limits in game coordinates (x, z): the city, the west side, and a box round both.
+var core := Rect2()
+var west := Rect2()
 var bounds := Rect2()
 
 var _materials := {}
@@ -40,6 +49,7 @@ var _night := 0.0
 var _street_names: PackedStringArray = []
 var _segments: Array = []        # [Vector2 a, Vector2 b, name index]
 var _street_grid := {}           # Vector2i -> Array[int] of segment indices
+var _ranged: Array = []          # [node, how far away it's drawn]
 var _places: Array = []          # {name, pos: Vector2, radius}
 var _data := {}
 
@@ -47,7 +57,13 @@ var _data := {}
 func _ready() -> void:
 	_data = JSON.parse_string(FileAccess.get_file_as_string(CITY_DATA))
 	var b: Array = _data["bounds"]
-	bounds = Rect2(b[0], b[1], b[2] - b[0], b[3] - b[1])
+	core = Rect2(b[0], b[1], b[2] - b[0], b[3] - b[1])
+	var more: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(WEST_DATA))
+	b = more["bounds"]
+	west = Rect2(b[0], b[1], b[2] - b[0], b[3] - b[1])
+	bounds = core.merge(west)
+	for k in ["landmarks", "streets", "places", "trees", "lamps"]:
+		(_data[k] as Array).append_array(more[k])
 	var sp: Array = _data["spawn"]["pos"]
 	var sd: Array = _data["spawn"]["dir"]
 	var fwd := Vector3(sd[0], 0.0, sd[1]).normalized()
@@ -173,15 +189,17 @@ func _index_places() -> void:
 # --- City mesh --------------------------------------------------------------------
 
 func _load_city() -> void:
-	var scene: PackedScene = load(CITY_SCENE)
-	var city := scene.instantiate()
-	city.name = "Streets"
-	add_child(city)
+	var pieces: Array[Node] = []
+	for path in [CITY_SCENE, WEST_SCENE]:
+		var piece := (load(path) as PackedScene).instantiate()
+		piece.name = "Streets" if path == CITY_SCENE else "StreetsWest"
+		add_child(piece)
+		pieces.append_array(piece.find_children("*", "MeshInstance3D", true, false))
 	var bld_merger := SurfaceMerger.new(512)
 	bld_merger.lit_materials = _night_materials
 	var ground_merger := SurfaceMerger.new(128)
 	_mergers.append_array([bld_merger, ground_merger])
-	for node in city.find_children("*", "MeshInstance3D", true, false):
+	for node in pieces:
 		var mi := node as MeshInstance3D
 		var layer := String(mi.name).get_slice("_", 0)
 		for s in mi.mesh.get_surface_count():
@@ -194,19 +212,34 @@ func _load_city() -> void:
 		match layer:
 			"ground":
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				_see_to(mi, 5000.0, 300.0)
 				ground_merger.merge(mi)
 			"marks":
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				mi.visibility_range_end = 240.0
 				mi.visibility_range_end_margin = 30.0
 			"bld":
-				mi.visibility_range_end = 3200.0
-				mi.visibility_range_end_margin = 300.0
+				# The campus is flat and open: without a nearer limit you'd draw all of it.
+				var out_west := mi.get_aabb().get_center().x < core.position.x
+				_see_to(mi, 1500.0 if out_west else 3200.0, 150.0 if out_west else 300.0)
 				bld_merger.merge(mi)
 			"bridge":
 				pass
 	bld_merger.finish(_night * 1.1)
 	ground_merger.finish(0.0)
+
+
+## How far away a piece of the city is drawn.
+func _see_to(mi: GeometryInstance3D, far: float, margin: float) -> void:
+	mi.visibility_range_end = far
+	mi.visibility_range_end_margin = margin
+	_ranged.append([mi, far])
+
+
+## Everything at any distance, for the picture on the city map; false puts the limits back.
+func show_all(on: bool) -> void:
+	for r in _ranged:
+		(r[0] as GeometryInstance3D).visibility_range_end = 0.0 if on else r[1]
 
 
 # --- Fewer draw calls: merged surfaces --------------------------------------------------
@@ -515,26 +548,34 @@ func _relative_xf(root: Node, n: Node3D) -> Transform3D:
 func _build_water_and_edges() -> void:
 	var water := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(30000, 30000)
+	plane.size = Vector2(44000, 44000)
 	water.mesh = plane
 	water.material_override = _materials["water"]
-	water.position = Vector3(bounds.get_center().x, WATER_LEVEL, bounds.get_center().y)
+	water.position = Vector3(core.get_center().x, WATER_LEVEL, core.get_center().y)
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	water.name = "Water"
 	add_child(water)
 
-	# Invisible walls at the edge of the map.
+	# Invisible walls at the edge of the map: round both pieces, open where they join.
 	var body := StaticBody3D.new()
 	body.name = "MapEdge"
 	add_child(body)
-	var b := bounds
 	var t := 4.0
-	for w in [
-		[Vector3(b.position.x - t, 0, b.get_center().y), Vector3(t * 2, 200, b.size.y + 40)],
-		[Vector3(b.end.x + t, 0, b.get_center().y), Vector3(t * 2, 200, b.size.y + 40)],
-		[Vector3(b.get_center().x, 0, b.position.y - t), Vector3(b.size.x + 40, 200, t * 2)],
-		[Vector3(b.get_center().x, 0, b.end.y + t), Vector3(b.size.x + 40, 200, t * 2)],
-	]:
+	var sides := []  # [from, to] corners (x, z), the outside on the left
+	var seam := core.position.x
+	for e in [[core.position, Vector2(core.end.x, core.position.y)], [Vector2(core.end.x, core.position.y), core.end],
+			[core.end, Vector2(seam, core.end.y)], [Vector2(seam, core.end.y), west.end],
+			[west.end, Vector2(west.position.x, west.end.y)], [Vector2(west.position.x, west.end.y), west.position],
+			[west.position, Vector2(seam, west.position.y)], [Vector2(seam, west.position.y), core.position]]:
+		sides.append(e)
+	for e in sides:
+		var from: Vector2 = e[0]
+		var to: Vector2 = e[1]
+		var out := (to - from).normalized().rotated(-PI * 0.5) * t
+		var mid := (from + to) * 0.5 + out
+		var along := absf(to.x - from.x) > absf(to.y - from.y)
+		var long := from.distance_to(to) + t * 2.0
+		var w := [Vector3(mid.x, 0, mid.y), Vector3(long, 200, t * 2) if along else Vector3(t * 2, 200, long)]
 		var cs := CollisionShape3D.new()
 		var shape := BoxShape3D.new()
 		shape.size = w[1]
@@ -564,6 +605,12 @@ func map_points() -> Array:
 		"lighthouse": "Brockton Lighthouse", "nine_oclock_gun": "Nine O'Clock Gun",
 		"inukshuk": "Inukshuk", "rainbow_crosswalk": "Davie Village", "strip_banner": "Granville Strip",
 		"senakw_tower": "Senakw", "burrard_tower": "Burrard Bridge",
+		"clock_tower": "Clock Tower", "ubc_nest": "The Nest", "koerner_library": "Koerner Library",
+		"barber_centre": "Barber Learning Centre", "moa": "Museum of Anthropology", "chan_centre": "Chan Centre",
+		"ubc_cs": "Computer Science", "memorial_gym": "War Memorial Gym", "thunderbird_arena": "Thunderbird Arena",
+		"engineering_cairn": "Engineering Cairn", "reconciliation_pole": "Reconciliation Pole",
+		"piper_fountain": "Martha Piper Plaza", "rose_garden": "Rose Garden", "nitobe_garden": "Nitobe Garden",
+		"ubc_gate": "UBC Gates", "spanish_banks": "Spanish Banks", "locarno_beach": "Locarno Beach",
 	}
 	var out: Array = []
 	var seen := {}
@@ -590,7 +637,7 @@ func _build_mountains() -> void:
 	snow.albedo_color = Color(0.82, 0.86, 0.9)
 	snow.roughness = 1.0
 	snow.disable_fog = true
-	var north := bounds.position.y
+	var north := core.position.y
 	# x offset from map centre, distance north of the map edge, height, base radius.
 	var peaks := [
 		[-9500.0, 7000.0, 1100.0, 3200.0], [-6000.0, 6000.0, 1350.0, 3000.0],
@@ -599,7 +646,7 @@ func _build_mountains() -> void:
 		[5200.0, 6800.0, 1500.0, 3300.0], [8200.0, 6400.0, 1250.0, 3000.0],
 		[11000.0, 7200.0, 1400.0, 3400.0], [-1800.0, 9800.0, 1900.0, 2600.0],
 	]
-	var cx := bounds.get_center().x
+	var cx := core.get_center().x
 	for p in peaks:
 		var cone := CylinderMesh.new()
 		cone.top_radius = 0.0
@@ -733,7 +780,10 @@ func _build_trees() -> void:
 		mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		mmi.multimesh = mm
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.visibility_range_end = 900.0 if forest else 450.0
+		if (key.x + 1) * TREE_CHUNK < core.position.x:
+			mmi.visibility_range_end = 620.0 if forest else 380.0
+		else:
+			mmi.visibility_range_end = 900.0 if forest else 450.0
 		mmi.visibility_range_end_margin = 60.0
 		root.add_child(mmi)
 	# Near: full models, gathered around the camera as it moves.
@@ -748,7 +798,7 @@ func _build_trees() -> void:
 		mmi.name = "NearForest" if i == 1 else "NearStreet"
 		mmi.multimesh = mm
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.custom_aabb = AABB(Vector3(-8000, -50, -8000), Vector3(16000, 200, 16000))
+		mmi.custom_aabb = EVERYWHERE
 		root.add_child(mmi)
 		_near_trees.append(mm)
 	set_meta("trunk_shape", trunk)  # keep the shape alive

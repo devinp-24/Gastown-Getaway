@@ -3,8 +3,9 @@
 A free-roam arcade city racer set in Vancouver, inspired by **Midtown Madness** (1999).
 Built with Godot 4.8, runs on macOS (Intel and Apple Silicon) and Windows.
 
-**Status:** the main menu is now a place: a rooftop car meet at night that you drive around,
-from the moment the game opens. Before that: ten cars, five of them earned by racing; engines that each sound
+**Status:** you can now drive to UBC: the whole campus, from the Clock Tower to the Museum of
+Anthropology, and the real roads there from Kits. Before that: the main menu became a place: a rooftop car meet at night that you drive around,
+right after the title. Before that: ten cars, five of them earned by racing; engines that each sound
 like what they are, from the police car's V8 rumble to the hum of the electrics; and an original
 soundtrack. Before that: race in sun, cloud, rain or snow, and drive straight through
 lamp posts, newspaper boxes, mailboxes, bins, hydrants, parking meters and signs. Before
@@ -19,6 +20,7 @@ ten cars, from a hatchback and an electric pickup to a hypercar and a city bus, 
 sedans that only appear in traffic, so racers stand out. Next up: ghost racing. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
 
 ![Gastown Getaway: the rooftop menu](docs/menu.png)
+![Gastown Getaway: the UBC campus](docs/ubc.png)
 ![Gastown Getaway: Science World](docs/screenshot.png)
 ![Gastown Getaway: downtown from above](docs/aerial.png)
 
@@ -161,7 +163,7 @@ godot --headless --path . -- --autotest
 
 This drives scripted checks (start in Gastown on Water Street, throttle, brake, reverse,
 every car, up the Burrard Bridge, a swim in False Creek, a reset, night mode, the city map
-fast travel to every place, a full Blitz race with unlock, save and time-out, all three
+fast travel to every place, the drive from Senakw to UBC, a full Blitz race with unlock, save and time-out, all three
 False Creek bridges both ways, traffic (lanes, lights, stopping, honking, a crash), pedestrians leaping clear, and the
 menus from the rooftop to Go Drive!) and a bounce test: flat out down the 16 longest straight streets, failing
 if the car is ever kicked into the air on level ground. It prints `AUTOTEST PASSED` or the

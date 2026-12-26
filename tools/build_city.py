@@ -302,9 +302,13 @@ def area_union(raw, P, kind):
     return unary_union(polys) if polys else Polygon()
 
 
-def build(raw_path, out_dir):
+def build(raw_path, out_dir, west=None):
+    """`west`: the hooks of tools/build_west.py, which builds the west side (UBC) with all
+    this as a second map piece. None: the city itself."""
     raw = pickle.load(open(raw_path, "rb"))
     P = Proj(raw["bbox"])
+    if west:
+        raw = west.trim(raw, P)
     mesh = Mesh()
     info = {"landmarks": [], "streets": [], "places": [], "trees": []}
     bx0, by0, bx1, by1 = P.box.bounds
@@ -363,6 +367,9 @@ def build(raw_path, out_dir):
     overlap = parts_area - land.area
     print(f"  ground surfaces: {parts_area:.0f} m2 for {land.area:.0f} m2 of land (overlap {overlap:.1f} m2)")
     assert abs(overlap) < 50.0, "ground surfaces overlap - this would flicker"
+    lawn = west.lawn(base) if west else Polygon()
+    if west:
+        base = base.difference(lawn).buffer(0)
 
     def chunked_flat(geom, mat):
         # Split big polygons on the chunk grid so frustum culling works.
@@ -389,8 +396,10 @@ def build(raw_path, out_dir):
                     flat_polygon(mesh, "world", "collision", piece.simplify(0.05), 0.0, chunk=(0, 0))
 
     for geom, mat in ((R, "asphalt"), (cobble, "cobble"), (PTH, "path"), (beach, "sand"), (wood, "forest"),
-                      (green, "grass"), (base, "pavement")):
+                      (green, "grass"), (base, "pavement"), (lawn, "grass")):
         chunked_flat(geom, mat)
+    if west:
+        west.floor(mesh, land)
 
     print("seawall...")
     edge = P.box.exterior.buffer(0.5)
@@ -415,8 +424,9 @@ def build(raw_path, out_dir):
     set_street_room(drivable + [h for h in bridges if h["tags"].get("climb")], P)
     build_buildings(mesh, P, raw, land, heritage_pts, info, shop_zone)
     print(f"  {len(CUT_BACK)} buildings cut back from a street ({sum(CUT_BACK):.0f} m2)")
-    fit_arena(info)
-    build_strip(P, raw, drivable, info)
+    if not west:
+        fit_arena(info)
+        build_strip(P, raw, drivable, info)
     build_lamps(P, drivable, land, info, R)
 
     print("landmarks, trees, names...")
@@ -436,7 +446,10 @@ def build(raw_path, out_dir):
         if P.box.contains(Point(x, y)):
             info["places"].append({"name": n, "kind": k, "pos": [x, -y]})
     sx, sy = P.xy(*SENAKW)
-    info["places"].append({"name": "Senakw", "kind": "park", "pos": [sx, -sy], "radius": 170.0})
+    if west:
+        west.places(info)
+    else:
+        info["places"].append({"name": "Senakw", "kind": "park", "pos": [sx, -sy], "radius": 170.0})
     # Parks and beaches you'd call by name, with how far their name reaches.
     for ar in raw["areas"]:
         name = ar["tags"].get("name")
@@ -459,27 +472,34 @@ def build(raw_path, out_dir):
         L = math.hypot(b.x - a.x, b.y - a.y) or 1.0
         lm["road_dir"] = [(b.x - a.x) / L, -(b.y - a.y) / L]
 
-    build_trees(P, raw, land, R, wood, info, green)
+    build_trees(P, raw, land, R, west.near_woods(wood) if west else wood, info, green)
+    if west:
+        west.more_trees(info, land, R, wood, green, drivable)
     for h in drivable + bridges:
         name = h["tags"].get("name")
         if not name:
             continue
         ls = LineString(P.pts(h["coords"])).simplify(2.0)
-        info["streets"].append({"name": name, "pts": [[round(x, 1), round(-y, 1)] for x, y in ls.coords]})
-    info["spawn"] = spawn_point(P, raw, drivable)
-    info["landmarks"].append({"key": "rainbow_crosswalk", "name": "Davie & Bute",
-                              **rainbow_crosswalk(P, drivable)})
+        for part in west.here(ls) if west else [ls]:
+            info["streets"].append({"name": name, "pts": [[round(x, 1), round(-y, 1)] for x, y in part.coords]})
+    if not west:
+        info["spawn"] = spawn_point(P, raw, drivable)
+        info["landmarks"].append({"key": "rainbow_crosswalk", "name": "Davie & Bute",
+                                  **rainbow_crosswalk(P, drivable)})
 
     print("map viewpoints...")
     compute_views(info, drivable, P)
     print("traffic road network...")
-    roads = build_road_graph(raw, drivable, P)
+    roads, first = west.graph(raw, drivable, P) if west else (build_road_graph(raw, drivable, P), 0)
     clear_lamps_off_roads(info, roads)
     clear_trees_off_roads(info, roads)
     print("markings...")
-    build_markings(mesh, roads)
+    build_markings(mesh, roads, first)
 
     os.makedirs(out_dir, exist_ok=True)
+    if west:
+        west.save(mesh, info, roads, out_dir)
+        return
     with open(os.path.join(out_dir, "roads.json"), "w") as f:
         json.dump(roads, f, separators=(",", ":"))
     write_glb(mesh, os.path.join(out_dir, "vancouver.glb"))
@@ -770,11 +790,11 @@ def _dashes(mesh, pts, mat, width, phase=0.0):
         d += DASH + GAP
 
 
-def build_markings(mesh, roads):
+def build_markings(mesh, roads, first=0):
     nodes, edges = roads["nodes"], roads["edges"]
     trims, touching = node_trims(roads)
     lines = stops = zebras = 0
-    for e in edges:
+    for e in edges[first:]:
         a, b, hw, oneway, nf, nb, w = e[:7]
         pts = _polyline(e)
         L = _length(pts)
@@ -866,6 +886,7 @@ VIEW_KEYS = {"steam_clock", "gassy_jack", "canada_place", "harbour_centre", "wat
              "vancouver_house", "hotel_vancouver", "marine_building", "art_gallery", "millennium_gate",
              "totems", "lighthouse", "nine_oclock_gun", "inukshuk", "rainbow_crosswalk", "strip_banner",
              "senakw_tower", "burrard_tower"}
+VIEW_CLOSER = {}  # landmark key -> look from this much closer than its size suggests
 VIEW_ROADS = {"trunk", "primary", "secondary", "tertiary", "residential", "unclassified", "living_street"}
 EYE = 3.0  # metres above the road: about where the chase camera sits
 
@@ -1000,7 +1021,7 @@ def compute_views(info, drivable, P):
         else:
             own = Point(cx, cy).buffer(max(R0 * 0.7, 4.0))
             R = max(R0, max(math.dist((cx, cy), (l["pos"][0], -l["pos"][1])) for l in lms) + R0)
-        D = min(max(1.6 * R + 1.2 * H, 30.0), 210.0)
+        D = min(max(1.6 * R * VIEW_CLOSER.get(key, 1.0) + 1.2 * H, 30.0), 210.0)
         aims = [min(0.5 * H, 45.0), min(0.9 * H, 90.0)]
         best = best_view(cx, cy, own, foot, max(18.0, 0.45 * D), 1.7 * D, D, aims, R)
         if best is None:

@@ -94,7 +94,7 @@ func _ready() -> void:
 	# reused for other things, so blending would draw ghosts. Smoothing is done per object.
 	mi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	mi.multimesh = _mm
-	mi.custom_aabb = AABB(Vector3(-8000, -100, -8000), Vector3(16000, 400, 16000))
+	mi.custom_aabb = Vancouver.EVERYWHERE
 	add_child(mi)
 
 

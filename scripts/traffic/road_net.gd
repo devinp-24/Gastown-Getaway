@@ -37,11 +37,20 @@ var node_trim := PackedFloat32Array()
 var _grid := {}  # Vector2i -> [edge, ...]
 
 
-func load_file(path: String) -> bool:
+## Loads the network, with `more` (map/west_roads.json) added on: its road pieces number the
+## junctions on from the first file's.
+func load_file(path: String, more := "") -> bool:
 	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return false
 	var data: Dictionary = JSON.parse_string(f.get_as_text())
+	if more != "":
+		var extra: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(more))
+		if int(extra["after"]) != (data["nodes"] as Array).size():
+			push_error("%s was made for another %s: run tools/build_west.py again" % [more, path])
+			return false
+		(data["nodes"] as Array).append_array(extra["nodes"])
+		(data["edges"] as Array).append_array(extra["edges"])
 	for n in data["nodes"]:
 		node_pos.append(Vector3(n[0], n[1], n[2]))
 		node_flags.append(int(n[3]))

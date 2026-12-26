@@ -148,12 +148,8 @@ Agreed after that, in this order (not started):
     so anyone can race the record and a faked time shows. Needs a small online service, not multiplayer.
 15. **Cops & Robbers online.** Godot's high-level multiplayer API; host on one PC, friends join.
 
-When to do it is still open: **the UBC campus**. It's 8 km west of downtown, well outside today's
-map (which ends just past Kits Beach). The OpenStreetMap extract already covers it: about 1,300 buildings
-(567 with heights), 35 km of streets, and names down to the Computer Science building. The land between
-has another 20,700 buildings, nearly all houses: importing them all would give the map nearly four times
-as many buildings. The plan to beat: the whole campus, joined to Kits by a few real roads (4th Avenue, NW
-Marine Drive) with only the buildings along them.
+Added between 9 and 10: **the UBC campus** ✅, joined to Kits by the real roads. See "UBC and the
+way there" below.
 
 ## How the map is made (Milestone 2)
 
@@ -177,6 +173,30 @@ named landmarks for the downtown area out of an OpenStreetMap extract.
   railings over water and piers that avoid the roads below.
 - **Landmarks**: special buildings are matched by OSM name. Some are re-skinned, and some
   are hidden and rebuilt as hand-made models in `scripts/landmarks.gd`.
+
+## UBC and the way there
+
+A second piece of map, west of the downtown one (`map/west.*`, from `tools/build_west.py`). They're
+separate so that **downtown never changes**: its files, its races and the difficulty are untouched. The
+new piece uses the same code as downtown (`build_city.py`), with its own lists.
+
+- **What's in it**: the whole campus (every building and street west of the Pacific Spirit forest) plus
+  the real roads there (West 4th, Broadway, West 10th, NW and SW Marine Drive, Chancellor, University
+  Boulevard, 16th, and the streets that link them), with only the buildings along those roads
+  (`CORRIDORS`). Side streets are short stubs, and traffic doesn't turn into them.
+- **The joins**: both pieces meet at the old west edge, x = -2831.6. Roads cross it level. The west road
+  graph continues downtown's numbering (`after` in `west_roads.json`), so traffic drives straight across.
+  Rebuild the west piece whenever downtown is rebuilt.
+- **Landmarks**: the Ladner Clock Tower, the Nest, Koerner Library, the Barber Learning Centre, the Museum
+  of Anthropology, the Chan Centre, the Computer Science building, War Memorial Gym, Thunderbird Arena, the
+  Engineering Cairn, the Reconciliation Pole, Martha Piper Plaza, the Rose Garden, Nitobe Garden and the
+  entrance sign. All built in code in `scripts/landmarks.gd`, placed from OpenStreetMap.
+- **What isn't real**: it's flat. The real campus is on a plateau about 90 m up, and 4th climbs to it.
+- **Speed**: things are drawn less far out here than downtown (`_see_to()` in `vancouver.gd`), because the
+  campus is dense with small buildings.
+- **City map**: three pages (Downtown, UBC, Kits to Point Grey). Tab or the shoulder buttons turn them.
+- **Tests**: `--only=ubc` drives the four roads over the join both ways at speed, then all the way from
+  Senakw to the Clock Tower (8.9 km), and checks for traffic and people on campus.
 
 ## Checkpoint races (Milestone 5)
 

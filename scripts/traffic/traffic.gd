@@ -147,7 +147,7 @@ class TrafficCar:
 
 func _ready() -> void:
 	_rng.seed = 2026
-	if not net.load_file("res://map/roads.json"):
+	if not net.load_file("res://map/roads.json", "res://map/west_roads.json"):
 		push_error("traffic: map/roads.json missing (run tools/build_city.py)")
 		return
 	for p in PAINTS:

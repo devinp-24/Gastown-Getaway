@@ -713,9 +713,17 @@ func _autotest() -> void:
 	# City map: opening pauses the game, travelling moves the car to a landmark.
 	city_map.toggle()
 	_check(get_tree().paused, "map did not pause the game")
+	for i in 3:  # every page, and quickly: one set of names each
+		city_map.turn_to(i)
+	city_map.turn_to(1)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var on_map: int = city_map._labels.get_children().filter(func(q: Node) -> bool: return q is Button and not q.is_queued_for_deletion()).size()
+	_check(on_map >= 12 and on_map <= 20, "%d places on the UBC map page" % on_map)
 	city_map.toggle()
 	_check(not get_tree().paused, "closing the map did not unpause")
 	await _travel_test()
+	await _ubc_test()
 
 	await _race_test()
 	await _checkpoint_test()
@@ -1961,6 +1969,168 @@ func _tour_test() -> void:
 			front_end._hold_bar(false)
 	SaveData.reset()
 	SaveData.path = "user://progress.cfg"
+
+
+## Out to UBC: over the join between the two map pieces at speed on every road that crosses it,
+## then the whole way from Senakw to the Clock Tower by road, and life on campus.
+func _ubc_test() -> void:
+	select_car(_car_named("Velox"))
+	var before := [traffic.density, traffic.patrols, people.density]
+	traffic.density = 0.0
+	traffic.patrols = 0
+	people.density = 0.0
+	traffic.reset_around()
+	people.reset_around()
+	var seam: float = city.core.position.x
+	var crossed := 0
+	var kicks := 0
+	for e in traffic.net.e_from.size():
+		var pts: PackedVector3Array = traffic.net.e_pts[e]
+		for k in pts.size() - 1:
+			if (pts[k].x - seam) * (pts[k + 1].x - seam) >= 0.0:
+				continue
+			crossed += 1
+			var at := pts[k].lerp(pts[k + 1], (seam - pts[k].x) / (pts[k + 1].x - pts[k].x))
+			var along := (pts[k + 1] - pts[k]).normalized()
+			for dir in [1.0, -1.0]:
+				var d := along * float(dir)
+				car._teleport(at - d * 26.0 + Vector3.UP * 0.1, atan2(-d.x, -d.z))
+				car.ball.linear_velocity = d * 40.0
+				Input.action_press("accelerate")
+				for f in 70:
+					await get_tree().physics_frame
+					if car.ball.linear_velocity.y > 0.4:
+						kicks += 1
+				Input.action_release("accelerate")
+				_check((car.ball.global_position - at).dot(d) > 10.0, "stopped at the join near (%.0f, %.0f)" % [at.x, at.z])
+	_check(crossed >= 2, "only %d roads cross to the west side" % crossed)
+	_check(kicks == 0, "the car is kicked up crossing the join (%d frames)" % kicks)
+	print("  the join: %d roads crossed both ways at speed, %d kicks" % [crossed, kicks])
+
+	# The way there: shortest path through the road network.
+	var from: Vector3
+	var to: Vector3
+	for lm in city._data["landmarks"]:
+		if lm["key"] == "senakw_tower":
+			from = Vector3(lm["pos"][0], 0, lm["pos"][1])
+		elif lm["key"] == "clock_tower":
+			to = Vector3(lm["pos"][0], 0, lm["pos"][1])
+	var way := _road_path(from, to)
+	_check(way.size() > 10, "there is no way to UBC by road")
+	if way.size() <= 10:
+		return
+	var line := []
+	var metres := 0.0
+	for i in way.size():
+		line.append([way[i].x, way[i].z])
+		metres += way[i].distance_to(way[i - 1]) if i > 0 else 0.0
+	select_car(_car_named("Cascade"))
+	var d0 := (way[1] - way[0]).normalized()
+	car._teleport(car._surface_below(way[0] + Vector3.UP * 30.0), atan2(-d0.x, -d0.z))
+	var bumps := 0
+	var names := {}
+	var areas := {}
+	var stuck := 0.0
+	var clock := 0.0
+	var passed := 0
+	while clock < metres / 9.0:
+		await get_tree().physics_frame
+		clock += 1.0 / 60.0
+		var p: Vector3 = car.model.global_position
+		if p.distance_to(way[-1]) < 25.0:
+			break
+		# Aim a little ahead on the line, never back along it.
+		while passed < way.size() - 1 and (p.distance_to(way[passed]) < 9.0 or
+				passed + 1 < way.size() and p.distance_to(way[passed + 1]) < p.distance_to(way[passed])):
+			passed += 1
+		var aim := way[passed]
+		var turn := angle_difference(car.heading, atan2(p.x - aim.x, p.z - aim.z))
+		var later := way[mini(passed + 4, way.size() - 1)]
+		var bend := absf(angle_difference(car.heading, atan2(p.x - later.x, p.z - later.z)))
+		var want := clampf(24.0 - bend * 26.0, 6.0, 24.0)
+		Input.action_press("steer_left", clampf(turn * 3.0, 0.0, 1.0))
+		Input.action_press("steer_right", clampf(-turn * 3.0, 0.0, 1.0))
+		Input.action_press("accelerate", 1.0 if car.speed < want else 0.0)
+		Input.action_press("brake", 1.0 if car.speed > want + 5.0 else 0.0)
+		if car.ground_normal.y > 0.995 and p.y < 0.5 and car.ball.linear_velocity.y > 0.6:
+			bumps += 1
+		stuck = stuck + 1.0 / 60.0 if absf(car.speed) < 1.0 and clock > 3.0 else 0.0
+		if stuck > 4.0:
+			break
+		names[city.street_at(p)] = true
+		areas[city.place_at(p)] = true
+	for a in ["steer_left", "steer_right", "accelerate", "brake"]:
+		Input.action_release(a)
+	var end: Vector3 = car.model.global_position
+	print("  Senakw to the Clock Tower: %.1f km in %d:%02d, by %s" % [metres / 1000.0, int(clock) / 60, int(clock) % 60, ", ".join(names.keys())])
+	print("  through ", ", ".join(areas.keys()))
+	_check(end.distance_to(way[-1]) < 40.0, "did not reach UBC: stopped at (%.0f, %.0f), %.0f m short" % [end.x, end.z, end.distance_to(way[-1])])
+	_check(bumps == 0, "%d bumps on the way to UBC" % bumps)
+	_check(areas.has("UBC"), "the campus has no name on the HUD")
+
+	# Traffic and people there too.
+	traffic.density = 1.0
+	people.density = 1.0
+	traffic.reset_around()
+	people.reset_around()
+	await get_tree().create_timer(12.0).timeout
+	var driving := 0
+	for c in traffic.cars:
+		driving += 1 if (c as Object).get("pos").distance_to(end) < 700.0 else 0
+	print("  on campus: %d cars, %d people" % [driving, people.people.size()])
+	_check(driving >= 8, "no traffic at UBC (%d)" % driving)
+	_check(people.people.size() >= 8, "nobody at UBC (%d)" % people.people.size())
+	traffic.density = before[0]
+	traffic.patrols = before[1]
+	people.density = before[2]
+	traffic.reset_around()
+	people.reset_around()
+
+
+## Shortest way by road between two places: points every few metres.
+func _road_path(from: Vector3, to: Vector3) -> Array[Vector3]:
+	var net: RoadNet = traffic.net
+	var a := 0
+	var b := 0
+	for i in net.node_pos.size():
+		if (net.leaving[i] as Array).is_empty():
+			continue
+		if net.node_pos[i].distance_to(from) < net.node_pos[a].distance_to(from):
+			a = i
+		if net.node_pos[i].distance_to(to) < net.node_pos[b].distance_to(to):
+			b = i
+	var cost := {a: 0.0}
+	var came := {}
+	var todo := {a: true}
+	while not todo.is_empty():
+		var n := -1
+		for q in todo:
+			if n < 0 or cost[q] < cost[n]:
+				n = q
+		todo.erase(n)
+		if n == b:
+			break
+		for l in net.leaving[n]:
+			var m: int = net.e_to[l[0]] if l[1] > 0 else net.e_from[l[0]]
+			var c: float = cost[n] + net.e_len[l[0]]
+			if c < cost.get(m, INF):
+				cost[m] = c
+				came[m] = [n, l[0], l[1]]
+				todo[m] = true
+	var out: Array[Vector3] = []
+	if not came.has(b):
+		return out
+	var at := b
+	while at != a:
+		var step: Array = came[at]
+		var length: float = net.e_len[step[1]]
+		var s := 0.0
+		while s < length:
+			out.append(net.centre_at(step[1], length - s if step[2] > 0 else s))
+			s += 8.0
+		at = step[0]
+	out.reverse()
+	return out
 
 
 ## City map travel: every place on the map has a viewpoint, and travelling there puts
@@ -3932,3 +4102,16 @@ func _listen_test() -> void:
 	get_viewport().disable_3d = false
 	floor_.queue_free()
 	car.respawn()
+
+
+## Tool, not a check: photographs the city map's pages (`--only=map_photo`, in a window).
+func _map_photo_test() -> void:
+	for i in 3:
+		if not city_map.is_open():
+			city_map.toggle()
+		city_map.turn_to(i)
+		for f in 12:
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("/tmp/shots/map_%d.png" % i)
+	city_map.toggle()

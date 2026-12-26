@@ -130,6 +130,9 @@ class Extract(osmium.SimpleHandler):
 
 def main():
     src, dst = sys.argv[1], sys.argv[2]
+    if len(sys.argv) > 3:  # another area: south north west east
+        global SOUTH, NORTH, WEST, EAST
+        SOUTH, NORTH, WEST, EAST = map(float, sys.argv[3:7])
     h = Extract()
     h.apply_file(src, locations=True)
     data = {

@@ -10,7 +10,7 @@ extends Node3D
 ## trees); lamps are vancouver.gd's. Only what has been hit becomes a physics body, from a
 ## small pool.
 
-const DATA := "res://map/props.json"
+const DATA := ["res://map/props.json", "res://map/west_props.json"]
 const CELL := 8.0
 const LAMP := 6
 ## Nothing stands closer than this to a circuit's barriers.
@@ -72,9 +72,10 @@ var _rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	_rng.seed = 12
-	var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(DATA))
-	for p: Array in d["props"]:
-		_add(int(p[0]), Vector3(p[1], 0.0, p[2]), p[3], int(p[4]))
+	for path: String in DATA:
+		var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+		for p: Array in d["props"]:
+			_add(int(p[0]), Vector3(p[1], 0.0, p[2]), p[3], int(p[4]))
 	_first_lamp = _kind.size()
 	for l: Array in city._data.get("lamps", []):
 		_add(LAMP, Vector3(l[0], float(l[3]) if l.size() > 3 else 0.0, l[1]), l[2], 0)
@@ -97,7 +98,7 @@ func _ready() -> void:
 		mi.multimesh = mm
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-		mi.custom_aabb = AABB(Vector3(-8000, -50, -8000), Vector3(16000, 200, 16000))
+		mi.custom_aabb = Vancouver.EVERYWHERE
 		add_child(mi)
 	_meshes.append(city.lamp_mesh)
 	for i in pool:

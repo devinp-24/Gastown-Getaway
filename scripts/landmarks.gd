@@ -825,6 +825,380 @@ func _face(st: SurfaceTool, pts: Array, uvs: Array, out: Vector3, sink: PackedVe
 	sink.append_array(PackedVector3Array([a, b, c]))
 
 
+# --- UBC --------------------------------------------------------------------------------
+
+const UBC_BLUE := Color(0.0, 0.13, 0.32)
+const UBC_GOLD := Color(0.95, 0.68, 0.12)
+
+
+## Which way a footprint lies: turns a node so its x runs along the longest side.
+func _lie_along(n: Node3D, lm: Dictionary) -> void:
+	var axis := _long_axis(lm.get("footprint", []), Vector2(1, 0))
+	n.rotation.y = -atan2(axis.y, axis.x)
+
+
+## Letters on the wall you see from where the city map drops you, `y` metres up.
+func _wall_sign(n: Node3D, lm: Dictionary, text: String, y: float, tall: float, colour: Color) -> void:
+	var fp := _local_points(lm["footprint"], n.position)
+	var view: Array = lm.get("view", {}).get("pos", [n.position.x, n.position.z + 100.0])
+	var eye := Vector2(view[0] - n.position.x, view[1] - n.position.z)
+	var best := 0.0
+	var at := Vector3.ZERO
+	var yaw := 0.0
+	var wide := UiKit.BOLD.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 100).x * tall / 72.0
+	for i in fp.size() - 1:
+		var a := fp[i]
+		var b := fp[i + 1]
+		var mid := (a + b) * 0.5
+		var out := (b - a).normalized().rotated(-PI * 0.5)
+		if Geometry2D.is_point_in_polygon(mid + out * 0.5, fp):
+			out = -out
+		var facing := out.dot((eye - mid).normalized())
+		var score := minf(a.distance_to(b), wide * 1.3) * facing
+		if facing > 0.25 and a.distance_to(b) > wide * 0.8 and score > best:
+			best = score
+			at = Vector3(mid.x + out.x * 0.15, y, mid.y + out.y * 0.15)
+			yaw = atan2(out.x, out.y)
+	if best == 0.0:
+		return
+	var board := _box(n, at + Vector3(sin(yaw), 0, cos(yaw)) * 0.1, Vector3(wide + tall, tall * 1.45, 0.3), _mat("ubc_blue", UBC_BLUE, 0.6))
+	board.rotation.y = yaw
+	at += Vector3(sin(yaw), 0, cos(yaw)) * 0.3
+	var l := _neon_label(n, text, at, yaw, colour, 100)
+	l.font = UiKit.BOLD
+	l.pixel_size = tall / 72.0
+	l.outline_size = 0
+
+
+## A pond or fountain pool: shallow, so cars drive through it.
+func _pond(n: Node3D, lm: Dictionary) -> void:
+	var pts := _local_points(lm["footprint"], n.position)
+	var idx := Geometry2D.triangulate_polygon(pts)
+	if idx.is_empty():
+		return
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in range(0, idx.size(), 3):
+		var t := [pts[idx[k]], pts[idx[k + 1]], pts[idx[k + 2]]]
+		if (t[1] - t[0]).cross(t[2] - t[0]) < 0.0:
+			t.reverse()
+		for q: Vector2 in t:
+			st.set_normal(Vector3.UP)
+			st.add_vertex(Vector3(q.x, 0.035, q.y))
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = _mat("fountain_water", Color(0.25, 0.5, 0.6), 0.08, 0.2)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 300.0
+	n.add_child(mi)
+
+
+## Ladner Clock Tower: four tall concrete fins round a dark core, a clock on every side.
+func _clock_tower(n: Node3D, lm: Dictionary) -> void:
+	_lie_along(n, lm)
+	var h: float = lm.get("height", 37.0)
+	var stone := _mat("tower_concrete", Color(0.78, 0.76, 0.72), 0.85)
+	var core := _mat("tower_bronze", Color(0.2, 0.17, 0.14), 0.5, 0.4)
+	_box(n, Vector3(0, 0.4, 0), Vector3(9.0, 0.8, 9.0), _mat("granite", Color(0.42, 0.38, 0.36), 0.8))
+	_box(n, Vector3(0, h * 0.47, 0), Vector3(2.7, h * 0.94, 2.7), core)
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			_box(n, Vector3(sx * 1.75, h * 0.5, sz * 1.75), Vector3(1.05, h, 1.05), stone)
+	for y in [0.3, 0.55, 0.8]:
+		_box(n, Vector3(0, h * y, 0), Vector3(3.2, 0.5, 3.2), stone)
+	_box(n, Vector3(0, h * 0.965, 0), Vector3(3.3, 0.6, 3.3), stone)
+	var face := _emissive("clockface", Color(0.98, 0.95, 0.85), 0.6)
+	var hands := _mat("clock_hands", Color(0.05, 0.05, 0.06), 0.5)
+	for i in 4:
+		var side := Node3D.new()
+		side.rotation.y = i * PI * 0.5
+		n.add_child(side)
+		var dial := _cyl(side, Vector3(0, h * 0.88, 1.5), 1.2, 0.15, face)
+		dial.rotation.x = PI * 0.5
+		var hour := _box(side, Vector3(0.2, h * 0.88 + 0.22, 1.6), Vector3(0.13, 0.75, 0.05), hands)
+		hour.rotation.z = -0.75
+		_box(side, Vector3(0, h * 0.88 + 0.42, 1.6), Vector3(0.09, 0.95, 0.05), hands)
+	_solid(n, Vector3(0, h * 0.5, 0), Vector3(5.0, h, 5.0))
+
+
+## The AMS Nest: a big white roof sailing over timber fins, and its name.
+func _ubc_nest(n: Node3D, lm: Dictionary) -> void:
+	var holder := Node3D.new()
+	n.add_child(holder)
+	_lie_along(holder, lm)
+	var h: float = lm["height"]
+	var r := _radii(_local_points(lm["footprint"], n.position))
+	var wood := _mat("nest_wood", Color(0.62, 0.42, 0.24), 0.8)
+	_box(holder, Vector3(0, h + 1.5, 0), Vector3(r.x * 0.95, 3.0, r.y * 0.8), wood)
+	_box(holder, Vector3(0, h + 3.3, 0), Vector3(r.x * 1.1, 0.6, r.y * 0.95), _m["white"])
+	_wall_sign(n, lm, "THE NEST", h - 4.0, 4.0, Color(1.0, 0.95, 0.85))
+
+
+## Koerner Library: stepped green glass with white fins up the front.
+func _koerner_library(n: Node3D, lm: Dictionary) -> void:
+	_lie_along(n, lm)
+	var h: float = lm["height"]
+	var r := _radii(_local_points(lm["footprint"], n.position))
+	var white: Material = _m["white"]
+	_box(n, Vector3(0, h + 0.4, 0), Vector3(r.x * 2.0 + 3.0, 0.7, r.y * 2.0 + 3.0), white)
+	_box(n, Vector3(-r.x * 0.25, h + 3.2, 0), Vector3(r.x * 1.1, 5.0, r.y * 1.4), _mat("koerner_glass", Color(0.3, 0.52, 0.5), 0.15, 0.4))
+	_box(n, Vector3(-r.x * 0.25, h + 5.9, 0), Vector3(r.x * 1.1 + 2.0, 0.5, r.y * 1.4 + 2.0), white)
+	for side in [-1.0, 1.0]:
+		for i in 9:
+			_box(n, Vector3(lerpf(-r.x, r.x, i / 8.0), h * 0.5, side * (r.y + 0.35)), Vector3(0.35, h, 0.7), white)
+
+
+## The Barber Learning Centre: the old granite library, with its steep roof, in the middle.
+func _barber_centre(n: Node3D, lm: Dictionary) -> void:
+	_lie_along(n, lm)
+	var h: float = lm["height"]
+	var stone := _mat("ubc_granite", Color(0.62, 0.59, 0.54), 0.9)
+	var glass := _emissive("ubc_window", Color(0.95, 0.85, 0.6), 0.25)
+	if not _night_lights.has(glass):
+		_night_lights.append(glass)
+	var deep: float = _radii(_local_points(lm["footprint"], n.position)).y * 2.0 + 3.0
+	_box(n, Vector3(0, h * 0.5 + 3.0, 0), Vector3(26.0, h + 6.0, deep), stone)
+	_solid(n, Vector3(0, h * 0.5 + 3.0, 0), Vector3(26.0, h + 6.0, deep))
+	var roof := MeshInstance3D.new()
+	var prism := PrismMesh.new()
+	prism.size = Vector3(28.0, 10.0, deep + 1.0)
+	roof.mesh = prism
+	roof.material_override = _m["copper"]
+	roof.position = Vector3(0, h + 11.0, 0)
+	n.add_child(roof)
+	for side in [-1.0, 1.0]:
+		for x in [-8.0, 0.0, 8.0]:
+			_box(n, Vector3(x, h * 0.62, side * (deep * 0.5 + 0.1)), Vector3(3.6, h * 0.75, 0.3), glass)
+		for x in [-12.4, -4.2, 4.2, 12.4]:
+			_box(n, Vector3(x, h * 0.5 + 3.5, side * (deep * 0.5 + 0.3)), Vector3(1.3, h + 7.0, 1.0), stone)
+
+
+## Museum of Anthropology: concrete posts and beams like great cedar houses, each frame
+## taller than the last, with glass between; poles outside.
+func _moa(n: Node3D, lm: Dictionary) -> void:
+	_lie_along(n, lm)
+	var view: Array = lm.get("view", {}).get("pos", [n.position.x - 100.0, n.position.z])
+	if Vector2(view[0] - n.position.x, view[1] - n.position.z).dot(Vector2(-cos(n.rotation.y), sin(n.rotation.y))) < 0.0:
+		n.rotation.y += PI  # the tall frames face whoever's arriving
+	var concrete := _mat("moa_concrete", Color(0.7, 0.68, 0.64), 0.9)
+	var glass := _mat("moa_glass", Color(0.35, 0.5, 0.55), 0.12, 0.4)
+	_box(n, Vector3(2.0, 3.2, 0), Vector3(84.0, 6.4, 46.0), concrete)
+	_box(n, Vector3(2.0, 6.7, 0), Vector3(87.0, 0.6, 49.0), _m["roof_box"])
+	_solid(n, Vector3(2.0, 3.2, 0), Vector3(84.0, 6.4, 46.0))
+	var x := -39.0
+	for i in 6:
+		var h := 7.0 + i * 1.75
+		var w := 22.0 + i * 4.0
+		for z in [-w * 0.5, w * 0.5]:
+			_box(n, Vector3(x, h * 0.5, z), Vector3(1.3, h, 2.6), concrete)
+		_box(n, Vector3(x, h + 1.0, 0), Vector3(2.4, 2.2, w + 5.0), concrete)
+		_box(n, Vector3(x - 2.6, h * 0.5, 0), Vector3(3.8, h * 0.96, w - 3.0), glass)
+		_solid(n, Vector3(x - 1.0, h * 0.5, 0), Vector3(5.5, h, w))
+		x -= 5.6
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1949
+	for i in 5:
+		_pole(n, Vector3(x - 10.0 - (i % 2) * 7.0, 0, (i - 2) * 9.0), rng.randf_range(8.0, 13.0), rng)
+
+
+## One carved pole.
+func _pole(n: Node3D, at: Vector3, h: float, rng: RandomNumberGenerator) -> void:
+	var colours := [Color(0.65, 0.12, 0.08), Color(0.08, 0.08, 0.08), Color(0.1, 0.45, 0.45), Color(0.85, 0.7, 0.3),
+			Color(0.45, 0.32, 0.2), Color(0.95, 0.95, 0.9)]
+	var y := 0.0
+	while y < h:
+		var seg := rng.randf_range(1.2, 2.2)
+		var k := rng.randi() % colours.size()
+		_cyl(n, at + Vector3(0, y + seg * 0.5, 0), rng.randf_range(0.42, 0.6), seg, _mat("totem_%d" % k, colours[k], 0.8))
+		y += seg
+	_solid(n, at + Vector3(0, h * 0.5, 0), Vector3(1.2, h, 1.2))
+
+
+## The Chan Centre: a great drum wrapped in grey zinc, among trees.
+func _chan_centre(n: Node3D, lm: Dictionary) -> void:
+	_lie_along(n, lm)
+	var h: float = lm["height"]
+	var zinc := _mat("chan_zinc", Color(0.42, 0.45, 0.48), 0.45, 0.5)
+	var seam := _mat("chan_seam", Color(0.33, 0.36, 0.39), 0.5, 0.5)
+	var glass := _mat("moa_glass", Color(0.35, 0.5, 0.55), 0.12, 0.4)
+	_cyl(n, Vector3(0, h * 0.5, 0), 20.0, h, zinc)
+	for y in [0.33, 0.66]:
+		_cyl(n, Vector3(0, h * y, 0), 20.1, 0.35, seam)
+	_cyl(n, Vector3(0, h + 0.3, 0), 20.5, 0.6, seam)
+	_cyl(n, Vector3(0, h + 2.4, 0), 8.0, 4.2, zinc)
+	_box(n, Vector3(24.0, 4.0, 0), Vector3(24.0, 8.0, 26.0), glass)
+	_box(n, Vector3(24.0, 8.3, 0), Vector3(27.0, 0.6, 29.0), zinc)
+	_box(n, Vector3(-24.0, 5.0, 0), Vector3(18.0, 10.0, 24.0), _m["roof_box"])
+	_solid_cylinder(n, Vector3(0, h * 0.5, 0), 20.0, h, Vector3.ONE)
+	_solid(n, Vector3(24.0, 4.0, 0), Vector3(24.0, 8.0, 26.0))
+	_solid(n, Vector3(-24.0, 5.0, 0), Vector3(18.0, 10.0, 24.0))
+
+
+func _ubc_cs(n: Node3D, lm: Dictionary) -> void:
+	_wall_sign(n, lm, "COMPUTER SCIENCE", float(lm["height"]) - 2.4, 2.6, Color(1.0, 0.97, 0.88))
+
+
+func _memorial_gym(n: Node3D, lm: Dictionary) -> void:
+	_wall_sign(n, lm, "WAR MEMORIAL GYM", float(lm["height"]) - 2.6, 2.4, UBC_GOLD)
+
+
+## The Thunderbirds' arena: a blue and gold band, and a curved roof.
+func _thunderbird_arena(n: Node3D, lm: Dictionary) -> void:
+	_wall_sign(n, lm, "THUNDERBIRD ARENA", float(lm["height"]) - 2.8, 2.4, UBC_GOLD)
+	var holder := Node3D.new()
+	n.add_child(holder)
+	_lie_along(holder, lm)
+	var h: float = lm["height"]
+	var blue := _mat("ubc_blue", UBC_BLUE, 0.6)
+	_box(holder, Vector3(0, h + 1.0, 0), Vector3(82.0, 2.0, 52.0), blue)
+	_box(holder, Vector3(0, h + 2.6, 0), Vector3(82.0, 1.4, 34.0), _m["white"])
+	_box(holder, Vector3(0, h + 3.7, 0), Vector3(82.0, 0.9, 16.0), _m["white"])
+
+
+## The Engineers' cairn: a white wedge of concrete with a red E on every side.
+func _engineering_cairn(n: Node3D, _lm: Dictionary) -> void:
+	var white := _mat("cairn_white", Color(0.93, 0.93, 0.9), 0.85)
+	var body := _cone(n, Vector3(0, 1.5, 0), 1.75, 3.0, 4, white)
+	(body.mesh as CylinderMesh).top_radius = 1.05
+	body.rotation.y = PI * 0.25
+	for i in 4:
+		var side := Node3D.new()
+		side.rotation.y = i * PI * 0.5
+		n.add_child(side)
+		var l := Label3D.new()
+		l.text = "E"
+		l.font = UiKit.BOLD
+		l.font_size = 200
+		l.pixel_size = 0.0105
+		l.modulate = Color(0.85, 0.05, 0.05)
+		l.outline_size = 0
+		l.double_sided = false
+		l.position = Vector3(0, 1.45, 1.06)
+		l.rotation.x = -0.165
+		l.visibility_range_end = 300.0
+		side.add_child(l)
+	_solid(n, Vector3(0, 1.5, 0), Vector3(2.2, 3.0, 2.2))
+
+
+func _reconciliation_pole(n: Node3D, _lm: Dictionary) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2017
+	_box(n, Vector3(0, 0.25, 0), Vector3(3.4, 0.5, 3.4), _mat("granite", Color(0.42, 0.38, 0.36), 0.8))
+	_pole(n, Vector3.ZERO, 17.0, rng)
+
+
+## Martha Piper Plaza: a round pool with jets, in the middle of the crossing.
+func _piper_fountain(n: Node3D, _lm: Dictionary) -> void:
+	var stone := _mat("ubc_granite", Color(0.62, 0.59, 0.54), 0.9)
+	var water := _mat("fountain_water", Color(0.25, 0.5, 0.6), 0.08, 0.2)
+	_cyl(n, Vector3(0, 0.3, 0), 8.6, 0.6, stone)
+	_cyl(n, Vector3(0, 0.34, 0), 7.9, 0.6, water)
+	_solid_cylinder(n, Vector3(0, 0.3, 0), 8.6, 0.6, Vector3.ONE)
+	var drop := SphereMesh.new()
+	drop.radius = 0.12
+	drop.height = 0.24
+	drop.radial_segments = 4
+	drop.rings = 2
+	var wm := StandardMaterial3D.new()
+	wm.albedo_color = Color(0.85, 0.95, 1.0, 0.7)
+	wm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	drop.material = wm
+	for i in 5:
+		var jet := CPUParticles3D.new()
+		var a := i * TAU / 4.0
+		jet.position = Vector3(0, 0.6, 0) if i == 4 else Vector3(cos(a) * 4.6, 0.6, sin(a) * 4.6)
+		jet.amount = 22
+		jet.lifetime = 1.4 if i == 4 else 1.0
+		jet.direction = Vector3.UP
+		jet.spread = 5.0
+		jet.initial_velocity_min = 6.6 if i == 4 else 4.6
+		jet.initial_velocity_max = 7.4 if i == 4 else 5.2
+		jet.gravity = Vector3(0, -9.8, 0)
+		jet.mesh = drop
+		jet.visibility_range_end = 220.0
+		n.add_child(jet)
+
+
+## The Rose Garden: beds of roses in rows, and the tall flagpole looking out to sea.
+func _rose_garden(n: Node3D, lm: Dictionary) -> void:
+	_lie_along(n, lm)
+	var hedge := _mat("rose_leaves", Color(0.12, 0.3, 0.12), 0.95)
+	var colours := [Color(0.85, 0.1, 0.18), Color(0.98, 0.6, 0.7), Color(0.98, 0.9, 0.85), Color(0.98, 0.78, 0.2)]
+	for x in [-13.0, -4.5, 4.5, 13.0]:
+		for z in [-7.0, 0.0, 7.0]:
+			_box(n, Vector3(x, 0.35, z), Vector3(6.0, 0.7, 3.6), hedge)
+			var k := posmod(int(x) + int(z), colours.size())
+			var bloom := _mat("rose_%d" % k, colours[k], 0.8)
+			for i in 5:
+				_box(n, Vector3(x - 2.4 + i * 1.2, 0.8, z + (-0.9 if i % 2 else 0.9)), Vector3(0.5, 0.35, 0.5), bloom)
+	var pole := _mat("flagpole", Color(0.92, 0.92, 0.92), 0.4)
+	_cyl(n, Vector3(0, 11.0, -13.0), 0.16, 22.0, pole)
+	var red := _mat("flag_red", Color(0.85, 0.08, 0.1), 0.7)
+	for part in [[1.0, red], [3.0, _m["white"]], [5.0, red]]:
+		_box(n, Vector3(float(part[0]) - 0.0, 20.2, -13.0), Vector3(1.0 if part[1] == red else 2.6, 3.0, 0.06), part[1])
+	var leaf := _box(n, Vector3(3.0, 20.2, -13.0), Vector3(1.1, 1.1, 0.1), red)
+	leaf.rotation.z = PI * 0.25
+	_solid(n, Vector3(0, 3.0, -13.0), Vector3(0.5, 6.0, 0.5))
+
+
+## Nitobe Memorial Garden: a pond, an arched bridge, a stone lantern and cherry blossom.
+func _nitobe_garden(n: Node3D, _lm: Dictionary) -> void:
+	var water := _mat("fountain_water", Color(0.25, 0.5, 0.6), 0.08, 0.2)
+	_cyl(n, Vector3(0, 0.03, 0), 13.0, 0.08, water)
+	_cyl(n, Vector3(12.0, 0.03, 9.0), 9.0, 0.07, water)
+	var wood := _mat("garden_bridge", Color(0.55, 0.2, 0.12), 0.8)
+	for i in 9:
+		var a := (i - 4) / 4.0
+		var plank := _box(n, Vector3(a * 7.0, 0.5 + (1.0 - a * a) * 1.5, -2.0), Vector3(1.9, 0.18, 2.6), wood)
+		plank.rotation.z = -a * 0.42
+		for z in [-3.2, -0.8]:
+			_box(n, Vector3(a * 7.0, 1.2 + (1.0 - a * a) * 1.5, z), Vector3(0.14, 1.2, 0.14), wood)
+	var stone := _mat("ubc_granite", Color(0.62, 0.59, 0.54), 0.9)
+	var at := Vector3(-15.0, 0, 6.0)
+	_box(n, at + Vector3(0, 0.25, 0), Vector3(1.3, 0.5, 1.3), stone)
+	_cyl(n, at + Vector3(0, 1.1, 0), 0.25, 1.3, stone)
+	_box(n, at + Vector3(0, 2.0, 0), Vector3(0.9, 0.7, 0.9), _emissive("ubc_window", Color(0.95, 0.85, 0.6), 0.25))
+	_cone(n, at + Vector3(0, 2.7, 0), 1.0, 0.7, 4, stone)
+	_solid(n, at + Vector3(0, 1.4, 0), Vector3(1.2, 2.8, 1.2))
+	var bark := _mat("cherry_bark", Color(0.25, 0.17, 0.14), 0.9)
+	for p in [Vector2(-9, -15), Vector2(6, -17), Vector2(20, -6), Vector2(-20, -5), Vector2(-7, 17), Vector2(24, 18)]:
+		_cyl(n, Vector3(p.x, 1.5, p.y), 0.2, 3.0, bark)
+		for k in 3:
+			var ball := MeshInstance3D.new()
+			var s := SphereMesh.new()
+			s.radius = 1.9 - k * 0.3
+			s.height = s.radius * 1.7
+			s.radial_segments = 9
+			s.rings = 5
+			ball.mesh = s
+			ball.material_override = _mat("cherry_%d" % k, Color(0.98, 0.72 + k * 0.05, 0.82), 0.95)
+			ball.position = Vector3(p.x + (k - 1) * 1.2, 3.8 + k * 0.6, p.y + (k % 2) * 1.0)
+			n.add_child(ball)
+		_solid(n, Vector3(p.x, 1.5, p.y), Vector3(0.5, 3.0, 0.5))
+
+
+## The way in, on University Boulevard: the name on a low stone wall, and blue and gold banners.
+func _ubc_gate(n: Node3D, lm: Dictionary) -> void:
+	var d := Vector2(lm["road_dir"][0], lm["road_dir"][1])
+	n.rotation.y = -atan2(d.y, d.x) + deg_to_rad(62.0)  # turned to face whoever's driving in
+	var stone := _mat("ubc_granite", Color(0.62, 0.59, 0.54), 0.9)
+	_box(n, Vector3(0, 1.1, 0), Vector3(13.0, 2.2, 1.0), stone)
+	_box(n, Vector3(0, 2.3, 0), Vector3(13.6, 0.25, 1.4), _m["white"])
+	var blue := _mat("ubc_blue", UBC_BLUE, 0.6)
+	var gold := _mat("ubc_gold", UBC_GOLD, 0.6)
+	for side in [-1.0, 1.0]:
+		var l := _neon_label(n, "THE UNIVERSITY OF BRITISH COLUMBIA", Vector3(0, 1.15, side * 0.56), 0.0 if side > 0.0 else PI,
+				Color(1.0, 0.97, 0.88), 64)
+		l.font = UiKit.BOLD
+		l.pixel_size = 0.0135
+		l.outline_size = 0
+		_cyl(n, Vector3(side * 7.8, 3.6, 0), 0.12, 7.2, _mat("flagpole", Color(0.92, 0.92, 0.92), 0.4))
+		_box(n, Vector3(side * 7.8 + 0.85, 5.3, 0), Vector3(1.4, 3.2, 0.06), blue)
+		_box(n, Vector3(side * 7.8 + 0.85, 3.5, 0), Vector3(1.4, 0.45, 0.07), gold)
+	_solid(n, Vector3(0, 1.2, 0), Vector3(13.0, 2.4, 1.0))
+
+
 # --- Helpers -----------------------------------------------------------------------------
 
 func _neon_label(parent: Node3D, text: String, pos: Vector3, yaw: float, colour: Color,

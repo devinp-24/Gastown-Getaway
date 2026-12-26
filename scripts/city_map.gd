@@ -5,6 +5,9 @@ extends CanvasLayer
 signal travel(pos: Vector3, view: Dictionary)
 
 const MAP_PIXELS := 1024
+## The map is wide and nearly everything is at its two ends, so it has pages.
+const PAGES := ["Downtown", "UBC", "Kits to Point Grey"]
+const CAMPUS := Rect2(-10000, 1350, 2700, 2700)
 
 var city: Node
 var car: Node3D
@@ -15,6 +18,10 @@ var _image: TextureRect
 var _marker: Polygon2D
 var _labels: Control
 var _was_paused := false
+var _page := 0
+var _turn := 0
+var _taken: Array[Rect2] = []
+var _tabs: Array[Button] = []
 
 
 func _ready() -> void:
@@ -35,6 +42,21 @@ func _input(event: InputEvent) -> void:
 	elif _root.visible and event.is_action_pressed("pause"):
 		toggle()
 		get_viewport().set_input_as_handled()
+	elif _root.visible and (event.is_action_pressed("next_car") or event is InputEventJoypadButton and event.pressed
+			and event.button_index in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]):
+		var back: bool = event is InputEventJoypadButton and event.button_index == JOY_BUTTON_LEFT_SHOULDER
+		turn_to(posmod(_page + (-1 if back else 1), PAGES.size()))
+		get_viewport().set_input_as_handled()
+
+
+func turn_to(page: int) -> void:
+	_page = page
+	_refresh()
+
+
+## The part of the world on this page.
+func _area() -> Rect2:
+	return [city.core, CAMPUS, city.west][_page]
 
 
 func toggle() -> void:
@@ -45,24 +67,35 @@ func toggle() -> void:
 	_was_paused = get_tree().paused
 	get_tree().paused = true
 	_root.visible = true
+	var at := Vector2(car.model.global_position.x, car.model.global_position.z)
+	_page = 0 if city.core.has_point(at) else 1 if CAMPUS.has_point(at) else 2  # where you are
 	_refresh()
 
 
 func _refresh() -> void:
-	var b: Rect2 = city.bounds
+	_turn += 1
+	var mine := _turn
+	var b := _area()
 	var size := maxf(b.size.x, b.size.y) * 1.02
 	_cam.size = size
+	for i in PAGES.size():
+		_tabs[i].button_pressed = i == _page
 	_cam.global_position = Vector3(b.get_center().x, 2500.0, b.get_center().y)
+	city.show_all(true)
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if not RenderingServer.frame_post_draw.is_connected(_painted):
+		RenderingServer.frame_post_draw.connect(_painted, CONNECT_ONE_SHOT)
 	for c in _labels.get_children():
 		c.queue_free()
 	# Wait for the layout so the map image has its on-screen size.
 	await get_tree().process_frame
-	for p in city._data["places"]:
-		if p["kind"] == "neighbourhood" or p["kind"] == "suburb":
-			var l := _label(p["name"], 13, Color(1, 1, 1, 0.75))
-			_place(l, Vector3(p["pos"][0], 0, p["pos"][1]))
+	if mine != _turn or not is_open():
+		return  # the page has been turned again since
+	_taken.clear()
 	for pt in city.map_points():
+		var spot := Vector2(pt[1].x, pt[1].z)
+		if not b.has_point(spot) or _page == 2 and CAMPUS.has_point(spot):
+			continue
 		var btn := Button.new()
 		btn.text = "● " + pt[0]
 		btn.flat = true
@@ -73,9 +106,18 @@ func _refresh() -> void:
 		btn.add_theme_constant_override("outline_size", 5)
 		btn.pressed.connect(_go.bind(pt[1], pt[2]))
 		_place(btn, pt[1])
+	for p in city._data["places"]:
+		if (p["kind"] == "neighbourhood" or p["kind"] == "suburb") and b.has_point(Vector2(p["pos"][0], p["pos"][1])):
+			var l := _label(p["name"], 13, Color(1, 1, 1, 0.75))
+			_place(l, Vector3(p["pos"][0], 0, p["pos"][1]))
 	var p: Vector3 = car.model.global_position
+	_marker.visible = b.has_point(Vector2(p.x, p.z))
 	_marker.position = _to_map(p)
 	_marker.rotation = -car.heading
+
+
+func _painted() -> void:
+	city.show_all(false)
 
 
 func _go(pos: Vector3, view: Dictionary) -> void:
@@ -86,11 +128,19 @@ func _go(pos: Vector3, view: Dictionary) -> void:
 func _place(c: Control, world: Vector3) -> void:
 	_labels.add_child(c)
 	c.position = _to_map(world) - Vector2(8, 10)
+	# Names that would sit on top of each other shuffle down a little.
+	var size := c.get_combined_minimum_size()
+	for tries in 7:
+		var box := Rect2(c.position + Vector2(0, size.y * 0.2), Vector2(size.x, size.y * 0.6))
+		if not _taken.any(func(r: Rect2): return r.intersects(box)):
+			break
+		c.position.y += 8.0
+	_taken.append(Rect2(c.position + Vector2(0, size.y * 0.25), Vector2(size.x, size.y * 0.5)))
 
 
 ## World position -> pixel position on the map image.
 func _to_map(world: Vector3) -> Vector2:
-	var b: Rect2 = city.bounds
+	var b := _area()
 	var size := maxf(b.size.x, b.size.y) * 1.02
 	var rel := (Vector2(world.x, world.z) - b.get_center()) / size + Vector2(0.5, 0.5)
 	return rel * _image.size
@@ -148,6 +198,25 @@ func _build() -> void:
 	title.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	title.position.y = 14
 	_root.add_child(title)
+	var group := ButtonGroup.new()
+	var row := VBoxContainer.new()
+	row.theme = UiKit.theme()
+	row.add_theme_constant_override("separation", 10)
+	row.position = Vector2(24, 60)
+	for i in PAGES.size():
+		var t := Button.new()
+		t.text = PAGES[i]
+		t.toggle_mode = true
+		t.button_group = group
+		t.focus_mode = Control.FOCUS_NONE
+		t.custom_minimum_size = Vector2(210, 48)
+		t.pressed.connect(turn_to.bind(i))
+		row.add_child(t)
+		_tabs.append(t)
+	var hint := _label("Tab to switch", 15, Color(1, 1, 1, 0.7))
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	row.add_child(hint)
+	_root.add_child(row)
 	var credit := _label("Map data © OpenStreetMap contributors", 12, Color(1, 1, 1, 0.7))
 	credit.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	credit.grow_horizontal = Control.GROW_DIRECTION_BEGIN

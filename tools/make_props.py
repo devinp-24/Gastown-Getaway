@@ -8,7 +8,7 @@ Everything goes at the kerb of a street that already has lamps, in line with the
 a sidewalk that's known to be there and clear of buildings. Nothing stands in a road, near a
 junction (traffic light poles, turning cars), on a bridge, or against a tree or a lamp.
 """
-import json, math, random
+import json, math, random, sys
 from collections import defaultdict
 
 KINDS = ["news", "mail", "bin", "hydrant", "meter", "sign"]
@@ -19,8 +19,10 @@ BLOCKED = [(-886.0, 2728.9), (952.0, 315.1), (835.0, 2629.2), (834.8, 2634.7), (
 JUNCTION = 17.0   # keep this far from the ends of a street
 CELL = 40.0
 
-city = json.load(open("map/vancouver.json"))
-roads = json.load(open("map/roads.json"))
+# `python3 tools/make_props.py west`: the same for the west side, into map/west_props.json.
+WEST = sys.argv[1:] == ["west"]
+city = json.load(open("map/west.json" if WEST else "map/vancouver.json"))
+roads = json.load(open("map/west_roads.json" if WEST else "map/roads.json"))
 rng = random.Random(1886)  # the year the city was founded (and burned down)
 
 edges = []
@@ -123,6 +125,8 @@ def put(kind, e, s, side, lat, spin=0.0, colour=0):
 
 
 lamps = [l for l in city["lamps"] if len(l) < 4 or l[3] < 0.2]
+if WEST:  # not in the woods
+    lamps = [city["lamps"][i] for i in city["busy_lamps"]]
 for l in lamps:
     best = None
     for i in near_edges(l[0], l[1]):
@@ -156,5 +160,5 @@ for l in lamps:
             put("sign", e, at, side, lat, spin=math.pi / 2)
 
 out = [p for p in out if all(math.hypot(p[1] - x, p[2] - z) > 0.5 for x, z in BLOCKED)]
-json.dump({"kinds": KINDS, "props": out}, open("map/props.json", "w"), separators=(",", ":"))
+json.dump({"kinds": KINDS, "props": out}, open("map/west_props.json" if WEST else "map/props.json", "w"), separators=(",", ":"))
 print(f"  {len(out)} props from {len(lamps)} lamps ({tried} tried):", dict(counts))
