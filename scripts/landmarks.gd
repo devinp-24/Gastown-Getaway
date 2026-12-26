@@ -1034,8 +1034,49 @@ func _chan_centre(n: Node3D, lm: Dictionary) -> void:
 	_solid(n, Vector3(-24.0, 5.0, 0), Vector3(18.0, 10.0, 24.0))
 
 
+## These are in scripts/campus.gd.
 func _ubc_cs(n: Node3D, lm: Dictionary) -> void:
-	_wall_sign(n, lm, "COMPUTER SCIENCE", float(lm["height"]) - 2.4, 2.6, Color(1.0, 0.97, 0.88))
+	Campus.icics(n, lm, self)
+
+
+func _dempster(n: Node3D, lm: Dictionary) -> void:
+	Campus.dempster(n, lm, self)
+
+
+func _rec_north(n: Node3D, lm: Dictionary) -> void:
+	Campus.rec_north(n, lm, self)
+
+
+func _chaucer_hall(n: Node3D, lm: Dictionary) -> void:
+	Campus.chaucer(n, lm, self)
+
+
+func _marine_drive(n: Node3D, lm: Dictionary) -> void:
+	Campus.marine(n, lm, self, "4")
+
+
+func _marine_1(n: Node3D, lm: Dictionary) -> void:
+	Campus.marine(n, lm, self, "1")
+
+
+func _marine_5(n: Node3D, lm: Dictionary) -> void:
+	Campus.marine(n, lm, self, "5")
+
+
+func _marine_low(n: Node3D, lm: Dictionary) -> void:
+	Campus.marine(n, lm, self, "low")
+
+
+func _marine_commons(n: Node3D, lm: Dictionary) -> void:
+	Campus.marine_commons(n, lm, self)
+
+
+func _tbird_court(n: Node3D, lm: Dictionary) -> void:
+	Campus.court(n, lm, self)
+
+
+func _rose_garden(n: Node3D, lm: Dictionary) -> void:
+	Campus.rose_garden(n, lm, self)
 
 
 func _memorial_gym(n: Node3D, lm: Dictionary) -> void:
@@ -1118,28 +1159,6 @@ func _piper_fountain(n: Node3D, _lm: Dictionary) -> void:
 		jet.mesh = drop
 		jet.visibility_range_end = 220.0
 		n.add_child(jet)
-
-
-## The Rose Garden: beds of roses in rows, and the tall flagpole looking out to sea.
-func _rose_garden(n: Node3D, lm: Dictionary) -> void:
-	_lie_along(n, lm)
-	var hedge := _mat("rose_leaves", Color(0.12, 0.3, 0.12), 0.95)
-	var colours := [Color(0.85, 0.1, 0.18), Color(0.98, 0.6, 0.7), Color(0.98, 0.9, 0.85), Color(0.98, 0.78, 0.2)]
-	for x in [-13.0, -4.5, 4.5, 13.0]:
-		for z in [-7.0, 0.0, 7.0]:
-			_box(n, Vector3(x, 0.35, z), Vector3(6.0, 0.7, 3.6), hedge)
-			var k := posmod(int(x) + int(z), colours.size())
-			var bloom := _mat("rose_%d" % k, colours[k], 0.8)
-			for i in 5:
-				_box(n, Vector3(x - 2.4 + i * 1.2, 0.8, z + (-0.9 if i % 2 else 0.9)), Vector3(0.5, 0.35, 0.5), bloom)
-	var pole := _mat("flagpole", Color(0.92, 0.92, 0.92), 0.4)
-	_cyl(n, Vector3(0, 11.0, -13.0), 0.16, 22.0, pole)
-	var red := _mat("flag_red", Color(0.85, 0.08, 0.1), 0.7)
-	for part in [[1.0, red], [3.0, _m["white"]], [5.0, red]]:
-		_box(n, Vector3(float(part[0]) - 0.0, 20.2, -13.0), Vector3(1.0 if part[1] == red else 2.6, 3.0, 0.06), part[1])
-	var leaf := _box(n, Vector3(3.0, 20.2, -13.0), Vector3(1.1, 1.1, 0.1), red)
-	leaf.rotation.z = PI * 0.25
-	_solid(n, Vector3(0, 3.0, -13.0), Vector3(0.5, 6.0, 0.5))
 
 
 ## Nitobe Memorial Garden: a pond, an arched bridge, a stone lantern and cherry blossom.

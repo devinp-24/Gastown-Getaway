@@ -34,6 +34,7 @@ SIDE_STREETS = 78.0         # ...and side streets run this far off it
 BACKDROP = (46.0, 150.0)    # trees stand in for the rest of the neighbourhood
 WOODS_NEAR, WOODS_FAR = 85.0, 190.0
 GATE_X = -8290.0
+COURT = (-8624.0, -3126.0)
 SMALL = {"garage", "garages", "shed", "carport", "roof", "hut", "greenhouse"}
 
 # The ways there: OSM street name -> which part (game x), or None for all of it.
@@ -54,17 +55,35 @@ LANDMARKS = {
     "Museum of Anthropology": {"key": "moa", "replace": True},
     "Chan Centre for the Performing Arts": {"key": "chan_centre", "replace": True},
     "Institute For Computing, Information And Cognitive Systems / Computer Science":
-        {"key": "ubc_cs", "replace": False, "material": "ribbon_grey"},
+        {"key": "ubc_cs", "replace": True},
+    "Hugh Dempster Pavillion": {"key": "dempster", "replace": True},
+    "Recreation Centre North": {"key": "rec_north", "replace": True},
+    "Chaucer Hall": {"key": "chaucer_hall", "replace": True},
+    # Marine Drive: three towers in a row (the first is mapped as HKU-UBC House) and the low blocks.
+    "Marine Drive Residence - 4": {"key": "marine_drive", "replace": True},
+    "Marine Drive Residence - 5": {"key": "marine_5", "replace": True},
+    "Simon K.Y. Lee Hku-Ubc House": {"key": "marine_1", "replace": True},
+    "Marine Drive Residence - 2": {"key": "marine_low", "replace": True},
+    "Marine Drive Residence - 6": {"key": "marine_low", "replace": True},
+    "Marine Drive Commonsblock": {"key": "marine_commons", "replace": True},
     "War Memorial Gym": {"key": "memorial_gym", "replace": False, "material": "office_white"},
     "Doug Mitchell Thunderbird Winter Sports Centre": {"key": "thunderbird_arena", "replace": False, "material": "metal"},
 }
 POINTS = {"Engineering Cairn": "engineering_cairn", "Reconciliation Pole": "reconciliation_pole"}
 AREAS = {"Martha Piper Fountain": "piper_fountain", "Rose Garden": "rose_garden", "Nitobe Memorial Garden": "nitobe_garden"}
 VIEWS = {"clock_tower": (38, 6), "engineering_cairn": (3.5, 3), "reconciliation_pole": (17, 3), "piper_fountain": (4, 14),
-         "rose_garden": (16, 26), "nitobe_garden": (5, 40), "ubc_gate": (4, 8), "spanish_banks": (4, 30), "locarno_beach": (4, 30), "chan_centre": (24, 32), "moa": (15, 48)}
+         "rose_garden": (4, 26), "tbird_court": (3, 14), "nitobe_garden": (5, 40), "ubc_gate": (4, 8), "spanish_banks": (4, 30), "locarno_beach": (4, 30), "chan_centre": (24, 32), "moa": (15, 48)}
+# Where map travel puts you when the best view isn't the obvious one: places seen from their
+# front door. Metres on the campus grid from the middle of the outline (scripts/campus.gd):
+# where you stand, and what you look at.
+ARRIVE = {"chaucer_hall": ((-40, 6), (-22, -24)), "tbird_court": ((9, 40.5), (0, 0))}
+ACROSS, DOWN = (0.885, -0.4656), (0.4656, 0.885)
 # Real heights where the map has none (metres).
 HEIGHTS = {"AMS Nest (Student Union Building)": 20, "Walter C. Koerner Library": 25, "Irving K. Barber Learning Centre": 18,
-           "Institute For Computing, Information And Cognitive Systems / Computer Science": 17, "War Memorial Gym": 15,
+           "Institute For Computing, Information And Cognitive Systems / Computer Science": 28, "Hugh Dempster Pavillion": 12,
+           "Recreation Centre North": 17, "Chaucer Hall": 13, "Marine Drive Residence - 4": 52, "Marine Drive Residence - 5": 49,
+           "Simon K.Y. Lee Hku-Ubc House": 52, "Marine Drive Residence - 2": 15, "Marine Drive Residence - 6": 15,
+           "Marine Drive Commonsblock": 6, "War Memorial Gym": 15,
            "Doug Mitchell Thunderbird Winter Sports Centre": 15, "Museum of Anthropology": 12,
            "Chan Centre for the Performing Arts": 23, "Ladner Clock Tower": 37}
 # Places on the city map with nothing of their own to build: beaches.
@@ -89,6 +108,12 @@ class West:
         x0, y0, x1, y1 = P.box.bounds
         self.x1 = x1
         self.ponds = []
+        # The outdoor basketball court by the skatepark: an unnamed pitch.
+        self.court = None
+        for a in raw["areas"]:
+            q = P.pts(a["polys"][0][0])
+            if a["tags"].get("leisure") == "pitch" and len(q) > 3 and Polygon(q).buffer(0).contains(Point(COURT)):
+                self.court = [[x, -y] for x, y in q[:-1]]
         self.campus = box(x0, y0, CAMPUS_X, y1)
         join = box(x1 - 110.0, y0, x1 + 400.0, y1)   # the first block past the city's edge
         join = join.intersection(box(x0, SOUTH_END + 100.0, x1 + 400.0, y1))
@@ -239,6 +264,9 @@ class West:
         for key, name, x, z in SIGHTS:
             info["landmarks"].append({"key": key, "name": name, "pos": [x, z]})
         info["landmarks"] += self.ponds
+        if self.court:
+            cx, cz = (sum(q[i] for q in self.court) / len(self.court) for i in (0, 1))
+            info["landmarks"].append({"key": "tbird_court", "name": "Outdoor basketball court", "pos": [cx, cz], "footprint": self.court})
         # The gate: beside University Boulevard, where the campus begins.
         info["landmarks"].append({"key": "ubc_gate", "name": "UBC", "pos": self.gate})
         info["places"] = [{"name": n, "kind": k, "pos": [x, z], "radius": r} for n, k, x, z, r in PLACES]
@@ -355,6 +383,19 @@ class West:
                 nx, nz = (az - bz) / d * 30.0, (bx - ax) / d * 30.0
                 fan = Polygon([(ax, az), (bx + nx, bz + nz), (bx - nx, bz - nz)]).buffer(3.0)
                 info["trees"] = [t for t in info["trees"] if not fan.contains(Point(t[0], t[1]))]
+        for lm in info["landmarks"]:
+            if lm["key"] in ARRIVE and "view" in lm:
+                on = [[q[0] * a[0] + q[1] * a[1] for q in lm["footprint"]] for a in (ACROSS, DOWN)]
+                mid = [(min(v) + max(v)) / 2 for v in on]
+                (sx, sz), (tx, tz) = ([[ACROSS[i] * (mid[0] + p[0]) + DOWN[i] * (mid[1] + p[1]) for i in (0, 1)] for p in ARRIVE[lm["key"]]])
+                lm["view"].update(pos=[round(sx, 1), round(sz, 1)], heading=round(math.atan2(sx - tx, sz - tz), 4),
+                                  aim=[round(tx, 1), lm["view"]["aim"][1], round(tz, 1)])
+        # Nothing grows, and no lamp stands, where the game lays things out itself.
+        laid = [Polygon([(q[0], q[1]) for q in lm["footprint"]]).buffer(0).buffer(1.0) for lm in info["landmarks"]
+                if lm["key"] in ("tbird_court", "rose_garden", "chaucer_hall", "rec_north", "ubc_cs", "dempster") or lm["key"].startswith("marine")]
+        laid = unary_union(laid)
+        for what in ("trees", "lamps"):
+            info[what] = [t for t in info[what] if not laid.contains(Point(t[0], t[1]))]
         with open(os.path.join(out, "west_roads.json"), "w") as f:
             json.dump({"after": self.first[0], "nodes": roads["nodes"][self.first[0]:], "edges": roads["edges"][self.first[1]:]},
                       f, separators=(",", ":"))
@@ -375,7 +416,7 @@ if __name__ == "__main__":
     B.LANDMARK_AREAS = AREAS
     B.VIEW_SIZES = VIEWS
     B.VIEW_KEYS = {v["key"] for v in LANDMARKS.values()} | set(POINTS.values()) | set(AREAS.values()) \
-        | {k for k, *_ in SIGHTS} | {"ubc_gate"}
+        | {k for k, *_ in SIGHTS} | {"ubc_gate", "tbird_court"} - {"dempster", "marine_1", "marine_5", "marine_low", "marine_commons"}
     B.VIEW_CLOSER = {"moa": 0.6, "thunderbird_arena": 0.75, "nitobe_garden": 0.35, "ubc_nest": 0.7}
     B.VIEW_ROADS = B.VIEW_ROADS | {"pedestrian", "service"}
     B.random.seed(1915)

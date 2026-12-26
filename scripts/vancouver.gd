@@ -607,10 +607,11 @@ func map_points() -> Array:
 		"senakw_tower": "Senakw", "burrard_tower": "Burrard Bridge",
 		"clock_tower": "Clock Tower", "ubc_nest": "The Nest", "koerner_library": "Koerner Library",
 		"barber_centre": "IKB", "moa": "Museum of Anthropology", "chan_centre": "Chan Centre",
-		"ubc_cs": "Computer Science", "memorial_gym": "War Memorial Gym", "thunderbird_arena": "Thunderbird Arena",
+		"ubc_cs": "ICICS (Computer Science)", "memorial_gym": "War Memorial Gym", "thunderbird_arena": "Thunderbird Arena",
 		"engineering_cairn": "Engineering Cairn", "reconciliation_pole": "Reconciliation Pole",
 		"piper_fountain": "Martha Piper Plaza", "rose_garden": "Rose Garden", "nitobe_garden": "Nitobe Garden",
-		"ubc_gate": "UBC Gates", "spanish_banks": "Spanish Banks", "locarno_beach": "Locarno Beach",
+		"ubc_gate": "UBC Gates", "chaucer_hall": "Chaucer Hall", "rec_north": "Rec North",
+		"marine_drive": "Marine Drive Residence", "tbird_court": "Basketball Court", "spanish_banks": "Spanish Banks", "locarno_beach": "Locarno Beach",
 	}
 	var out: Array = []
 	var seen := {}

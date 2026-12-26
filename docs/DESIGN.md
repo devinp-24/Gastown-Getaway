@@ -211,15 +211,26 @@ new piece uses the same code as downtown (`build_city.py`), with its own lists.
   graph continues downtown's numbering (`after` in `west_roads.json`), so traffic drives straight across.
   Rebuild the west piece whenever downtown is rebuilt.
 - **Landmarks**: the Ladner Clock Tower, the Nest, Koerner Library, the Barber Learning Centre, the Museum
-  of Anthropology, the Chan Centre, the Computer Science building, War Memorial Gym, Thunderbird Arena, the
-  Engineering Cairn, the Reconciliation Pole, Martha Piper Plaza, the Rose Garden, Nitobe Garden and the
-  entrance sign. All built in code in `scripts/landmarks.gd`, placed from OpenStreetMap.
+  of Anthropology, the Chan Centre, War Memorial Gym, Thunderbird Arena, the Engineering Cairn, the
+  Reconciliation Pole, Martha Piper Plaza, Nitobe Garden and the entrance sign. All built in code in
+  `scripts/landmarks.gd`, placed from OpenStreetMap.
+- **Modelled from photos** (`scripts/campus.gd`): Chaucer Hall, the Marine Drive residences (three towers,
+  the low blocks and the Commonsblock), ICICS with the X-Wing, Dempster next door, Rec North, the outdoor
+  basketball court at Thunderbird and Health Sciences Mall, and the Rose Garden. `Kit` collects each one into
+  a mesh with a surface per material, a separate mesh for railings and mullions that's only drawn nearby, and
+  one plain shape for its shadow. Windows are holes with glass set back in them; never lay a pane on a wall, it
+  flickers. Coordinates are metres on the campus grid from the middle of the building's outline. A new one
+  needs an entry in `LANDMARKS` in `build_west.py` with `"replace": True` (that hides the plain building and
+  its collision), a `_key()` in `landmarks.gd`, and `stop()` calls so cars can't drive through it.
+- **Arriving**: map travel picks its own viewpoint; `ARRIVE` in `build_west.py` sets it by hand (Chaucer Hall
+  and the court, which are best seen from the front).
 - **What isn't real**: it's flat. The real campus is on a plateau about 90 m up, and 4th climbs to it.
 - **Speed**: things are drawn less far out here than downtown (`_see_to()` in `vancouver.gd`), because the
   campus is dense with small buildings.
 - **City map**: three pages (Downtown, UBC, Kits to Point Grey). Tab or the shoulder buttons turn them.
 - **Tests**: `--only=ubc` drives the four roads over the join both ways at speed, then all the way from
-  Senakw to the Clock Tower (8.9 km), and checks for traffic and people on campus.
+  Senakw to the Clock Tower (8.9 km), and checks for traffic and people on campus. `--only=ubc_buildings`
+  checks the ones in `campus.gd` are solid, and open where you can go in (through Rec North, onto the court).
 
 ## Checkpoint races (Milestone 5)
 

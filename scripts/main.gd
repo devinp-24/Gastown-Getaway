@@ -762,6 +762,7 @@ func _autotest() -> void:
 	city_map.toggle()
 	_check(not get_tree().paused, "closing the map did not unpause")
 	await _travel_test()
+	await _ubc_building_test()
 	await _ubc_test()
 
 	await _race_test()
@@ -2053,6 +2054,49 @@ func _tour_test() -> void:
 			front_end._hold_bar(false)
 	SaveData.reset()
 	SaveData.path = "user://progress.cfg"
+
+
+## The campus buildings in scripts/campus.gd: solid where they should be, and open where you
+## can go in (between the two halves of Rec North, and onto the basketball court).
+func _ubc_building_test() -> void:
+	var tall := {"chaucer_hall": 12.0, "ubc_cs": 15.0, "dempster": 11.0, "rec_north": 16.0, "marine_drive": 50.0, "marine_1": 0.0,
+			"marine_5": 0.0, "marine_low": 14.0, "marine_commons": 4.0}
+	# Places by campus coordinates from the middle of the outline: from, to, and is it open.
+	var ways := {"rec_north": [[Vector2(-21, -30), Vector2(-21, 27), true], [Vector2(-40, -40), Vector2(-40, 40), false], [Vector2(20, -40), Vector2(20, 40), false]],
+			"tbird_court": [[Vector2(6, 30), Vector2(6, -12), true], [Vector2(-3, 30), Vector2(-3, 0), false], [Vector2(20, 0), Vector2(0, 0), false]],
+			"chaucer_hall": [[Vector2(-40, -27.5), Vector2(-20, -27.5), false], [Vector2(-40, 10), Vector2(-5, 10), true]],
+			"rose_garden": [[Vector2(-30, 0), Vector2(-4, 0), true], [Vector2(-8, -8), Vector2(8, 8), false]],
+			"ubc_cs": [[Vector2(-60, -9.4), Vector2(-30, -9.4), false], [Vector2(-60, 10), Vector2(-30, 10), false]]}
+	var found := {}
+	var space := get_world_3d().direct_space_state
+	for lm in city._data["landmarks"]:
+		var key: String = lm["key"]
+		if not (tall.has(key) or ways.has(key)):
+			continue
+		found[key] = true
+		var at := Node3D.new()
+		Campus.frame(at, lm)
+		var there := Transform3D(Basis(Vector3.UP, at.rotation.y), at.position)
+		at.free()
+		if tall.get(key, 0.0) > 0.0:
+			var top := 0.0
+			for x in range(-30, 31, 3):
+				for z in range(-30, 31, 3):
+					var from: Vector3 = there * Vector3(x, 80.0, z)
+					var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * 79.0, 1))
+					if not hit.is_empty():
+						top = maxf(top, hit["position"].y)
+			_check(top >= tall[key], "%s: only %.1f m of it is solid" % [key, top])
+		for w: Array in ways.get(key, []):
+			for y: float in [0.6, 1.1]:
+				var a: Vector3 = there * Vector3(w[0].x, y, w[0].y)
+				var b: Vector3 = there * Vector3(w[1].x, y, w[1].y)
+				var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, 1))
+				var clear := hit.is_empty()
+				_check(clear == w[2] or (y > 1.0 and not w[2]), "%s: %s to %s should be %s%s" % [key, w[0], w[1], "open" if w[2] else "solid",
+						"" if clear else ", hit something at %s" % (there.affine_inverse() * (hit["position"] as Vector3))])
+	_check(found.size() == 11, "%d of the 11 campus places are on the map" % found.size())
+	_log("campus buildings checked")
 
 
 ## Out to UBC: over the join between the two map pieces at speed on every road that crosses it,
