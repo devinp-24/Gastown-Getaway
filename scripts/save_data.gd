@@ -77,6 +77,7 @@ static func unlock(count: int, mode := "blitz") -> void:
 static func reset() -> void:
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	Ghosts.forget_mine()
 
 
 ## A saved setting, or `default` if it was never set.

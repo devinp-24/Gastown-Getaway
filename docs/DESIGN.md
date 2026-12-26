@@ -132,11 +132,11 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
    music" below.
 9. **Interactive menus** ✅ A rooftop car meet you drive around. See "The menus" below.
 
+10. **Ghost racing and medals** ✅ Race your own best run or a friend's; bronze, silver and gold times;
+    instant restart. See "Ghosts and medals" below.
+
 Agreed after that, in this order (not started):
 
-10. **Ghost racing and medals.** Race a see-through replay of your own best run, with the time gap at
-    each checkpoint. Bronze, silver and gold times for every race, and an instant restart. Ghosts are
-    files, so friends can swap them.
 11. **Hidden collectibles and secret cars.** Small finds all over the city unlock paint jobs and wheels
     a few at a time. Two or three secret cars can't be won by racing, only found: parked under a cover
     somewhere, with a clue instead of a map marker. They should be odd and special, not the
@@ -173,6 +173,29 @@ named landmarks for the downtown area out of an OpenStreetMap extract.
   railings over water and piers that avoid the roads below.
 - **Landmarks**: special buildings are matched by OSM name. Some are re-skinned, and some
   are hidden and rebuilt as hand-made models in `scripts/landmarks.gd`.
+
+## Ghosts and medals (Milestone 10)
+
+- **Recording** (`ghost_race.gd`): every race, the car's place, tilt, lean and steering are noted 15 times a
+  second, counted in physics ticks so playback is exact at any frame rate. The race modes tell it when a race
+  is lined up, starts and stops; checkpoints come from their signals.
+- **What's kept** (`ghosts.gd`): your quickest run of each race, whatever place you finished. A circuit's
+  ghost is a lap, and there are two: the lap from the grid and the best flying lap, so each lap is against one
+  that started the same way. Beat your flying lap and you're racing the new one straight away.
+- **The gap** at each checkpoint is beside the clock: green ahead, red behind.
+- **The car** (`ghost_car.gd`) has no collision, casts no shadow, and fades out when it's on top of you.
+  It's baked into five meshes (about 25 draw calls) and drawn in two passes, depth first, so you never see its
+  insides.
+- **Sharing**: Records, Ghosts. All your ghosts go in one `.ghosts` file; a friend's file is added with the
+  button or by dropping it on the window. Files are read as plain values and checked thoroughly before
+  use. A ghost made on different checkpoints (`course`) is ignored.
+- **Medals** (`medals.gd`, `races/medals.json`) are worked out from your best times, so nothing extra is
+  saved. The times come from the AI driving each race alone (`tools/make_medals.py`): on circuits gold is just
+  off a Legendary Fiamma's lap, silver a Legendary Cypress, bronze a Professional Cascade; in traffic gold is
+  about the quickest car on a Legendary grid. If they feel wrong, change the factors at the end of that file.
+- **Restart**: hold Backspace or LB for half a second during a race, tap it afterwards. The countdown is shorter.
+- No fast travel during a race any more, or any record could be faked.
+- **Tests**: `--only=ghost,medal`. `--only=ghost_photo` takes pictures in a window.
 
 ## UBC and the way there
 
@@ -478,6 +501,10 @@ after, about 640 draw calls and 0.8 million. Rules that got it there:
   draw calls.
 - Before/after screenshots must match: every change in this pass was compared at Canada
   Place, Science World, BC Place, Gastown (day and night), Stanley Park and West Georgia.
+
+Running the game many times faster than real time (`--fixed-fps` with `--headless`) can very rarely crash in
+Godot's own audio mixer (`AudioServer::_mix_step`): it counts on two frames taking longer than one mix.
+It can't happen at normal speed. Run the test again.
 
 ## Rendering rules learned the hard way
 

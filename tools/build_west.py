@@ -50,7 +50,7 @@ LANDMARKS = {
     "Ladner Clock Tower": {"key": "clock_tower", "replace": True},
     "AMS Nest (Student Union Building)": {"key": "ubc_nest", "replace": False, "material": "curtain_teal"},
     "Walter C. Koerner Library": {"key": "koerner_library", "replace": False, "material": "curtain_green"},
-    "Irving K. Barber Learning Centre": {"key": "barber_centre", "replace": False, "material": "office_deco"},
+    "Irving K. Barber Learning Centre": {"key": "barber_centre", "replace": False, "material": "curtain_blue"},
     "Museum of Anthropology": {"key": "moa", "replace": True},
     "Chan Centre for the Performing Arts": {"key": "chan_centre", "replace": True},
     "Institute For Computing, Information And Cognitive Systems / Computer Science":

@@ -33,14 +33,17 @@ func _ready() -> void:
 	var card := MarginContainer.new()
 	for side in ["left", "right"]:
 		card.add_theme_constant_override("margin_" + side, 70)
-	card.add_theme_constant_override("margin_top", 26)
-	card.add_theme_constant_override("margin_bottom", 54)
+	card.add_theme_constant_override("margin_top", 18)
+	card.add_theme_constant_override("margin_bottom", 34)
 	centre.add_child(card)
 	var bg := SkewPanel.new()
 	bg.colour = UiKit.NIGHT.lightened(0.08)
 	card.add_child(bg)
 	var inner := MarginContainer.new()
 	inner.add_theme_constant_override("margin_top", 30)
+	for side in ["left", "right"]:
+		inner.add_theme_constant_override("margin_" + side, 36)
+	inner.add_theme_constant_override("margin_bottom", 26)
 	card.add_child(inner)
 	_panel = VBoxContainer.new()
 	_panel.add_theme_constant_override("separation", 12)
@@ -97,6 +100,8 @@ func open_results(info: Dictionary) -> void:
 			_note("NEW RECORD!", 24, Color(1.0, 0.85, 0.2))
 		else:
 			_note("Best  %s" % clock(info["best"]))
+		_medals(info)
+		_against(info)
 		if info.get("unlocked_next", false):
 			_note("New race unlocked: %s" % races[int(r["index"]) + 1]["name"], 18, Color(0.5, 1.0, 0.6))
 	else:
@@ -107,9 +112,7 @@ func open_results(info: Dictionary) -> void:
 	var next := int(r["index"]) + 1
 	if info["success"] and next < races.size():
 		_button("Next race: %s" % races[next]["name"], func(): race_chosen.emit(next))
-	_button("Retry", func(): restart_pressed.emit())
-	_button("Free roam", func(): leave_race_pressed.emit())
-	_button("Main menu", func(): main_menu_pressed.emit())
+	_ways_on()
 	_show()
 
 
@@ -153,12 +156,14 @@ func _versus_results(info: Dictionary) -> void:
 	_panel.add_child(grid)
 	var lap := float(info.get("lap", 0.0))
 	var what := "lap" if lap > 0.0 else "time"
-	if lap > 0.0:
-		_note("Your best lap  %s" % clock(lap), 20)
 	if info["record"]:
-		_note("NEW BEST %s!" % what.to_upper(), 20, Color(1.0, 0.85, 0.2))
+		_note("NEW BEST %s!   %s" % [what.to_upper(), clock(info["best"])], 20, Color(1.0, 0.85, 0.2))
+	elif lap > 0.0:
+		_note("Your best lap  %s   ·   record  %s" % [clock(lap), clock(info["best"])], 18)
 	elif info["best"] > 0.0:
 		_note("Best %s  %s" % [what, clock(info["best"])], 16)
+	_medals(info)
+	_against(info)
 	var next := int(r["index"]) + 1
 	if info.get("unlocked_next", false):
 		_note("New race unlocked: %s" % info["races"][next]["name"], 18, Color(0.5, 1.0, 0.6))
@@ -168,14 +173,50 @@ func _versus_results(info: Dictionary) -> void:
 		_note("Finish in the top three to open the next race.", 16)
 	if info["success"] and next < info["races"].size():
 		_button("Next race: %s" % info["races"][next]["name"], func(): race_chosen.emit(next))
-	_button("Retry", func(): restart_pressed.emit())
-	_button("Free roam", func(): leave_race_pressed.emit())
-	_button("Main menu", func(): main_menu_pressed.emit())
-	for c in _panel.get_children():
-		if c is Button:
-			(c as Button).custom_minimum_size.y = 40
+	_ways_on()
+	for c in _panel.find_children("*", "Button", true, false):
+		if not c.is_queued_for_deletion():
+			(c as Button).custom_minimum_size.y = 36
 			(c as Button).add_theme_font_size_override("font_size", 21)
 	_show()
+
+
+## The medal this run was worth, and what the next one takes.
+func _medals(info: Dictionary) -> void:
+	var t := float(info.get("medal_time", 0.0))
+	var id := String(info["race"]["id"])
+	var times := Medals.times(id)
+	if t <= 0.0 or float(times[2]) <= 0.0:
+		return
+	var got := Medals.worth(id, t)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 12)
+	if got != Medals.NONE:
+		row.add_child(MedalIcon.new(got, 40.0))
+		row.add_child(UiKit.label(("New %s medal!" % Medals.NAMES[got].to_lower()) if got > int(info.get("medal_was", 0)) else "%s medal" % Medals.NAMES[got],
+				28, Medals.COLOURS[got], UiKit.BOLD))
+	if got != Medals.GOLD:
+		row.add_child(MedalIcon.new(got + 1, 26.0, true))
+		row.add_child(UiKit.label("%s:  %s" % [Medals.NAMES[got + 1], Medals.clock(times[got])], 22, UiKit.DIM, UiKit.SEMI))
+	_panel.add_child(row)
+
+
+## How you did against the ghost.
+func _against(info: Dictionary) -> void:
+	var g: Dictionary = info.get("ghost", {})
+	if g.is_empty() or float(info.get("medal_time", 0.0)) <= 0.0:
+		return
+	var gap := snappedf(float(g["gap"]), 0.1)
+	var mine: bool = g["who"] == "your best"
+	if mine and gap < 0.0:
+		return  # it's a new record, which has been said
+	var whose := "your ghost" if mine else "%s's ghost" % g["who"]
+	if gap == 0.0:
+		_note("Dead level with %s!" % whose, 18)
+	else:
+		_note(("You beat %s by %.1f s!" if gap < 0.0 else "%.1f s behind %s") % ([whose, -gap] if gap < 0.0 else [gap, whose]), 18,
+				Color(0.5, 1.0, 0.6) if gap < 0.0 else Color(1, 1, 1))
 
 
 ## 83.4 -> "1:23.4"
@@ -187,8 +228,8 @@ static func clock(seconds: float) -> String:
 func _show() -> void:
 	_root.visible = true
 	# Focus the first button so keyboard and gamepad work straight away.
-	for c in _panel.get_children():
-		if c is Button and not (c as Button).disabled:
+	for c in _panel.find_children("*", "Button", true, false):
+		if not (c as Button).disabled and not c.is_queued_for_deletion() and not c.get_parent().is_queued_for_deletion():
 			(c as Button).grab_focus.call_deferred()
 			break
 
@@ -197,7 +238,7 @@ func _clear(title: String) -> void:
 	_panel.add_theme_constant_override("separation", 12)
 	for c in _panel.get_children():
 		c.queue_free()
-	_title = UiKit.title(title.capitalize() if title.length() > 3 else title, 64)
+	_title = UiKit.title(title.capitalize() if title == title.to_upper() and title.length() > 3 else title, 64)
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_panel.add_child(_title)
 
@@ -207,6 +248,19 @@ func _note(text: String, size := 18, colour := Color(1, 1, 1)) -> void:
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_panel.add_child(l)
+
+
+## What else you can do after a race, side by side.
+func _ways_on() -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	for b in [["Try again", restart_pressed], ["Free roam", leave_race_pressed], ["Main menu", main_menu_pressed]]:
+		var sig: Signal = b[1]
+		var button := _button(b[0], func(): sig.emit())
+		_panel.remove_child(button)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(button)
+	_panel.add_child(row)
 
 
 func _button(text: String, action: Callable) -> Button:

@@ -1,0 +1,112 @@
+{
+ "georgia_flyer": [
+  83,
+  67,
+  59
+ ],
+ "gastown_ring": [
+  66,
+  55,
+  49
+ ],
+ "stadium_circuit": [
+  80,
+  67,
+  60
+ ],
+ "english_bay": [
+  83,
+  67,
+  59
+ ],
+ "neon_loop": [
+  57,
+  47,
+  41
+ ],
+ "park_raceway": [
+  143,
+  119,
+  109
+ ],
+ "twin_bridges": [
+  110,
+  90,
+  80
+ ],
+ "false_creek_ring": [
+  163,
+  135,
+  120
+ ],
+ "harbour_dash": [
+  128,
+  105,
+  92
+ ],
+ "robson_rumble": [
+  157,
+  130,
+  113
+ ],
+ "chinatown_charge": [
+  166,
+  137,
+  119
+ ],
+ "west_end_weave": [
+  267,
+  221,
+  192
+ ],
+ "midnight_strip": [
+  356,
+  294,
+  256
+ ],
+ "park_stampede": [
+  445,
+  367,
+  320
+ ],
+ "bridge_brawl": [
+  329,
+  272,
+  237
+ ],
+ "grand_tour": [
+  672,
+  554,
+  483
+ ],
+ "gastown_getaway": [
+  148,
+  113,
+  92
+ ],
+ "senakw_commute": [
+  156,
+  119,
+  97
+ ],
+ "strip_night": [
+  227,
+  173,
+  141
+ ],
+ "seawall_sprint": [
+  510,
+  389,
+  316
+ ],
+ "bridge_run": [
+  464,
+  354,
+  287
+ ],
+ "false_creek_loop": [
+  523,
+  398,
+  324
+ ]
+}

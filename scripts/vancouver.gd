@@ -606,7 +606,7 @@ func map_points() -> Array:
 		"inukshuk": "Inukshuk", "rainbow_crosswalk": "Davie Village", "strip_banner": "Granville Strip",
 		"senakw_tower": "Senakw", "burrard_tower": "Burrard Bridge",
 		"clock_tower": "Clock Tower", "ubc_nest": "The Nest", "koerner_library": "Koerner Library",
-		"barber_centre": "Barber Learning Centre", "moa": "Museum of Anthropology", "chan_centre": "Chan Centre",
+		"barber_centre": "IKB", "moa": "Museum of Anthropology", "chan_centre": "Chan Centre",
 		"ubc_cs": "Computer Science", "memorial_gym": "War Memorial Gym", "thunderbird_arena": "Thunderbird Arena",
 		"engineering_cairn": "Engineering Cairn", "reconciliation_pole": "Reconciliation Pole",
 		"piper_fountain": "Martha Piper Plaza", "rose_garden": "Rose Garden", "nitobe_garden": "Nitobe Garden",

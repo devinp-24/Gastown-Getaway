@@ -40,6 +40,8 @@ const CARS: Array[CarStats] = [
 	preload("res://cars/velox.tres"),
 ]
 const MPH := 2.23694
+## Seconds to hold the button that restarts a race.
+const RESTART_HOLD := 0.45
 
 var _warm := false
 var car_index := 0
@@ -60,6 +62,8 @@ var police: Police
 var music: Music
 var weather: Weather
 var props: StreetProps
+var ghosts: GhostRace
+var _restart_held := 0.0
 
 @onready var city: Node3D = $City
 @onready var car: Node3D = $Car
@@ -108,7 +112,11 @@ func _ready() -> void:
 	city_map.city = city
 	city_map.car = car
 	add_child(city_map)
-	city_map.travel.connect(_travel_to)
+	city_map.travel.connect(func(pos: Vector3, view: Dictionary):
+		if race_mode().in_race():
+			hud.toast("NO SHORTCUTS IN A RACE", 1.6)
+		else:
+			_travel_to(pos, view))
 
 	traffic = Traffic.new()
 	traffic.name = "Traffic"
@@ -174,7 +182,6 @@ func _ready() -> void:
 	blitz.time_of_day = time_of_day
 	blitz.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(blitz)
-	blitz.finished.connect(_on_race_finished)
 	versus = Versus.new()
 	versus.name = "Versus"
 	circuit = Circuit.new()
@@ -189,10 +196,18 @@ func _ready() -> void:
 		v.roster = CARS
 		v.process_mode = Node.PROCESS_MODE_PAUSABLE
 		add_child(v)
-		v.finished.connect(_on_race_finished)
+	ghosts = GhostRace.new()
+	ghosts.name = "Ghosts"
+	ghosts.car = car
+	ghosts.hud = hud
+	ghosts.roster = Array(CARS)
+	ghosts.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(ghosts)
 	for m: Blitz in [blitz, versus, circuit]:
 		m.police = police
 		m.props = props
+		ghosts.watch(m)  # before the results are worked out
+		m.finished.connect(_on_race_finished)
 		m.finished.connect(func(_r, _ok, _t): police.stand_down())
 	police.rivals = func() -> Array: return versus.racers
 	cam.cull_mask &= ~Barriers.MAP_LAYER
@@ -201,7 +216,7 @@ func _ready() -> void:
 	add_child(menu)
 	menu.resume_pressed.connect(_resume)
 	menu.race_chosen.connect(_start_race)
-	menu.restart_pressed.connect(func(): _resume(); race_mode().restart())
+	menu.restart_pressed.connect(_restart_race)
 	menu.leave_race_pressed.connect(func(): _resume(); race_mode().stop())
 	menu.main_menu_pressed.connect(open_front_end.bind("main"))
 	menu.quit_pressed.connect(func(): get_tree().quit())
@@ -232,7 +247,7 @@ func _ready() -> void:
 	roof.sfx = sfx
 	roof.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(roof)
-	_indoors = [traffic, people, lights, police, props, blitz, versus, circuit]
+	_indoors = [traffic, people, lights, police, props, blitz, versus, circuit, ghosts]
 	roof.bay_entered.connect(front_end.show_screen)
 	roof.beside.connect(front_end.show_beside)
 	roof.ramp_taken.connect(front_end.show_screen.bind("leaving"))
@@ -297,6 +312,27 @@ func _unhandled_input(event: InputEvent) -> void:
 				hud.toast("%s IS LOCKED" % CARS[pick].display_name.to_upper(), 1.6)
 
 
+## Restart, from anywhere in a race: hold it for a moment (so you can't lose a good run to
+## a slip of the finger). Once the race is over, a tap will do.
+func _process(delta: float) -> void:
+	if not Input.is_action_pressed("restart_race") or not race_mode().in_race() or front_end.is_open() or city_map.is_open():
+		_restart_held = 0.0
+		return
+	if _restart_held < 0.0:
+		return  # done: let go first
+	if _restart_held == 0.0 and not race_mode().at_finish():
+		hud.toast("HOLD TO RESTART", RESTART_HOLD + 0.2)
+	_restart_held += delta
+	if _restart_held >= RESTART_HOLD or race_mode().at_finish():
+		_restart_held = -1.0
+		_restart_race()
+
+
+func _restart_race() -> void:
+	_resume()
+	race_mode().restart()
+
+
 func _car_named(who: String) -> int:
 	for i in CARS.size():
 		if CARS[i].display_name == who:
@@ -327,7 +363,7 @@ func _on_race_finished(race: Dictionary, success: bool, seconds: float) -> void:
 	var mode := race_mode()
 	var info := {"race": race, "success": success, "seconds": seconds, "record": false,
 			"best": SaveData.best_time(race["id"]), "unlocked_next": false, "races": mode.races,
-			"wrecked": mode.wrecked_out}
+			"wrecked": mode.wrecked_out, "ghost": ghosts.result.duplicate(), "medal_was": Medals.won(race["id"])}
 	if mode is Versus and mode.wrecked_out:
 		info["place"] = 0
 	elif mode is Versus:
@@ -337,9 +373,11 @@ func _on_race_finished(race: Dictionary, success: bool, seconds: float) -> void:
 		# Circuits keep your best lap, however many laps you race and wherever you finish.
 		info["lap"] = circuit.best_lap
 		info["record"] = SaveData.record_time(race["id"], circuit.best_lap)
-	elif success:
+	elif success or (mode is Versus and not mode.wrecked_out):
+		# Your time counts wherever you finish; only the top three opens the next race.
 		info["record"] = SaveData.record_time(race["id"], seconds)
 	info["best"] = SaveData.best_time(race["id"])
+	info["medal_time"] = info["lap"] if mode == circuit else (seconds if success or mode is Versus and not mode.wrecked_out else 0.0)
 	if success:
 		info["new_cars"] = Garage.record(race["id"], info.get("place", 0), Array(CARS))
 		var before := SaveData.unlocked(mode.mode_id())
@@ -550,6 +588,7 @@ func _on_go(setup: Dictionary) -> void:
 	police.set_density(float(setup.get("police", 0.0)))
 	props.reset()
 	get_tree().paused = false
+	ghosts.choice = String(setup.get("ghost", "mine"))
 	if setup["mode"] == "blitz":
 		var r: Dictionary = blitz.races[int(setup["race"])]
 		SaveData.set_setting("last_race_name", r["name"])
@@ -747,6 +786,8 @@ func _autotest() -> void:
 	await _slope_test()
 	await _bridge_edge_test()
 	await _circuit_test()
+	await _ghost_test()
+	await _medal_test()
 	await _selector_test()
 	await _menu_test()
 	await _rooftop_test()
@@ -1885,6 +1926,26 @@ func _tour_test() -> void:
 	SaveData.unlock(3)
 	SaveData.unlock(3, "checkpoint")
 	SaveData.unlock(3, "circuit")
+	if "--records" in OS.get_cmdline_user_args():
+		# Some results to look at, and a friend.
+		for mode: Blitz in [blitz, versus, circuit]:
+			for i in 3:
+				var r: Dictionary = mode.races[i]
+				var t: float = float(Medals.times(r["id"])[[2, 1, 0][i]]) - 0.7
+				SaveData.record_time(r["id"], t)
+				if mode is Versus:
+					SaveData.record_place(r["id"], i + 1)
+				var splits := PackedFloat32Array()
+				for k in r["checkpoints"].size():
+					splits.append(t * (k + 1.0) / r["checkpoints"].size())
+				var path := PackedFloat32Array()
+				path.resize(Ghosts.FIELDS * 40)
+				Ghosts.keep(r, {"lap" if mode == circuit else "run": {"race": r["id"], "course": Ghosts.course(r), "slot": "run", "time": t,
+						"splits": splits, "car": "Cascade", "paint": Color(0, 0, 0, 0), "path": path}})
+		SaveData.set_setting("player_name", "Priya")
+		Ghosts.share("user://tour_friend.ghosts", blitz.races + versus.races + circuit.races)
+		Ghosts.add_friend("user://tour_friend.ghosts")
+		SaveData.set_setting("player_name", "Dev")
 	var out := "/tmp/shots"
 	var shots := "title,open,main,beside,locked,races,checkpoint,circuit,cruise,garage,records,options,controls,leaving,bar"
 	for a in OS.get_cmdline_user_args():
@@ -1908,6 +1969,23 @@ func _tour_test() -> void:
 			_on_title_done()
 			await get_tree().create_timer(1.5).timeout
 			get_viewport().disable_3d = true
+			continue
+		if which.begins_with("results"):  # results: a full Circuit grid. results2: Blitz
+			var circ := which == "results"
+			var r: Dictionary = (circuit.races[2] if circ else blitz.races[1]).duplicate()
+			r["index"] = 2 if circ else 1
+			var t: float = Medals.times(r["id"])[1] - 2.3
+			var info := {"race": r, "success": true, "seconds": t * (3.0 if circ else 1.0), "record": true, "best": t, "unlocked_next": true, "races": circuit.races if circ else blitz.races,
+					"wrecked": false, "medal_time": t, "medal_was": 1, "ghost": {"who": "Priya", "gap": -0.8}, "place": 2, "lap": t}
+			if circ:
+				info["standings"] = range(8).map(func(i: int) -> Dictionary: return {"name": "You" if i == 1 else Versus.NAMES[i], "car": CARS[i].display_name,
+						"you": i == 1, "time": 180.0 + i * 2.3, "place": i + 1 if i < 6 else 0, "out": i == 7})
+			menu.open_results(info)
+			for i in 6:
+				await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png("%s/tour_%s.png" % [out, which])
+			menu.close()
 			continue
 		if which.begins_with("orbit"):  # orbit135: the garage, from that many degrees round
 			if roof.bay != "garage":
@@ -1937,6 +2015,12 @@ func _tour_test() -> void:
 			await get_tree().create_timer(0.6).timeout
 			front_end.mode = which
 			front_end._races()
+		elif which == "ghosts":
+			if front_end.screen != "records":
+				roof.jump("records")
+				await get_tree().create_timer(0.6).timeout
+			front_end._record_tab = "ghosts"
+			front_end._records()
 		elif which == "bus":  # the longest car, in the garage
 			roof.jump("garage")
 			await get_tree().create_timer(0.6).timeout
@@ -4102,6 +4186,378 @@ func _listen_test() -> void:
 	get_viewport().disable_3d = false
 	floor_.queue_free()
 	car.respawn()
+
+
+## Drives Blitz race 0 by hopping from gate to gate, `pause` seconds apart.
+func _hop_round(pause: float) -> void:
+	var cps: Array = blitz.race["checkpoints"]
+	for i in cps.size():
+		var d := Vector2(cps[i]["dir"][0], cps[i]["dir"][1])
+		car._teleport(blitz._gates[i].position + Vector3.UP * 0.2 - Vector3(d.x, 0, d.y) * 20.0, atan2(-d.x, -d.y))
+		await get_tree().create_timer(pause).timeout
+		car._teleport(blitz._gates[i].position + Vector3.UP * 0.2, atan2(-d.x, -d.y))
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+
+
+## Ghosts: your best run is saved, plays back where you drove it, can't be touched, and tells
+## you the gap; laps have their own; files go to a friend and back, and rubbish is refused.
+## Restarting: only if you hold the button.
+func _ghost_test() -> void:
+	SaveData.path = "user://autotest_ghosts.cfg"
+	SaveData.reset()
+	for f in Ghosts.friends():
+		Ghosts.forget_friend(f)
+	select_car(0)
+	ghosts.choice = "mine"
+	var r: Dictionary = blitz.races[0]
+	blitz.start(0)
+	_check(ghosts._shown == null, "a ghost before there was a first run")
+	await get_tree().create_timer(4.0).timeout
+	await _hop_round(1.0)
+	await get_tree().physics_frame
+	var first: Dictionary = Ghosts.mine(r).get("run", {})
+	_check(not first.is_empty() and FileAccess.file_exists(Ghosts.folder() + "/mine/gastown_getaway.ghosts"), "the first run was not saved as a ghost")
+	if first.is_empty():
+		return
+	_check(is_equal_approx(first["time"], SaveData.best_time(r["id"])), "the ghost's time is not the best time")
+	var n: int = first["path"].size() / Ghosts.FIELDS
+	_check(absf(n - float(first["time"]) * Ghosts.RATE) < 3.0, "%d samples for %.1f s" % [n, first["time"]])
+	_check(first["splits"].size() == r["checkpoints"].size() and is_equal_approx(first["splits"][-1], first["time"]), "the ghost's checkpoint times are wrong")
+	# Read back from the disk, it's the same.
+	Ghosts._mine.clear()
+	_check(Ghosts.mine(r).get("run", {}) == first, "the ghost came back from its file changed")
+
+	# Against it: too soon after the start to tell them apart, then it goes where you went.
+	await get_tree().create_timer(0.5).timeout
+	Input.action_press("restart_race")  # finished: a tap is enough
+	await get_tree().process_frame
+	await get_tree().process_frame
+	Input.action_release("restart_race")
+	_check(blitz.in_race() and not blitz.at_finish(), "a tap after the finish did not restart")
+	_check(ghosts._shown != null, "no ghost to race")
+	if ghosts._shown == null:
+		return
+	_check(ghosts._shown.fade < 0.05, "the ghost is showing during the countdown")
+	await get_tree().create_timer(2.4).timeout
+	_check(blitz.running, "a restart should be off again within two and a half seconds")
+	for n2 in ghosts._shown.find_children("*", "CollisionObject3D", true, false):
+		_check((n2 as CollisionObject3D).collision_layer == 0 and (n2 as CollisionObject3D).collision_mask == 0, "the ghost can be hit (%s)" % n2.name)
+	var worst := 0.0
+	var seen := 0.0
+	while ghosts._tick < 200:
+		await get_tree().physics_frame
+		if ghosts._tick % GhostRace.EVERY == 0:
+			var i := ghosts._tick / GhostRace.EVERY * Ghosts.FIELDS
+			worst = maxf(worst, ghosts._shown.car.model.global_position.distance_to(Vector3(first["path"][i], first["path"][i + 1], first["path"][i + 2])))
+		seen = maxf(seen, ghosts._shown.fade)
+	_check(worst < 0.05, "the ghost strayed %.2f m from where it was driven" % worst)
+	_check(seen > 0.9, "the ghost never showed (%.2f)" % seen)
+	_check(hud._ghost_dot.visible or ghosts._shown.car.model.global_position.distance_to(car.model.global_position) > 120.0, "the ghost is not on the minimap")
+	await _hop_round(1.4)
+	_check(hud._gap_box.visible and hud._gap.text.begins_with("+"), "behind the ghost, but the gap says %s" % hud._gap.text)
+	_check(Ghosts.mine(r)["run"]["time"] == first["time"], "a slower run replaced the ghost")
+	_check(float(ghosts.result.get("gap", -1.0)) > 0.0, "the results would not say you were slower")
+	# Quicker.
+	var began := Time.get_ticks_usec()
+	blitz.restart()
+	print("  a restart takes %.1f ms" % ((Time.get_ticks_usec() - began) / 1000.0))
+	await get_tree().create_timer(2.4).timeout
+	await _hop_round(0.3)
+	_check(hud._gap.text.begins_with("−"), "ahead of the ghost, but the gap says %s" % hud._gap.text)
+	var quick: float = Ghosts.mine(r)["run"]["time"]
+	_check(quick < float(first["time"]) and is_equal_approx(quick, SaveData.best_time(r["id"])), "a quicker run did not replace the ghost")
+	await get_tree().create_timer(2.6).timeout
+	_check(menu.is_open(), "no results")
+	_check(menu._panel.find_children("*", "MedalIcon", true, false).size() > 0, "no medal in the results")
+	_resume()
+
+	# Restarting halfway: a brush of the button does nothing, holding it does.
+	blitz.restart()
+	await get_tree().create_timer(3.0).timeout
+	var run := blitz._run
+	Input.action_press("restart_race")
+	await get_tree().create_timer(0.2).timeout
+	Input.action_release("restart_race")
+	await get_tree().create_timer(0.5).timeout
+	_check(blitz._run == run, "a tap in the middle of a race restarted it")
+	Input.action_press("restart_race")
+	await get_tree().create_timer(RESTART_HOLD + 0.2).timeout
+	_check(blitz._run != run and blitz.in_race() and not blitz.running, "holding the button did not restart the race")
+	run = blitz._run
+	await get_tree().create_timer(1.0).timeout
+	Input.action_release("restart_race")
+	_check(blitz._run == run, "it kept restarting while the button was held")
+	# No fast travel in a race.
+	var at: Vector3 = car.ball.global_position
+	city_map.travel.emit(Vector3(500, 0, 500), {})
+	_check(car.ball.global_position.distance_to(at) < 5.0, "the city map let you jump ahead in a race")
+	blitz.stop()
+	_check(ghosts._cars.values().all(func(g: GhostCar) -> bool: return not g.car.model.visible) and hud._ghost == null, "the ghost stayed after the race")
+
+	# To a friend and back.
+	SaveData.set_setting("player_name", "Tester")
+	var file := "user://autotest_share.ghosts"
+	_check(Ghosts.share(file, blitz.races + versus.races + circuit.races) == 1, "one ghost to share, but that's not what was saved")
+	SaveData.reset()
+	_check(Ghosts.mine(r).is_empty(), "resetting progress left your ghosts")
+	var added := Ghosts.add_friend(file)
+	_check(added.get("name", "") == "Tester" and added.get("count", 0) == 1, "a friend's ghosts were not added (%s)" % added)
+	Ghosts._friends.clear()
+	Ghosts._friends_read = false
+	_check(Ghosts.friends() == ["Tester"] and is_equal_approx(Ghosts.best(Ghosts.friend("Tester", r)), quick), "a friend's ghosts were not there next time")
+	ghosts.choice = "Tester"
+	blitz.start(0)
+	await get_tree().create_timer(4.0).timeout
+	_check(ghosts._shown != null, "a friend's ghost did not turn up")
+	var pieces := 0
+	for m: MeshInstance3D in ghosts._shown.car.model.find_children("*", "MeshInstance3D", true, false):
+		pieces += m.mesh.get_surface_count()
+	_check(pieces <= 5, "a ghost should be the body and four wheels, not %d pieces" % pieces)
+	await _hop_round(0.7)
+	_check(ghosts.result.get("who", "") == "Tester" and float(ghosts.result.get("gap", 0.0)) > 0.0, "the race against a friend was not worked out (%s)" % ghosts.result)
+	await get_tree().create_timer(2.6).timeout
+	_resume()
+	blitz.stop()
+	ghosts.choice = "off"
+	blitz.start(0)
+	_check(ghosts._shown == null, "a ghost, with ghosts off")
+	blitz.stop()
+	ghosts.choice = "mine"
+
+	# Files that aren't ghosts, or that someone has been at.
+	var good := FileAccess.get_file_as_bytes(file)
+	var bad: Array[PackedByteArray] = [PackedByteArray(), "hello".to_utf8_buffer(), good.slice(0, good.size() / 2), good.slice(0, 12)]
+	var twisted := good.duplicate()
+	for i in range(20, twisted.size(), 97):
+		twisted[i] = (twisted[i] + 101) % 256
+	bad.append(twisted)
+	var broken := first.duplicate(true)
+	broken["path"][5] = NAN
+	var odd: Array = [{"name": 5, "races": {}}, {"name": "X"}, {"name": "X", "races": {"gastown_getaway": {"run": 7}}},
+			{"name": "X", "races": {"gastown_getaway": {"run": broken}}}, {"name": "X", "races": {"another": {"run": first}}}]
+	for b in bad.size() + odd.size():
+		var f := "user://autotest_bad.ghosts"
+		if b < bad.size():
+			var w := FileAccess.open(f, FileAccess.WRITE)
+			w.store_buffer(bad[b])
+			w.close()
+		else:
+			Ghosts._write(f, odd[b - bad.size()])
+		_check(Ghosts.add_friend(f).has("error"), "bad ghost file %d was accepted" % b)
+	_check(Ghosts.friends() == ["Tester"], "a bad file changed the list of friends")
+	Ghosts.forget_friend("Tester")
+	Ghosts._friends_read = false
+	_check(Ghosts.friends().is_empty(), "a friend could not be removed")
+	_check(Ghosts.tidy_name("  a\nb\t<%s> " % "x".repeat(40)).length() <= Ghosts.NAME_LENGTH, "a name could be any length")
+
+	# A circuit: the lap from the grid and the flying one are separate ghosts.
+	circuit.opponents = 1
+	circuit.lap_choice = 3
+	circuit.start(1)
+	await get_tree().create_timer(4.0).timeout
+	circuit.racers[0].process_mode = Node.PROCESS_MODE_DISABLED
+	for i in circuit._gates.size():
+		var h := circuit._heading_at(circuit._gate_at[i])
+		await get_tree().create_timer([0.5, 0.4, 0.2][i / circuit._per_lap]).timeout
+		car._teleport(circuit._gates[i].position + Vector3.UP * 0.2, atan2(-h.x, -h.z))
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		if i == circuit._per_lap * 2:
+			_check(ghosts._shown != null and hud._gap_box.visible, "the lap just driven is not there to race on the next one")
+	var laps := Ghosts.mine(circuit.races[1])
+	_check(laps.has("first") and laps.has("lap") and not laps.has("run"), "a circuit's ghosts should be the first lap and a flying lap (%s)" % [laps.keys()])
+	_check(is_equal_approx(Ghosts.best(laps), circuit.best_lap), "the lap ghost is %.2f s, but the best lap %.2f" % [Ghosts.best(laps), circuit.best_lap])
+	await get_tree().create_timer(2.6).timeout
+	_resume()
+	circuit.stop()
+	circuit.lap_choice = 0
+	print("  ghosts: %d samples for %s, %.1f KB on disk" % [n, Menu.clock(first["time"]), good.size() / 1024.0])
+	SaveData.reset()
+	SaveData.path = "user://progress.cfg"
+	time_of_day.apply(0)
+
+
+## Tool, not a check: photographs a ghost just ahead of you (`--only=ghost_photo [--race=N]
+## [--car=N] [--time=N] [--blitz]`, in a window).
+func _ghost_photo_test() -> void:
+	SaveData.path = "user://autotest_ghosts.cfg"
+	SaveData.reset()
+	var ri := 0
+	var tod := -1
+	for a in OS.get_cmdline_user_args():
+		match a.get_slice("=", 0):
+			"--race": ri = int(a.get_slice("=", 1))
+			"--car": select_car(int(a.get_slice("=", 1)))
+			"--time": tod = int(a.get_slice("=", 1))
+	get_viewport().disable_3d = true
+	versus.time_choice = tod
+	versus.opponents = 3
+	versus.start(ri)
+	await get_tree().create_timer(4.0).timeout
+	var bot := _autopilot(0)
+	bot.top_cap = 45.0
+	bot.set_line({"points": _points_of(bot), "gates": Array(bot.gates)})
+	while versus.next_index < 2:
+		await get_tree().physics_frame
+	# Half a run is enough of a ghost for this.
+	var g := {"race": versus.race["id"], "course": Ghosts.course(versus.races[ri]), "slot": "run", "time": 60.0, "splits": ghosts._splits.duplicate(),
+			"car": car.stats.display_name, "paint": FrontEnd.PAINTS[4][1], "path": ghosts._path.duplicate()}
+	while g["splits"].size() < versus.races[ri]["checkpoints"].size():
+		g["splits"].append(60.0 + g["splits"].size())
+	Ghosts.keep(versus.races[ri], {"run": g})
+	_end_autopilot(bot)
+	versus.start(ri)
+	await get_tree().create_timer(4.0).timeout
+	bot = _autopilot(0)
+	bot.top_cap = 40.0
+	bot.set_line({"points": _points_of(bot), "gates": Array(bot.gates)})
+	for shot in 4:
+		await get_tree().create_timer([2.5, 3.0, 6.0, 8.0][shot]).timeout
+		_ghost_ahead([13.0, 20.0, 12.0, 30.0][shot])
+		get_viewport().disable_3d = false
+		for i in 6:
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("/tmp/shots/ghost_%d.png" % shot)
+		get_viewport().disable_3d = true
+	# And one just past a checkpoint, with the gap.
+	while versus.next_index < 1:
+		await get_tree().physics_frame
+	await get_tree().create_timer(0.6).timeout
+	_ghost_ahead(10.5)
+	await get_tree().physics_frame
+	var draws := [0, 0]
+	for on in 2:
+		ghosts._shown.car.model.visible = on == 1
+		get_viewport().disable_3d = false
+		for i in 6:
+			await get_tree().process_frame
+			ghosts._shown.car.model.visible = on == 1
+		await RenderingServer.frame_post_draw
+		draws[on] = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+		get_viewport().get_texture().get_image().save_png("/tmp/shots/ghost_4.png")
+	print("  draw calls %d without the ghost, %d with it" % draws)
+	_end_autopilot(bot)
+	versus.stop()
+	SaveData.reset()
+	SaveData.path = "user://progress.cfg"
+
+
+## Puts the ghost this far up the road, as makes a good picture.
+func _ghost_ahead(metres: float) -> void:
+	var path: PackedFloat32Array = ghosts._now["path"]
+	for i in path.size() / Ghosts.FIELDS:
+		var q := Vector3(path[i * Ghosts.FIELDS], path[i * Ghosts.FIELDS + 1], path[i * Ghosts.FIELDS + 2])
+		if (q - car.model.global_position).dot(car.forward()) > 0.0 and absf(q.distance_to(car.model.global_position) - metres) < 1.6:
+			ghosts._tick = i * GhostRace.EVERY
+			return
+
+
+## Every race has its three times, in order and within reach of the clock.
+func _medal_test() -> void:
+	for mode: Blitz in [blitz, versus, circuit]:
+		for r in mode.races:
+			var t := Medals.times(r["id"])
+			_check(t.size() == 3 and t[0] > t[1] and t[1] > t[2] and t[2] > 5.0, "%s: medal times %s" % [r["name"], t])
+			if mode == blitz:
+				_check(t[0] <= float(r["time_limit"]), "%s: bronze is slower than the time limit" % r["name"])
+			_check(Medals.worth(r["id"], t[2]) == Medals.GOLD and Medals.worth(r["id"], t[2] + 0.2) == Medals.SILVER
+					and Medals.worth(r["id"], t[0] + 0.2) == Medals.NONE and Medals.worth(r["id"], 0.0) == Medals.NONE, "%s: medals given out wrong" % r["name"])
+			var pace := float(r.get("lap_m", r.get("route_m", 0.0))) / float(t[2]) * MPH
+			_check(pace > 25.0 and pace < 125.0, "%s: gold needs %.0f mph on average" % [r["name"], pace])
+
+
+## Tool, not a check: how long a good driver takes over every race, alone on empty streets,
+## for tools/make_medals.py. `--only=medal_time --folder=PATH [--car=N] [--level=N]
+## [--race=ID] [--races=blitz,checkpoint,circuit]`.
+func _medal_time_test() -> void:
+	SaveData.path = "user://autotest_medals.cfg"
+	SaveData.reset()
+	var folder := "/tmp/medals"
+	var seat := 0
+	var level := 2
+	var one := ""
+	var only := PackedStringArray(["blitz", "checkpoint", "circuit"])
+	for a in OS.get_cmdline_user_args():
+		var v := a.get_slice("=", 1)
+		match a.get_slice("=", 0):
+			"--folder": folder = v
+			"--car": seat = int(v)
+			"--level": level = int(v)
+			"--race": one = v
+			"--races": only = v.split(",")
+	select_car(seat)
+	var how: Dictionary = Versus.SKILLS[level]
+	var times := {}
+	for mode: Blitz in [blitz, versus, circuit].filter(func(m: Blitz) -> bool: return m.mode_id() in only):
+		for ri in mode.races.size():
+			var id: String = mode.races[ri]["id"]
+			if one != "" and id != one:
+				continue
+			var lines: Array
+			circuit.lap_choice = 2
+			versus.opponents = 1
+			circuit.opponents = 1
+			mode.start(ri)
+			if mode is Versus:
+				lines = (mode as Versus).lines()
+				for r in (mode as Versus).racers:
+					r.queue_free()
+				hud.set_rivals([])
+				(mode as Versus).racers.clear()
+				traffic.racers = []
+			else:
+				lines = JSON.parse_string(FileAccess.get_file_as_string("%s/%s.json" % [folder, id]))
+			var best := 0.0
+			# The two best ways of doing it; only the quicker counts.
+			for li in mini(lines.size(), 2):
+				if li > 0:
+					mode.start(ri)
+					if mode is Versus:
+						for r in (mode as Versus).racers:
+							r.queue_free()
+						hud.set_rivals([])
+						(mode as Versus).racers.clear()
+						traffic.racers = []
+				var bot := Racer.new()
+				bot.versus = versus
+				bot.tidy = mode == circuit
+				add_child(bot)
+				bot.adopt(car)
+				bot.top_cap = 200.0
+				bot.slip = how["slip"]
+				bot.late = how["late"]
+				bot.set_line(lines[li])
+				if not mode is Versus:
+					var p := bot.points[0]
+					var q := bot.points[2]
+					car._teleport(car._surface_below(p + Vector3.UP * 3.0), atan2(p.x - q.x, p.z - q.z))
+				car.armour = 0.0
+				await get_tree().create_timer(3.8).timeout
+				car.armour = 0.0
+				if not mode is Versus:
+					mode.time_left = 9999.0
+				var limit := float(mode.race["route_m"]) / 8.0 + 60.0
+				while mode.running and mode.elapsed < limit:
+					await get_tree().physics_frame
+				var t := circuit.best_lap if mode == circuit else mode.elapsed
+				if mode.running:
+					print("  %s line %d: never finished (checkpoint %d at %s)" % [id, li, mode.next_index, bot.position_now()])
+				elif best == 0.0 or t < best:
+					best = t
+				_end_autopilot(bot)
+				_resume()
+			mode.stop()
+			_resume()
+			times[id] = best
+			print("  %-18s %s  (%.0f mph)" % [id, Menu.clock(best), float(mode.races[ri].get("lap_m", mode.races[ri].get("route_m", 0.0))) / maxf(best, 1.0) * MPH])
+	circuit.lap_choice = 0
+	var f := FileAccess.open("%s/times_%s_%s_%s.json" % [folder, CARS[seat].display_name, how["name"], only[0]], FileAccess.WRITE)
+	f.store_string(JSON.stringify(times, " "))
+	f.close()
+	SaveData.reset()
+	SaveData.path = "user://progress.cfg"
 
 
 ## Tool, not a check: photographs the city map's pages (`--only=map_photo`, in a window).

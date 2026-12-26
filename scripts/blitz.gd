@@ -13,6 +13,8 @@ const GATE_RADIUS := 14.0
 const TOUGH_AFTER := 3500.0
 const GATE_HALF_SPAN := 9.0
 const GATE_HEIGHT := 7.0
+## Seconds each number of the countdown lasts when you restart.
+const RESTART_BEAT := 0.55
 
 var car: Node3D
 var hud: CanvasLayer
@@ -31,9 +33,12 @@ var _gates: Array[Node3D] = []
 ## The police (scripts/police.gd), if there are any.
 var police: Police
 var props: StreetProps
+## Records you, and races you against a ghost (scripts/ghost_race.gd).
+var ghost: GhostRace
 var _over := false
 ## The race ended because your car did.
 var wrecked_out := false
+var _quick := false  # a restart: a shorter countdown
 var _run := 0  # bumps on every start/stop so stale countdowns give up
 var _mat_next: StandardMaterial3D
 var _mat_later: StandardMaterial3D
@@ -78,6 +83,8 @@ func start(i: int) -> void:
 	_over = false
 	wrecked_out = false
 	var run := _run
+	var beat := RESTART_BEAT if _quick else 1.0
+	_quick = false
 	race = races[i].duplicate(true)
 	race["index"] = i
 	race["mode"] = mode_id()
@@ -99,22 +106,26 @@ func start(i: int) -> void:
 	car.armour = long_race()
 	car.controls_enabled = false
 	hud.set_race(race)
+	if ghost:
+		ghost.line_up(self)
 	_update_gates()
 	_push_hud()
 	# 3, 2, 1, GO! (pauses with the game; gives up if the race was restarted)
-	await get_tree().create_timer(0.6, false).timeout
+	await get_tree().create_timer(0.6 * beat, false).timeout
 	for n in [3, 2, 1]:
 		if run != _run:
 			return
-		hud.toast(str(n), 0.9)
+		hud.toast(str(n), 0.9 * beat)
 		sfx.beep()
-		await get_tree().create_timer(1.0, false).timeout
+		await get_tree().create_timer(beat, false).timeout
 	if run != _run:
 		return
 	hud.toast("GO!", 1.0)
 	sfx.beep(true)
 	car.controls_enabled = true
 	running = true
+	if ghost:
+		ghost.go()
 	_go()
 
 
@@ -136,6 +147,8 @@ func stop() -> void:
 	_run += 1
 	running = false
 	race = {}
+	if ghost and ghost.mode == self:
+		ghost.clear()
 	if police:
 		police.clear()
 	for g in _gates:
@@ -153,6 +166,7 @@ func stop() -> void:
 
 func restart() -> void:
 	if in_race():
+		_quick = true
 		start(int(race["index"]))
 
 

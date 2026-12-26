@@ -9,6 +9,7 @@ Steer:  A, D / Left, Right
 Handbrake slide:  Space
 Horn (siren in the Cruiser):  H
 Reset car:  R
+Restart race:  hold Backspace
 Camera:  C
 Change car:  Tab or 1-9, 0
 City map:  M
@@ -48,6 +49,12 @@ var _place_of: Label
 var _place_box: Control
 var _rivals: Array = []
 var _rival_dots: Array[Polygon2D] = []
+var _gap_box: VBoxContainer
+var _gap: Label
+var _gap_who: Label
+var _gap_time := 0.0
+var _ghost: GhostCar
+var _ghost_dot: Polygon2D
 var _map_overlay: Control
 var _map_viewport: SubViewport
 var _map_cam: Camera3D
@@ -117,6 +124,7 @@ func hide_help() -> void:
 func set_race(race: Dictionary) -> void:
 	_in_race = not race.is_empty()
 	_race_box.visible = _in_race
+	_gap_box.visible = false
 	_race_arrow.visible = _in_race
 	_cp_marker.visible = _in_race
 	var kind := String(race.get("mode", "blitz"))
@@ -143,6 +151,23 @@ func set_rivals(list: Array) -> void:
 		_rival_dots[i].visible = i < _rivals.size()
 		if i < _rivals.size():
 			_rival_dots[i].color = (_rivals[i] as Racer).colour.lightened(0.15)
+
+
+## The ghost you're racing (null: none), for the minimap.
+func set_ghost(g: GhostCar) -> void:
+	_ghost = g
+	if g == null:
+		_ghost_dot.visible = false
+
+
+## How far ahead of a ghost you were at the checkpoint you've just passed (+ is behind).
+func show_gap(seconds: float, who: String) -> void:
+	var s := snappedf(seconds, 0.1)
+	_gap.text = "%s%.1f" % ["+" if s > 0.0 else ("−" if s < 0.0 else "±"), absf(s)]
+	_gap.add_theme_color_override("font_color", Color(1.0, 0.42, 0.36) if s > 0.0 else Color(0.45, 0.95, 0.5))
+	_gap_who.text = who.to_upper()
+	_gap_box.visible = true
+	_gap_time = 4.0
 
 
 ## The HUD in a Checkpoint race: time so far, your place, and the next checkpoint.
@@ -205,6 +230,10 @@ func _process(delta: float) -> void:
 			_help.visible = false
 	_toast_time -= delta
 	_toast.modulate.a = clampf(_toast_time, 0.0, 1.0)
+	if _gap_box.visible:
+		# Bright for a moment, then still there if you want it.
+		_gap_time -= delta
+		_gap_box.modulate.a = lerpf(0.5, 1.0, clampf(_gap_time, 0.0, 1.0))
 	_area_time -= delta
 	_area.modulate.a = clampf(_area_time, 0.0, 1.0)
 	if car == null or car.stats == null:
@@ -245,6 +274,12 @@ func _process(delta: float) -> void:
 			_rival_dots[i].visible = maxf(absf(spot.x), absf(spot.y)) < half - 4.0
 			_rival_dots[i].position = Vector2(half, half) + spot
 			_rival_dots[i].rotation = -c.heading
+	if _ghost:
+		var off: Vector3 = _ghost.car.model.global_position - p
+		var at := Vector2(off.x, off.z) / _map_cam.size * MINIMAP_SIZE
+		_ghost_dot.visible = _ghost.fade > 0.02 and maxf(absf(at.x), absf(at.y)) < MINIMAP_SIZE * 0.5 - 4.0
+		_ghost_dot.position = Vector2(MINIMAP_SIZE, MINIMAP_SIZE) * 0.5 + at
+		_ghost_dot.rotation = -_ghost.car.model.global_rotation.y
 	_map_cam.global_position = Vector3(p.x, p.y + 400.0, p.z)
 	_arrow.rotation = -car.heading
 	_map_timer -= delta
@@ -445,6 +480,17 @@ func _build_race_hud(root: Control) -> void:
 	_race_box.add_child(_race_timer)
 	_race_info = _label("", 20, HORIZONTAL_ALIGNMENT_CENTER)
 	_race_box.add_child(_race_info)
+	# Ahead of the ghost, or behind it: beside the clock.
+	_gap_box = VBoxContainer.new()
+	_gap_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_gap_box.position = Vector2(92, 60)
+	_gap_box.add_theme_constant_override("separation", -6)
+	_gap_box.visible = false
+	root.add_child(_gap_box)
+	_gap = _label("", 34, HORIZONTAL_ALIGNMENT_LEFT)
+	_gap_box.add_child(_gap)
+	_gap_who = _label("", 14, HORIZONTAL_ALIGNMENT_LEFT)
+	_gap_box.add_child(_gap_who)
 	# Your place, top right, big.
 	var pb := VBoxContainer.new()
 	pb.set_anchors_preset(Control.PRESET_TOP_RIGHT)
@@ -527,6 +573,17 @@ func _build_minimap(root: Control) -> void:
 	_arrow.color = Color(1.0, 0.2, 0.15)
 	_arrow.position = Vector2(size, size) * 0.5
 	overlay.add_child(_arrow)
+	_ghost_dot = Polygon2D.new()
+	_ghost_dot.polygon = PackedVector2Array([Vector2(0, -9), Vector2(6, 7), Vector2(0, 3), Vector2(-6, 7)])
+	_ghost_dot.color = Color(GhostCar.ICE, 0.45)
+	var outline := Line2D.new()
+	outline.points = _ghost_dot.polygon
+	outline.closed = true
+	outline.width = 1.5
+	outline.default_color = Color(0.9, 0.98, 1.0)
+	_ghost_dot.add_child(outline)
+	_ghost_dot.visible = false
+	overlay.add_child(_ghost_dot)
 	_cp_marker = Polygon2D.new()
 	_cp_marker.polygon = PackedVector2Array([Vector2(0, -7), Vector2(7, 0), Vector2(0, 7), Vector2(-7, 0)])
 	_cp_marker.color = Color(1.0, 0.85, 0.15)

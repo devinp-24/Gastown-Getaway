@@ -46,6 +46,9 @@ the content rule.
 - `sounds/` and `music/` come from `tools/make_sounds.py` and `tools/make_music.py`; never edit the
   files. No recordings of real cars or songs. A new car needs an `engine_sound` that exists in
   `sounds/engines.json`; check with `--only=sound`. See "Sound and music" in `docs/DESIGN.md`.
+- `races/medals.json` comes from `tools/make_medals.py`; redo it after changing the races, the cars or the
+  driving, then run `--only=medal`. After touching race modes or ghosts, run `--only=ghost`. See "Ghosts and
+  medals" in `docs/DESIGN.md`.
 - Which cars start locked is in `scripts/garage.gd`; check with `--only=garage`.
 - After changing damage or police numbers, run `--only=damage`, `--only=police` and a few
   `--only=chase` runs (see "Police" in `docs/DESIGN.md`), plus `--only=checkpoint --all-races`:

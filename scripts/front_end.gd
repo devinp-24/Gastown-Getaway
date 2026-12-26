@@ -74,6 +74,9 @@ var weather := 0
 var traffic := 2  # index into DENSITIES
 var peds := 2
 var police := 2
+## The ghost to race: "mine", "off" or a friend's name (scripts/ghosts.gd).
+var ghost := "mine"
+var _ghost_sel: MenuSelector
 var _time_sel: MenuSelector
 var _weather_sel: MenuSelector
 var car := 0
@@ -131,6 +134,12 @@ func _ready() -> void:
 		if is_open() and sfx:
 			sfx.ui_move())
 	_root.visible = false
+	# A friend's ghosts dropped on the window, in the menus.
+	get_window().files_dropped.connect(func(files: PackedStringArray):
+		if is_open() and screen != "title":
+			for f in files:
+				if f.get_extension() == Ghosts.EXTENSION:
+					say_added(Ghosts.add_friend(f)))
 
 
 ## The black ColorRect that quick cuts fade through.
@@ -472,6 +481,7 @@ func _conditions() -> void:
 ## The settings on the Races and Free Roam panels: depends on the mode.
 func _fill_race_side(right: VBoxContainer) -> void:
 	# The time and weather selectors move to the new page; the rest goes.
+	_ghost_sel = null
 	for sel in [_time_sel, _weather_sel]:
 		if sel.get_parent():
 			sel.get_parent().remove_child(sel)
@@ -500,7 +510,15 @@ func _fill_race_side(right: VBoxContainer) -> void:
 		var sel := MenuSelector.new(items, _race_index())
 		right.add_child(sel)
 		right.add_child(desc)
-		right.add_child(info)
+		var line := HBoxContainer.new()
+		right.add_child(line)
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(info)
+		var medals := HBoxContainer.new()
+		medals.add_theme_constant_override("separation", 6)
+		line.add_child(medals)
+		_ghost_sel = MenuSelector.new([], 0)
+		_ghost_sel.changed.connect(func(i: int): ghost = _ghost_sel.items[i]["who"])
 		var update := func(i: int) -> void:
 			match mode:
 				"checkpoint": versus_race = i
@@ -524,6 +542,8 @@ func _fill_race_side(right: VBoxContainer) -> void:
 				info.text = "%d checkpoints   ·   %.1f km   ·   limit %s   ·   best %s" % [
 					r["checkpoints"].size(), r["route_m"] / 1000.0, Menu.clock(float(r["time_limit"])),
 					Menu.clock(best) if best > 0.0 else "—"]
+			_show_medals(medals, r["id"])
+			_fill_ghosts(r)
 			_set_next_enabled(i < open)
 		sel.changed.connect(func(i: int):
 			update.call(i)
@@ -552,8 +572,9 @@ func _fill_race_side(right: VBoxContainer) -> void:
 	var levels: Array = DENSITIES.map(func(d): return {"text": d[0]})
 	# A circuit is closed to traffic, pedestrians and police, so it has laps to pick instead.
 	var rows: Array = {
-		"circuit": [["Time of Day", "Weather"], ["Laps", "Opponents", "Skill"]],
-		"checkpoint": [["Time of Day", "Weather"], ["Opponents", "Skill"], ["Traffic", "Pedestrians", "Police"]],
+		"circuit": [["Time of Day", "Weather", "Ghost"], ["Laps", "Opponents", "Skill"]],
+		"checkpoint": [["Time of Day", "Weather", "Ghost"], ["Opponents", "Skill"], ["Traffic", "Pedestrians", "Police"]],
+		"blitz": [["Time of Day", "Weather", "Ghost"], ["Traffic", "Pedestrians", "Police"]],
 	}.get(mode, [["Time of Day", "Weather"], ["Traffic", "Pedestrians", "Police"]])
 	for names: Array in rows:
 		var opts := HBoxContainer.new()
@@ -570,6 +591,8 @@ func _fill_race_side(right: VBoxContainer) -> void:
 					dsel = _time_sel
 				"Weather":
 					dsel = _weather_sel
+				"Ghost":
+					dsel = _ghost_sel
 				"Laps":
 					dsel = lap_sel
 				"Traffic":
@@ -590,6 +613,35 @@ func _fill_race_side(right: VBoxContainer) -> void:
 			dsel.custom_minimum_size = Vector2(150, 44)
 			dsel.compact = names.size() > 2
 			col.add_child(dsel)
+
+
+## The times for each medal, the ones you've won lit up.
+func _show_medals(row: HBoxContainer, id: String) -> void:
+	for ch in row.get_children():
+		row.remove_child(ch)
+		ch.queue_free()
+	var times := Medals.times(id)
+	var won := Medals.won(id)
+	for m in [Medals.GOLD, Medals.SILVER, Medals.BRONZE]:
+		row.add_child(MedalIcon.new(m, 30.0, won < m))
+		var l := UiKit.label(Medals.clock(times[m - 1]), 22, Medals.COLOURS[m] if won >= m else UiKit.DIM, UiKit.SEMI)
+		l.custom_minimum_size.x = 48
+		row.add_child(l)
+
+
+## Who there is to race on this course.
+func _fill_ghosts(r: Dictionary) -> void:
+	var t := Ghosts.best(Ghosts.mine(r))
+	var list: Array = [{"text": "Off", "who": "off"}, {"text": "My best" if t > 0.0 else "None yet", "who": "mine"}]
+	for name in Ghosts.friends():
+		var theirs := Ghosts.best(Ghosts.friend(name, r))
+		if theirs > 0.0:
+			list.append({"text": "%s  %s" % [name, Menu.clock(theirs)], "who": name})
+	var pick := 1
+	for i in list.size():
+		if list[i]["who"] == ghost:
+			pick = i
+	_ghost_sel.set_items(list, pick)
 
 
 func _race_list(which: String) -> Array:
@@ -713,7 +765,7 @@ func _controls() -> void:
 	for h in ["", "KEYBOARD", "GAMEPAD"]:
 		grid.add_child(UiKit.label(h, 19, UiKit.YELLOW, UiKit.BOLD))
 	for a in [["accelerate", "Accelerate"], ["brake", "Brake / reverse"], ["steer_left", "Steer left"],
-			["steer_right", "Steer right"], ["handbrake", "Handbrake"], ["horn", "Horn / siren"],
+			["steer_right", "Steer right"], ["handbrake", "Handbrake"], ["horn", "Horn / siren"], ["restart_race", "Restart race (hold)"],
 			["reset_car", "Reset car"], ["take_car", "Take a parked car (menu)"], ["camera", "Change camera"], ["next_car", "Next car (Free roam)"],
 			["time_of_day", "Time of day"], ["weather", "Weather (Free roam)"], ["map", "City map"], ["pause", "Pause"], ["next_track", "Next song"], ["toggle_help", "Help"],
 			["show_fps", "Frame rate"]]:
@@ -808,13 +860,15 @@ func _records() -> void:
 	var table := VBoxContainer.new()
 	table.custom_minimum_size.y = 350
 	table.add_theme_constant_override("separation", 8)
-	_first_focus = _tabs(col, MODES.slice(1), _record_tab, func(which: String):
+	var reset := UiKit.button("Reset progress", func(): pass, 220)
+	_first_focus = _tabs(col, MODES.slice(1) + [["ghosts", "Ghosts"]], _record_tab, func(which: String):
 		_record_tab = which
-		_fill_records(table))
+		_fill_records(table)
+		reset.visible = which != "ghosts")
 	col.add_child(table)
 	_fill_records(table)
 	_confirm_reset = false
-	var reset := UiKit.button("Reset progress", func(): pass, 220)
+	reset.visible = _record_tab != "ghosts"
 	reset.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	reset.pressed.connect(func():
 		if not _confirm_reset:
@@ -833,17 +887,29 @@ func _fill_records(into: VBoxContainer) -> void:
 		into.remove_child(ch)
 		ch.queue_free()
 	var which := _record_tab
+	if which == "ghosts":
+		_fill_sharing(into)
+		return
 	var versus: bool = which != "blitz"
 	var list := _race_list(which)
 	var ids: Array = list.map(func(r): return r["id"])
-	into.add_child(UiKit.label("%d of %d won" % [SaveData.firsts(ids) if versus else SaveData.wins(ids), list.size()], 24,
-			UiKit.YELLOW, UiKit.BOLD))
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 10)
+	into.add_child(top)
+	var won := UiKit.label("%d of %d won" % [SaveData.firsts(ids) if versus else SaveData.wins(ids), list.size()], 24,
+			UiKit.YELLOW, UiKit.BOLD)
+	won.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(won)
+	var tally := Medals.tally(list)
+	for m in [Medals.GOLD, Medals.SILVER, Medals.BRONZE]:
+		top.add_child(MedalIcon.new(m, 30.0, tally[m] == 0))
+		top.add_child(UiKit.label(str(tally[m]), 24, Medals.COLOURS[m] if tally[m] > 0 else UiKit.DIM, UiKit.BOLD))
 	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.add_theme_constant_override("h_separation", 40)
+	grid.columns = 5
+	grid.add_theme_constant_override("h_separation", 26)
 	grid.add_theme_constant_override("v_separation", 3)
 	into.add_child(grid)
-	for h in ["RACE", "BEST LAP" if which == "circuit" else "BEST TIME", "PLACE" if versus else "TIME LIMIT"]:
+	for h in ["RACE", "BEST LAP" if which == "circuit" else "BEST TIME", "MEDAL", "NEXT MEDAL", "PLACE" if versus else "LIMIT"]:
 		grid.add_child(UiKit.label(h, 19, UiKit.YELLOW, UiKit.BOLD))
 	var open := SaveData.unlocked(which)
 	for i in list.size():
@@ -851,14 +917,125 @@ func _fill_records(into: VBoxContainer) -> void:
 		var best := SaveData.best_time(r["id"])
 		var place := SaveData.best_place(r["id"])
 		var n := UiKit.label("%d. %s" % [i + 1, r["name"]], 25, UiKit.WHITE if i < open else UiKit.DIM, UiKit.SEMI)
-		n.custom_minimum_size.x = 300
+		n.custom_minimum_size.x = 250
 		grid.add_child(n)
 		grid.add_child(UiKit.label(Menu.clock(best) if best > 0.0 else ("—" if i < open else "Locked"), 25,
 				UiKit.YELLOW if best > 0.0 else UiKit.DIM))
+		var got := Medals.won(r["id"])
+		var icon := MedalIcon.new(got, 27.0)
+		icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		grid.add_child(icon)
+		if got == Medals.GOLD:
+			grid.add_child(UiKit.label("—", 25, UiKit.DIM))
+		else:
+			var next := HBoxContainer.new()
+			next.add_theme_constant_override("separation", 6)
+			next.add_child(MedalIcon.new(got + 1, 22.0, true))
+			next.add_child(UiKit.label(Medals.clock(Medals.times(r["id"])[got]), 25, UiKit.WHITE if i < open else UiKit.DIM))
+			grid.add_child(next)
 		if versus:
 			grid.add_child(UiKit.label(Versus.ordinal(place) if place > 0 else "—", 25, UiKit.YELLOW if place == 1 else UiKit.WHITE))
 		else:
 			grid.add_child(UiKit.label(Menu.clock(float(r["time_limit"])), 25))
+
+
+## Sending your ghosts to friends, and racing theirs.
+func _fill_sharing(into: VBoxContainer) -> void:
+	var all := races + versus_races + circuit_races
+	var have := all.filter(func(r): return not Ghosts.mine(r).is_empty()).size()
+	var say := UiKit.label("", 22, UiKit.YELLOW, UiKit.SEMI)
+	say.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	say.custom_minimum_size = Vector2(560, 58)
+	var intro := UiKit.label("Your best run of every race is saved as a ghost to race against. Send yours to a friend, add theirs, then pick who to race under Ghost on the Races screen.", 22)
+	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	intro.custom_minimum_size = Vector2(560, 86)
+	into.add_child(intro)
+	var me := HBoxContainer.new()
+	me.add_theme_constant_override("separation", 14)
+	into.add_child(me)
+	me.add_child(UiKit.label("Your name", 24, UiKit.WHITE, UiKit.SEMI))
+	var name_box := LineEdit.new()
+	name_box.text = Ghosts.my_name()
+	name_box.max_length = Ghosts.NAME_LENGTH
+	name_box.custom_minimum_size = Vector2(230, 44)
+	name_box.text_changed.connect(func(t: String): SaveData.set_setting("player_name", Ghosts.tidy_name(t)))
+	me.add_child(name_box)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	into.add_child(row)
+	var send := UiKit.button("Save my ghosts to send (%d)" % have, func():
+		_pick_file(true, func(path: String):
+			var n := Ghosts.share(path, all)
+			if n < 0:
+				say.text = "That didn't work. Try another folder."
+			else:
+				say.text = "Saved %d ghost%s as \"%s\". Send that file to your friend." % [n, "" if n == 1 else "s", path.get_file()]
+				OS.shell_show_in_file_manager(path)))
+	send.disabled = have == 0
+	row.add_child(send)
+	row.add_child(UiKit.button("Add a friend's ghosts", func():
+		_pick_file(false, func(path: String): say_added(Ghosts.add_friend(path)))))
+	into.add_child(say)
+	say.text = _said
+	_said = ""
+	if have == 0 and say.text == "":
+		say.text = "Finish a race and your first ghost will be here."
+	for name in Ghosts.friends():
+		var f := HBoxContainer.new()
+		f.add_theme_constant_override("separation", 14)
+		var l := UiKit.label("%s   ·   %d race%s" % [name, Ghosts.count(name), "" if Ghosts.count(name) == 1 else "s"], 24, UiKit.WHITE, UiKit.SEMI)
+		l.custom_minimum_size.x = 340
+		f.add_child(l)
+		var b := UiKit.button("Remove", func():
+			Ghosts.forget_friend(name)
+			_records())
+		b.add_theme_font_size_override("font_size", 20)
+		b.custom_minimum_size.y = 36
+		f.add_child(b)
+		into.add_child(f)
+
+
+var _said := ""
+
+
+## After adding a friend's file (from the button, or dropped on the window).
+func say_added(done: Dictionary) -> void:
+	_said = done["error"] if done.has("error") else "Added %s: %d race%s to beat." % [done["name"], done["count"], "" if done["count"] == 1 else "s"]
+	_record_tab = "ghosts"
+	if screen == "records":
+		_records()
+	else:
+		bay_wanted.emit("records")
+
+
+## The computer's own window for picking a file.
+func _pick_file(save: bool, then: Callable) -> void:
+	var file := "%s.%s" % [(Ghosts.my_name() + " ghosts").validate_filename(), Ghosts.EXTENSION]
+	var filters := PackedStringArray(["*.%s;Gastown Getaway ghosts" % Ghosts.EXTENSION])
+	var folder := OS.get_system_dir(OS.SYSTEM_DIR_DESKTOP if save else OS.SYSTEM_DIR_DOWNLOADS)
+	var picked := func(ok: bool, paths: PackedStringArray, _filter: int) -> void:
+		if ok and not paths.is_empty():
+			var path := paths[0]
+			if save and path.get_extension() != Ghosts.EXTENSION:
+				path += "." + Ghosts.EXTENSION
+			then.call(path)
+	if DisplayServer.has_feature(DisplayServer.FEATURE_NATIVE_DIALOG_FILE):
+		DisplayServer.file_dialog_show("Save your ghosts" if save else "Add a friend's ghosts", folder, file if save else "", false,
+				DisplayServer.FILE_DIALOG_MODE_SAVE_FILE if save else DisplayServer.FILE_DIALOG_MODE_OPEN_FILE, filters, picked)
+		return
+	var d := FileDialog.new()
+	d.access = FileDialog.ACCESS_FILESYSTEM
+	d.file_mode = FileDialog.FILE_MODE_SAVE_FILE if save else FileDialog.FILE_MODE_OPEN_FILE
+	d.filters = filters
+	d.current_dir = folder
+	if save:
+		d.current_file = file
+	d.file_selected.connect(func(path: String): picked.call(true, PackedStringArray([path]), 0))
+	d.visibility_changed.connect(func():
+		if not d.visible:
+			d.queue_free())
+	add_child(d)
+	d.popup_centered(Vector2i(900, 600))
 
 
 # --- Building blocks -------------------------------------------------------------
@@ -1049,7 +1226,15 @@ func _go() -> void:
 			"opponents": OPPONENTS[opponents], "level": level, "start": start, "time": time, "weather": weather, "car": car,
 			"traffic": DENSITIES[traffic][1], "pedestrians": DENSITIES[peds][1],
 			"police": DENSITIES[police][1],
+			"ghost": _ghost_choice(),
 			"paint": PAINTS[_paint.get(cars[car].display_name, 0)][1]})
+
+
+## A friend's ghost only on the courses they have one for; otherwise your own.
+func _ghost_choice() -> String:
+	if ghost in ["off", "mine"] or mode == "cruise":
+		return ghost
+	return ghost if not Ghosts.friend(ghost, _race_list(mode)[_race_index()]).is_empty() else "mine"
 
 
 ## The car you drove last. (Saved by name, so adding cars to the roster doesn't change it;
@@ -1088,11 +1273,13 @@ func _load_choices() -> void:
 	traffic = clampi(int(SaveData.setting("traffic_level", 2)), 0, DENSITIES.size() - 1)
 	peds = clampi(int(SaveData.setting("pedestrian_level", 2)), 0, DENSITIES.size() - 1)
 	police = clampi(int(SaveData.setting("police_level", 2)), 0, DENSITIES.size() - 1)
+	ghost = String(SaveData.setting("ghost", "mine"))
 	_paint = SaveData.setting("paints", {})
 
 
 func _save_choices() -> void:
 	SaveData.set_setting("mode", mode)
+	SaveData.set_setting("ghost", ghost)
 	SaveData.set_setting("race", race)
 	SaveData.set_setting("versus_race", versus_race)
 	SaveData.set_setting("circuit_race", circuit_race)

@@ -75,6 +75,21 @@ static func theme() -> Theme:
 	slider_focus.expand_margin_bottom = 8
 	t.set_stylebox("focus", "HSlider", slider_focus)
 
+	# Text boxes (your name, for ghosts).
+	var box := pill(Color(1, 1, 1, 0.08), Color(1, 1, 1, 0.38), 2)
+	box.set_corner_radius_all(6)
+	box.content_margin_left = 14
+	box.content_margin_right = 14
+	var box_focus := box.duplicate() as StyleBoxFlat
+	box_focus.border_color = YELLOW
+	box_focus.set_border_width_all(3)
+	t.set_stylebox("normal", "LineEdit", box)
+	t.set_stylebox("focus", "LineEdit", box_focus)
+	t.set_font("font", "LineEdit", SEMI)
+	t.set_font_size("font_size", "LineEdit", 24)
+	t.set_color("font_color", "LineEdit", WHITE)
+	t.set_color("caret_color", "LineEdit", YELLOW)
+
 	# Check boxes (Options).
 	t.set_font("font", "CheckButton", SEMI)
 	t.set_font_size("font_size", "CheckButton", 24)

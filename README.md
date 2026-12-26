@@ -3,7 +3,8 @@
 A free-roam arcade city racer set in Vancouver, inspired by **Midtown Madness** (1999).
 Built with Godot 4.8, runs on macOS (Intel and Apple Silicon) and Windows.
 
-**Status:** you can now drive to UBC: the whole campus, from the Clock Tower to the Museum of
+**Status:** race the ghost of your own best run, or a friend's, and go for bronze, silver and gold in
+every race. Before that: UBC, the whole campus, from the Clock Tower to the Museum of
 Anthropology, and the real roads there from Kits. Before that: the main menu became a place: a rooftop car meet at night that you drive around,
 right after the title. Before that: ten cars, five of them earned by racing; engines that each sound
 like what they are, from the police car's V8 rumble to the hum of the electrics; and an original
@@ -17,9 +18,10 @@ to their lanes, stop at Vancouver's real traffic lights and stop signs, honk, an
 when you hit them; pedestrians who leap out of your way; Blitz races through real downtown
 Vancouver (built from OpenStreetMap); and
 ten cars, from a hatchback and an electric pickup to a hypercar and a city bus, plus taxis and
-sedans that only appear in traffic, so racers stand out. Next up: ghost racing. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
+sedans that only appear in traffic, so racers stand out. Next up: hidden collectibles and secret cars. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
 
 ![Gastown Getaway: the rooftop menu](docs/menu.png)
+![Gastown Getaway: racing a ghost](docs/ghost.png)
 ![Gastown Getaway: the UBC campus](docs/ubc.png)
 ![Gastown Getaway: Science World](docs/screenshot.png)
 ![Gastown Getaway: downtown from above](docs/aerial.png)
@@ -66,6 +68,7 @@ the windows, shopfronts, street lamps and Granville's neon light up.
 | Handbrake (slide) | Space | B |
 | Horn (siren in the police car) | H | Left stick click |
 | Reset car upright | R | Y |
+| Restart the race (hold; tap once it's over) | Backspace | Left bumper |
 | Take a parked car (rooftop menu) | E | Y |
 | Change camera | C | Back / View |
 | Change car | Tab or 1-9, 0 | Right bumper |
@@ -126,6 +129,10 @@ scripts/
   blitz.gd         Blitz races: gates, timer, checkpoints
   versus.gd        Checkpoint races: the grid, places, wrecks
   circuit.gd       Circuit races: laps, best lap, wrong way
+  ghosts.gd        ghosts on disk, yours and friends'
+  ghost_race.gd    records your runs and plays a ghost back
+  ghost_car.gd     the see-through car
+  medals.gd        bronze, silver and gold times (races/medals.json)
   barriers.gd      the barriers and arrow boards round a circuit
   racer.gd         an AI opponent
   police.gd        who gets chased, backup, getting away
