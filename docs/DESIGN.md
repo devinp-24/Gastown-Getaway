@@ -503,6 +503,8 @@ The main menu is somewhere you drive (Dev's idea, from platformers whose menu op
 platforms). You're on the roof of a Gastown parkade at night, by the Steam Clock, facing Harbour
 Centre, and in control from the first frame.
 
+- **The title** comes first: the game's name over a slow fly-by of Vancouver (`menu_camera.gd`), until
+  you press a key. Leaving a race goes straight to the roof.
 - **The place** (`scripts/rooftop.gd`): glowing bays for Records, Free Roam, Races, Garage and
   Options along the skyline side. Drive or drift into one and the car eases into the middle, the
   camera swings round and the panel opens beside it. Closing it spins you round to drive out.
@@ -510,7 +512,8 @@ Centre, and in control from the first frame.
   sit under covers and say how to earn them. The ramp on the right leads out of the game (it asks).
 - **The panels** (`scripts/front_end.gd`, look in `scripts/ui/`): dark glass edged in the bay's
   colour. Picking a race's time and weather changes the sky around you; the garage repaints and swaps
-  the car in front of you. Otherwise it's always a clear night.
+  the car in front of you, with the camera going all the way round it. Nothing may hide it: the signs
+  sink out of the way as the camera passes behind them (`_fold_signs`, `_garage_view_test`). Otherwise it's always a clear night.
 - **Without driving:** keys 1-5, clicking the chips, or Esc (Start) and left/right. "Race again" repeats your
   last race. `Rooftop.jump()` cuts through black to the bay.
 - It hangs over the real city and only exists while the menus are open: `open_front_end()` and

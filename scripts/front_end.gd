@@ -8,6 +8,8 @@ class_name FrontEnd
 ## Start driving: {mode: "cruise"|"blitz"|"checkpoint"|"circuit", race, start, time, car, paint,
 ## traffic, pedestrians, police, opponents, level, laps}
 signal go(setup: Dictionary)
+## A key was pressed on the title screen.
+signal title_done
 signal quit_game
 ## Time of day picked for a race: previewed live around you.
 signal time_preview(index: int)
@@ -140,7 +142,7 @@ func is_open() -> bool:
 	return _root.visible
 
 
-## Opens the menus: "main" (driving about) or straight to a panel.
+## Opens the menus: "title", "main" (driving about) or straight to a panel.
 func open(at := "main") -> void:
 	_load_choices()
 	_going = false
@@ -157,6 +159,7 @@ func close() -> void:
 
 func show_screen(which: String) -> void:
 	match which:
+		"title": _title()
 		"main": _main()
 		"races": _races()
 		"cruise": _cruise()
@@ -169,6 +172,16 @@ func show_screen(which: String) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not is_open() or _going:
+		return
+	if screen == "title":
+		var any: bool = (event is InputEventKey or event is InputEventJoypadButton or event is InputEventMouseButton) \
+				and event.is_pressed() and not event.is_echo()
+		if any:
+			get_viewport().set_input_as_handled()
+			if sfx:
+				sfx.ui_select()
+			screen = "leaving title"  # once is enough
+			title_done.emit()
 		return
 	if screen == "main":
 		if event.is_action_pressed("pause") or (_bar_held and event.is_action_pressed("ui_cancel")):
@@ -186,6 +199,60 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		if _back.is_valid():
 			_back.call()
+
+
+# --- The title ------------------------------------------------------------------------
+
+## What the game opens on: its name over the fly-by of Vancouver (menu_camera.gd). Any key
+## goes up to the roof.
+func _title() -> void:
+	_clear()
+	screen = "title"
+	_back = Callable()
+	var box := VBoxContainer.new()
+	box.set_anchors_preset(Control.PRESET_CENTER)
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_theme_constant_override("separation", -26)
+	box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	box.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_layer.add_child(box)
+	for part in [["Gastown", UiKit.YELLOW, -7.0, 0], ["Getaway", UiKit.WHITE, -4.0, 70]]:
+		var l := UiKit.label(part[0], 150, part[1], UiKit.MARKER)
+		l.add_theme_color_override("font_outline_color", UiKit.INK)
+		l.add_theme_constant_override("outline_size", 16)
+		l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.6))
+		l.add_theme_constant_override("shadow_offset_x", 8)
+		l.add_theme_constant_override("shadow_offset_y", 10)
+		l.rotation_degrees = part[2]
+		var holder := MarginContainer.new()
+		holder.add_theme_constant_override("margin_left", part[3])
+		holder.add_child(l)
+		box.add_child(holder)
+	var sub := UiKit.label("AN ARCADE CITY RACER   ·   VANCOUVER, BC", 26, UiKit.WHITE, UiKit.BOLD)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var sub_box := MarginContainer.new()
+	sub_box.add_theme_constant_override("margin_top", 46)
+	sub_box.add_child(sub)
+	box.add_child(sub_box)
+
+	var sign := StreetSign.new("Water St.", 9.0, 46)
+	_anchor(sign, Vector2(1, 0), Vector2(-360, 120))
+	_layer.add_child(sign)
+
+	var press := UiKit.label("PRESS ANY KEY", 34, UiKit.YELLOW, UiKit.BOLD)
+	press.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	press.anchor_left = 0.0
+	press.anchor_right = 1.0
+	press.anchor_top = 1.0
+	press.anchor_bottom = 1.0
+	press.offset_top = -100
+	press.offset_bottom = -60
+	_layer.add_child(press)
+	var tw := press.create_tween().set_loops()
+	tw.tween_property(press, "modulate:a", 0.25, 0.8)
+	tw.tween_property(press, "modulate:a", 1.0, 0.8)
+	_credit()
+	_animate_in(box, 0.0, false)
 
 
 # --- Driving about the roof -----------------------------------------------------------

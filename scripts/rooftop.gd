@@ -20,6 +20,8 @@ const WIDTH := 84.0
 const DEPTH := 60.0
 const BAY := Vector2(12.4, 13.0)
 const BAY_Z := -17.5
+## The line the neon signs stand on.
+const SIGNS_Z := -27.0
 const START := Vector3(0, 0, 11)
 ## The exit's gap in the right-hand wall.
 const GAP := Vector2(-10.4, -2.6)
@@ -74,6 +76,10 @@ var _look := Vector3.ZERO
 var _orbit := 0.0
 var _dragging := false
 var _busy := false  # fading
+## All the signs along the front. In the garage they fold down as the camera goes behind them.
+var _row: Node3D
+var _row_up := 1.0
+var _into: Node3D  # what new pieces are added to, while building
 var _exit_sign: Array[Node3D] = []  # hidden while it would be in front of the Options panel's view
 var _dark := 1.0  # 1 at night; the lamps hardly show by day
 var _lamps: Array = []  # [light, energy]
@@ -303,7 +309,8 @@ func _process(delta: float) -> void:
 	if state == PARKED and bay == "garage" and not _dragging:
 		_orbit += delta * 0.22
 	_aim_camera(delta, false)
-	var clear := bay == "options"
+	_fold_signs()
+	var clear := bay == "options" or bay == "garage"
 	for n in _exit_sign:
 		n.visible = not clear
 	var p := here()
@@ -331,6 +338,8 @@ func _aim_camera(delta: float, now: bool) -> void:
 		var b := Vector3(_bay_x(bay), 0, BAY_Z)
 		var long: float = car.stats.body_size.z
 		var dist := 6.2 + long * (1.2 if bay == "garage" else 1.15)
+		if bay == "garage":
+			dist += maxf(long - 6.0, 0.0) * 1.35  # the whole bus, side on
 		var a := 0.3 if bay != "garage" else 0.75 + _orbit
 		var off := Vector3(sin(a) * dist, 1.0 + dist * 0.17, cos(a) * dist)
 		fov = panel_fov
@@ -360,6 +369,15 @@ func _aim_camera(delta: float, now: bool) -> void:
 	view.fov = lerpf(view.fov, fov, f)
 	view.global_position = _eye
 	view.look_at(_look, Vector3.UP)
+
+
+## The garage camera goes right round the car, so it passes behind the signs. They sink out of
+## its way as it gets there: a sign it's in front of can't be between it and the car.
+func _fold_signs() -> void:
+	var z := to_local(view.global_position).z if state != AWAY else 0.0
+	_row_up = smoothstep(SIGNS_Z + 0.8, SIGNS_Z + 4.5, z) if state == PARKED and bay == "garage" else move_toward(_row_up, 1.0, 0.06)
+	_row.visible = _row_up > 0.01
+	_row.scale.y = maxf(_row_up, 0.01)
 
 
 ## Turn the camera round your car in the garage: drag, or the right stick.
@@ -494,6 +512,9 @@ func _set_solid(on: bool) -> void:
 
 
 func _build() -> void:
+	_into = self
+	_row = Node3D.new()
+	add_child(_row)
 	var body := StaticBody3D.new()
 	body.name = "Solid"
 	body.collision_mask = 0
@@ -544,7 +565,7 @@ func _mesh(mesh: Mesh, mat: Material) -> MeshInstance3D:
 	mi.mesh = mesh
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
+	_into.add_child(mi)
 	return mi
 
 
@@ -711,6 +732,8 @@ func _build_bay(id: String, title: String, x: float, c: Color) -> void:
 	var floor_name := _text(title, UiKit.BOLD, 190, Color(c.r, c.g, c.b, 0.85), 0.017)
 	floor_name.position = m + Vector3(0, 0.04, hz + 1.9)
 	floor_name.rotation.x = -PI * 0.5
+	_pour()
+	_into = _row
 	var board := _mat(Color(0.05, 0.05, 0.07), 0.5)
 	var up := m + Vector3(0, 4.0, -hz - 3.0)
 	g["sign"] = _neon(title, up, 2.7, c)
@@ -723,11 +746,9 @@ func _build_bay(id: String, title: String, x: float, c: Color) -> void:
 	for s in [-1.0, 1.0]:
 		_bar(edge, up + Vector3(0, s * 1.65, -0.15), Vector2(wide, 0.09))
 		_bar(edge, up + Vector3(s * wide * 0.5, 0, -0.15), Vector2(0.09, 3.3))
-	var frame := MeshInstance3D.new()
-	frame.mesh = edge.commit()
-	frame.material_override = paint
-	frame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(frame)
+	_mesh(edge.commit(), paint)
+	_pour()
+	_into = self
 
 	var light := OmniLight3D.new()
 	light.position = m + Vector3(0, 3.2, -hz + 1.0)
@@ -772,7 +793,7 @@ func _text(text: String, font: Font, size: int, colour: Color, pixel: float) -> 
 	l.double_sided = false
 	l.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(l)
+	_into.add_child(l)
 	return l
 
 
@@ -794,7 +815,7 @@ func _neon(text: String, at: Vector3, tall: float, c: Color) -> StandardMaterial
 	mi.material_override = mat
 	mi.position = at + Vector3(0, 0, 0.06)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
+	_into.add_child(mi)
 	var wide := UiKit.MARKER.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, SIZE).x * pixel
 	# The two kinds of 3D text don't quite agree on size.
 	mi.scale = Vector3.ONE * (wide / maxf(letters.get_aabb().size.x, 0.1)) * 0.985
@@ -811,7 +832,7 @@ func _neon(text: String, at: Vector3, tall: float, c: Color) -> StandardMaterial
 	h.material_override = haze
 	h.position = at - Vector3(0, 0, 0.03)
 	h.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(h)
+	_into.add_child(h)
 	return mat
 
 
@@ -999,12 +1020,16 @@ func _build_lights() -> void:
 
 ## The game's name in lights over the bays.
 func _build_sign() -> void:
+	_pour()
+	_into = _row
 	var steel := _mat(Color(0.08, 0.08, 0.1), 0.6)
 	for x in [-14.0, -4.7, 4.7, 14.0]:
 		_slab(Vector3(x, 5.0, -29.6), Vector3(0.25, 10.0, 0.25), steel)
 	for y in [7.0, 10.6]:
 		_slab(Vector3(0, y, -29.6), Vector3(30.0, 0.18, 0.18), steel)
 	_neon("Gastown Getaway", Vector3(0, 9.2, -29.2), 3.9, Color(1.0, 0.45, 0.08))
+	_pour()
+	_into = self
 
 
 ## Friends of yours, admiring the cars.
@@ -1012,7 +1037,7 @@ func _build_crowd() -> void:
 	# Where each stands and what they look at (x, z).
 	var spots := [[-29.4, 2.7, -33.8, 0.3], [-29.0, 3.9, -33.8, 5.2], [-30.0, 12.6, -33.8, 10.1], [-28.6, 18.6, -29.5, 20.0], [-29.6, 20.2, -28.6, 18.6],
 			[29.4, 7.7, 33.8, 5.2], [28.9, 2.8, 33.8, 0.3], [29.8, 17.8, 28.8, 19.0], [28.6, 19.2, 29.8, 17.8], [30.2, 19.6, 28.8, 19.0],
-			[-7.5, 27.2, -14.0, 27.0], [-6.6, 28.2, -7.5, 27.2], [22.6, -25.5, 23.0, -40.0], [23.8, -25.7, 23.0, -40.0], [-22.8, -25.6, -24.0, -40.0]]
+			[-7.5, 27.2, -14.0, 27.0], [-6.6, 28.2, -7.5, 27.2], [11.6, 25.6, 12.6, 26.4], [12.6, 26.4, 11.6, 25.6], [12.8, 25.0, 11.6, 25.6]]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 604
 	var mm := MultiMesh.new()

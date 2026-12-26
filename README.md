@@ -35,7 +35,7 @@ sedans that only appear in traffic, so racers stand out. Next up: ghost racing. 
 
 The first time you open it, Godot takes a minute or so to import the city.
 
-You start on a parkade roof: drive into a glowing bay to open Races, Free Roam, Garage, Records or
+Press any key on the title and you're on a parkade roof: drive into a glowing bay to open Races, Free Roam, Garage, Records or
 Options, or pull up to a parked car and press **E** to take it. In a hurry? Keys **1** to **5** go
 straight there.
 
@@ -132,6 +132,7 @@ scripts/
   traffic/         road graph (road_net.gd), traffic AI (traffic.gd), traffic lights,
                    pedestrians
   rooftop.gd       the main menu: a parkade roof you drive around, its bays and parked cars
+  menu_camera.gd   the slow fly-by of Vancouver behind the title
   front_end.gd     its panels: races, free roam, garage, records, options, controls
   ui/              menu look (ui_kit.gd) and widgets: neon panel, selector,
                    stat bar, arrow button, showroom (3D turntable)

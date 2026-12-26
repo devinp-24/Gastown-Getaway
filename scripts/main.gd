@@ -52,6 +52,7 @@ var menu: CanvasLayer
 var sfx: Node
 var front_end: CanvasLayer
 var roof: Rooftop
+var menu_cam: Camera3D  # the fly-by behind the title
 var _indoors: Array[Node] = []  # what stops while the menus are open
 var traffic: Traffic
 var people: Pedestrians
@@ -217,6 +218,11 @@ func _ready() -> void:
 	front_end.time_preview.connect(func(i: int): time_of_day.apply(i))
 	front_end.weather_preview.connect(func(i: int): weather.apply(i))
 	front_end.quit_game.connect(func(): get_tree().quit())
+	menu_cam = preload("res://scripts/menu_camera.gd").new()
+	menu_cam.city = city
+	menu_cam.fade = front_end.fade_rect()
+	add_child(menu_cam)
+	front_end.title_done.connect(_on_title_done)
 	roof = Rooftop.new()
 	roof.name = "Rooftop"
 	roof.car = car
@@ -258,7 +264,7 @@ func _ready() -> void:
 		car.paint_override = front_end.paint_for(CARS[last])
 		car_index = last
 		car.set_stats(CARS[last])
-		open_front_end.call_deferred("main", true)
+		open_title.call_deferred()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -430,6 +436,33 @@ func _people_centre() -> Vector3:
 	for p in people.people:
 		c += (p as Pedestrians.Person).pos
 	return c / people.people.size()
+
+
+## What the game starts with: the title over a fly-by of the city, everything else waiting.
+func open_title() -> void:
+	get_tree().paused = true
+	hud.visible = false
+	car.model.visible = false
+	music.menus()
+	front_end.open("title")
+	menu_cam.start()
+
+
+## A key was pressed: through black, up to the roof.
+func _on_title_done() -> void:
+	menu_cam.stop()
+	var black: ColorRect = front_end.fade_rect()
+	var tw := create_tween()
+	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	tw.tween_property(black, "modulate:a", 1.0, 0.35)
+	await tw.finished
+	car.model.visible = true
+	open_front_end("main", true)
+	black.modulate.a = 1.0
+	tw = create_tween()
+	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	tw.tween_interval(0.1)
+	tw.tween_property(black, "modulate:a", 0.0, 0.6)
 
 
 ## The menus: up on the parkade roof, in the car you were driving. `opening`: with the
@@ -1562,6 +1595,19 @@ func _menu_test() -> void:
 	_on_roof_swap(0)
 	await get_tree().create_timer(0.5).timeout
 	_check(front_end.is_open() and front_end.screen == "main" and roof.state == Rooftop.ROAM, "the menus did not open on the roof")
+	# As the game starts: the title over the city, and any key goes up to the roof.
+	roof.close()
+	open_title()
+	await get_tree().create_timer(1.0).timeout
+	_check(front_end.screen == "title" and menu_cam.current and menu_cam.is_running() and get_tree().paused, "the title did not open over the city")
+	var key := InputEventKey.new()
+	key.keycode = KEY_SPACE
+	key.physical_keycode = KEY_SPACE
+	key.pressed = true
+	get_viewport().push_input(key, true)
+	await get_tree().create_timer(1.4).timeout
+	_check(front_end.screen == "main" and roof.view.current and not menu_cam.is_running() and not get_tree().paused, "a key on the title did not go up to the roof")
+	_check(car.model.visible and front_end.fade_rect().modulate.a < 0.05, "the roof is still dark after the title")
 	_check(roof.view.current and roof.visible, "the rooftop camera is not on")
 	_check(not hud.visible, "HUD showing on the roof")
 	_check(car.grounded and roof.here().distance_to(Rooftop.START) < 1.0, "the car is not standing on the roof (at %s)" % roof.here())
@@ -1674,6 +1720,40 @@ func _menu_test() -> void:
 	SaveData.path = "user://progress.cfg"
 
 
+## In the garage the camera goes all the way round, and nothing may come between it and the
+## car, whichever car it is.
+func _garage_view_test() -> void:
+	roof.jump("garage")
+	await get_tree().create_timer(0.8).timeout
+	var walls: RID = (roof.get_node("Solid") as StaticBody3D).get_rid()  # taller than they look
+	for i in CARS.size():
+		_on_try_car(i)
+		await get_tree().create_timer(0.5).timeout
+		var half: Vector3 = CARS[i].body_size * 0.5
+		var turned := 0.0
+		for step in 72:
+			roof._orbit = step * TAU / 72.0
+			roof._aim_camera(1.0, true)
+			roof._fold_signs()
+			var eye := roof.to_local(roof.view.global_position)
+			_check(roof._row_up < 0.02 or eye.z > Rooftop.SIGNS_Z, "%s: a sign stands between you and the car (view %d)" % [CARS[i].display_name, step])
+			_check(roof._row_up < 0.98 or eye.z > Rooftop.SIGNS_Z + 0.5, "the signs fold too late")
+			turned += 1.0
+			for corner in [Vector3.ZERO, Vector3(0, 0, half.z * 0.9), Vector3(0, 0, -half.z * 0.9)]:
+				var at: Vector3 = car.model.global_transform * (corner + Vector3.UP * 0.8)
+				var q := PhysicsRayQueryParameters3D.create(roof.view.global_position, at, 1, [walls])
+				var hit := get_world_3d().direct_space_state.intersect_ray(q)
+				_check(hit.is_empty(), "%s: something at %s hides the car (view %d)" % [CARS[i].display_name,
+						roof.to_local(hit.get("position", Vector3.ZERO)), step])
+				var seen := roof.view.unproject_position(at) / get_viewport().get_visible_rect().size
+				_check(not roof.view.is_position_behind(at) and seen.x > 0.0 and seen.x < 0.56 and seen.y > 0.0 and seen.y < 1.0,
+						"%s: part of the car is out of view or behind the panel at %s (view %d)" % [CARS[i].display_name, seen, step])
+	front_end._back.call()
+	await get_tree().create_timer(1.0).timeout
+	_check(roof._row_up > 0.98, "the signs did not come back up")
+	_log("garage: every car in sight from all round")
+
+
 ## The roof itself: every bay by driving in, taking a parked car, a locked one, the ramp
 ## (and changing your mind), and nothing gets over the walls.
 func _rooftop_test() -> void:
@@ -1682,6 +1762,7 @@ func _rooftop_test() -> void:
 	open_front_end("main", true)
 	var tallest := 0.0
 	await get_tree().create_timer(0.3).timeout
+	await _garage_view_test()
 	for x in range(-42, 80, 3):  # no building sticks up through it, or into the camera's way
 		for z in range(-30, 60, 3):
 			var at := roof.to_global(Vector3(x, 160.0, z))
@@ -1797,7 +1878,7 @@ func _tour_test() -> void:
 	SaveData.unlock(3, "checkpoint")
 	SaveData.unlock(3, "circuit")
 	var out := "/tmp/shots"
-	var shots := "open,main,beside,locked,races,checkpoint,circuit,cruise,garage,records,options,controls,leaving,bar"
+	var shots := "title,open,main,beside,locked,races,checkpoint,circuit,cruise,garage,records,options,controls,leaving,bar"
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="):
 			out = a.get_slice("=", 1)
@@ -1808,6 +1889,32 @@ func _tour_test() -> void:
 	open_front_end("main", true)
 	get_viewport().disable_3d = true
 	for which in shots.split(","):
+		if which == "title":
+			open_title()
+			await get_tree().create_timer(2.6).timeout
+			get_viewport().disable_3d = false
+			for i in 6:
+				await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png("%s/tour_title.png" % out)
+			_on_title_done()
+			await get_tree().create_timer(1.5).timeout
+			get_viewport().disable_3d = true
+			continue
+		if which.begins_with("orbit"):  # orbit135: the garage, from that many degrees round
+			if roof.bay != "garage":
+				roof.jump("garage")
+				await get_tree().create_timer(1.0).timeout
+			roof._dragging = true
+			roof._orbit = deg_to_rad(float(which.trim_prefix("orbit")))
+			roof._aim_camera(1.0, true)
+			get_viewport().disable_3d = false
+			for i in 6:
+				await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png("%s/tour_%s.png" % [out, which])
+			get_viewport().disable_3d = true
+			continue
 		while roof.state != Rooftop.ROAM:
 			front_end._back.call()
 			await get_tree().create_timer(1.2).timeout
