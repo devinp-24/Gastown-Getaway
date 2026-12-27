@@ -16,6 +16,8 @@ extends Node3D
 ##     --race=N           ...a few seconds into Blitz race N
 ##     --versus=N[,SECS]  ...SECS seconds (4) into Checkpoint race N, an AI driving for you
 ##     --circuit=N[,SECS] ...the same for Circuit race N
+##     --play=JOB,N,WHEN  ...in Taxi or Bus (job N, a robot driving), a picture at each moment: hail, ride, drop;
+##                        near, stop, road; end. E.g. --play=taxi,0,hail+ride+drop
 ##     --results          ...with the results screen of that race
 ##     --siren            ...with the police car's lights on
 ##     --traffic[=N]      ...with traffic and pedestrians (density N, default 1)
@@ -50,6 +52,8 @@ var city_map: CanvasLayer
 var blitz: Blitz
 var versus: Versus  # Checkpoint races
 var circuit: Circuit
+var taxi: Taxi
+var bus_run: BusRun
 var menu: CanvasLayer
 var sfx: Node
 var front_end: CanvasLayer
@@ -196,6 +200,26 @@ func _ready() -> void:
 		v.roster = CARS
 		v.process_mode = Node.PROCESS_MODE_PAUSABLE
 		add_child(v)
+	taxi = Taxi.new()
+	taxi.name = "Taxi"
+	bus_run = BusRun.new()
+	bus_run.name = "BusRun"
+	for j: Job in [taxi, bus_run]:
+		j.car = car
+		j.hud = hud
+		j.sfx = sfx
+		j.time_of_day = time_of_day
+		j.traffic = traffic
+		j.people = people
+		j.police = police
+		j.props = props
+		j.process_mode = Node.PROCESS_MODE_PAUSABLE
+		add_child(j)
+		j.finished.connect(_on_job_finished.bind(j))
+		j.finished.connect(func(_r, _ok, _t): police.stand_down())
+	city_map.marks = func() -> Array: return race_mode().map_marks() if race_mode() is Job else []
+	# In races the traffic's buses keep moving, as when the races were tuned.
+	traffic.stops_wanted = func() -> bool: return not race_mode().in_race() or race_mode() is Job
 	ghosts = GhostRace.new()
 	ghosts.name = "Ghosts"
 	ghosts.car = car
@@ -226,6 +250,8 @@ func _ready() -> void:
 	front_end.races = blitz.races
 	front_end.versus_races = versus.races
 	front_end.circuit_races = circuit.races
+	front_end.taxi_shifts = taxi.races
+	front_end.bus_routes = bus_run.races
 	front_end.places = city.map_points()
 	front_end.sfx = sfx
 	add_child(front_end)
@@ -247,7 +273,7 @@ func _ready() -> void:
 	roof.sfx = sfx
 	roof.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(roof)
-	_indoors = [traffic, people, lights, police, props, blitz, versus, circuit, ghosts]
+	_indoors = [traffic, people, lights, police, props, blitz, versus, circuit, taxi, bus_run, ghosts]
 	roof.bay_entered.connect(front_end.show_screen)
 	roof.beside.connect(front_end.show_beside)
 	roof.ramp_taken.connect(front_end.show_screen.bind("leaving"))
@@ -347,7 +373,7 @@ func _resume() -> void:
 
 ## The race mode in use: Checkpoint while in one of its races, otherwise Blitz.
 func race_mode() -> Blitz:
-	for m: Blitz in [versus, circuit]:
+	for m: Blitz in [versus, circuit, taxi, bus_run]:
 		if m and m.in_race():
 			return m
 	return blitz
@@ -389,6 +415,24 @@ func _on_race_finished(race: Dictionary, success: bool, seconds: float) -> void:
 		return  # the player already restarted
 	if mode is Versus:
 		info["standings"] = (mode as Versus).standings()
+	get_tree().paused = true
+	menu.open_results(info)
+
+
+## The end of a shift or a bus route: a medal opens the next one.
+func _on_job_finished(race: Dictionary, success: bool, _seconds: float, job: Job) -> void:
+	var id: String = race["id"]
+	var info := {"race": race, "success": success, "job": job.result.duplicate(), "score": job.score(), "races": job.races,
+			"medal_was": Medals.won(id), "unlocked_next": false}
+	info["record"] = SaveData.record_score(id, job.score())
+	info["best"] = SaveData.best_score(id)
+	if success:
+		var before := SaveData.unlocked(job.mode_id())
+		SaveData.unlock(int(race["index"]) + 2, job.mode_id())
+		info["unlocked_next"] = SaveData.unlocked(job.mode_id()) > before and int(race["index"]) + 1 < job.races.size()
+	await get_tree().create_timer(2.4, false).timeout
+	if job.race.get("id", "") != id or job.running or not job.at_finish():
+		return
 	get_tree().paused = true
 	menu.open_results(info)
 
@@ -456,7 +500,7 @@ func _travel_to(pos: Vector3, view := {}) -> void:
 
 
 func select_car(i: int) -> void:
-	if i == car_index or (blitz and (blitz.running or race_mode() is Versus)):
+	if i == car_index or (blitz and (blitz.running or race_mode() is Versus or race_mode() is Job)):
 		return
 	car_index = i
 	car.paint_override = front_end.paint_for(CARS[i]) if front_end else Color(0, 0, 0, 0)
@@ -602,6 +646,11 @@ func _on_go(setup: Dictionary) -> void:
 		v.level = int(setup.get("level", 0))
 		circuit.lap_choice = int(setup.get("laps", 0))
 		v.start(int(setup["race"]))
+	elif setup["mode"] in ["taxi", "bus"]:
+		var j: Job = bus_run if setup["mode"] == "bus" else taxi
+		SaveData.set_setting("last_race_name", j.races[int(setup["race"])]["name"])
+		j.time_choice = int(setup["time"])
+		j.start(int(setup["race"]))
 	else:
 		hud.set_mode_text("CRUISE")
 		var at := int(setup["start"])
@@ -789,6 +838,9 @@ func _autotest() -> void:
 	await _circuit_test()
 	await _ghost_test()
 	await _medal_test()
+	await _taxi_test()
+	await _bus_route_test()
+	await _bus_stop_test()
 	await _selector_test()
 	await _menu_test()
 	await _rooftop_test()
@@ -2097,6 +2149,281 @@ func _ubc_building_test() -> void:
 						"" if clear else ", hit something at %s" % (there.affine_inverse() * (hit["position"] as Vector3))])
 	_check(found.size() == 11, "%d of the 11 campus places are on the map" % found.size())
 	_log("campus buildings checked")
+
+
+## Pictures of a job at the moments asked for (--play).
+func _picture_job(what: PackedStringArray, path: String) -> void:
+	SaveData.path = "user://pictures.cfg"
+	var job: Job = bus_run if what[0] == "bus" else taxi
+	get_viewport().disable_3d = true
+	traffic.density = 1.0
+	people.density = 1.0
+	job.start(int(what[1]))
+	var bot := JobDriver.new()
+	add_child(bot)
+	await get_tree().physics_frame
+	bot.begin(job, versus, 0.6)
+	traffic.reset_around()
+	people.reset_around()
+	for moment in what[2].split("+"):
+		var ready := func() -> bool:
+			match moment:
+				"hail": return job.running and taxi.phase == Taxi.LOOKING and taxi.waiting.any(func(f): return Taxi._flat(taxi.at(f.from), car.ball.global_position) < 26.0)
+				"in": return taxi.phase == Taxi.BOARDING and taxi.aboard.person.pos.distance_to(car.ball.global_position) < 4.5
+				"ride": return taxi.phase == Taxi.CARRYING and taxi.patience < taxi._patience_all - 5.0
+				"arrive": return taxi.phase == Taxi.CARRYING and Taxi._flat(taxi.at(taxi.aboard.to), car.ball.global_position) < 45.0
+				"drop": return taxi.phase == Taxi.PAYING and taxi._pay < 0.2
+				"near": return bus_run.running and not bus_run.calling and bus_run.next > 1 and bus_run.metres_to_stop() < 24.0
+				"stop": return bus_run.calling and bus_run._open > 1.1 and bus_run.next > 1
+				"road": return bus_run.running and not bus_run.calling and bus_run.metres_to_stop() > 120.0 and bus_run.next > 1
+				"end": return menu.is_open()
+			return true
+		if moment == "end":
+			await get_tree().create_timer(1.0).timeout
+			if job == taxi:
+				taxi.time_left = 0.0
+				taxi.patience = 0.0
+			else:
+				bus_run._end_of_the_line()
+		while not ready.call():
+			await get_tree().physics_frame
+		get_viewport().disable_3d = false
+		hud.hide_help()
+		for n in 4:
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(path.replace(".png", "_%s.png" % moment))
+		print("saved %s   draws %d  tris %dk" % [moment, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000])
+		get_viewport().disable_3d = true
+
+
+## Waits up to `most` seconds for something to come true.
+func _until(what: Callable, most: float) -> bool:
+	for f in ceili(most * 60.0):
+		if what.call():
+			return true
+		await get_tree().physics_frame
+	return what.call()
+
+
+## Puts the car down at a spot on the road, stopped.
+func _park(at: Vector3, dir: Vector3) -> void:
+	car._teleport(car._surface_below(at + Vector3.UP * 3.0), atan2(-dir.x, -dir.z))
+
+
+## Taxi: everywhere anyone wants to go can be pulled up to, and a shift works: people get in,
+## the clock goes up, tips shrink, they pay, time runs out, and you get your own car back.
+func _taxi_test() -> void:
+	SaveData.path = "user://autotest_taxi.cfg"
+	SaveData.reset()
+	select_car(_car_named("Velox"))
+	traffic.density = 0.0
+	people.density = 0.0
+	for i in taxi.spots.size():
+		var what: String = taxi.spots[i]["name"]
+		var p := taxi.at(i)
+		var ground: Vector3 = car._surface_below(p + Vector3.UP * 3.0)
+		_check(absf(ground.y) < 0.3, "%s: the stopping place is at %.1f m" % [what, ground.y])
+		_check(_clear_box(p + Vector3.UP * 1.3, Vector3(2.6, 1.8, 2.6)), what + ": something solid where the cab stops")
+		_check(_clear_box(taxi.kerb(i) + Vector3.UP * 1.2, Vector3(0.4, 1.4, 0.4)), what + ": the passenger is inside something")
+		_check(taxi.kerb(i).distance_to(p) < 5.5, "%s: %.1f m from the cab to the kerb" % [what, taxi.kerb(i).distance_to(p)])
+	_check(taxi.races.size() == 6, "expected 6 taxi shifts")
+	for ri in taxi.races.size():
+		taxi.start(ri)
+		_check(taxi.waiting.size() >= 4, "%s: only %d people want a cab" % [taxi.race["name"], taxi.waiting.size()])
+		for f in taxi.waiting:
+			_check(f.metres >= float(taxi.race["least"]) and f.metres <= float(taxi.race["most"]) and f.price > 4.0, "%s: a fare of %.0f m for %.2f" % [taxi.race["name"], f.metres, f.price])
+	taxi.start(0)
+	_check(car.stats.display_name == "City Taxi", "you're not in the cab")
+	_check(await _until(func() -> bool: return taxi.running, 6.0), "the shift didn't start")
+	var f: Taxi.Fare = taxi.waiting[0]
+	_park(taxi.at(f.from), Vector3(taxi.spots[f.from]["dir"][0], 0, taxi.spots[f.from]["dir"][1]))
+	_check(await _until(func() -> bool: return taxi.phase == Taxi.BOARDING, 1.0), "nobody got in")
+	var before := taxi.time_left
+	_check(await _until(func() -> bool: return taxi.phase == Taxi.CARRYING, 6.0), "they never reached the car")
+	_check(taxi.time_left > before + 10.0, "picking someone up added no time")
+	await get_tree().create_timer(1.5).timeout
+	_check(hud._route.visible and hud._route_points.size() > 5, "no way there on the minimap")
+	var tip := taxi.tip_now()
+	_check(tip > 0.0, "no tip on offer at the start")
+	car.crashed.emit(14.0)
+	_check(taxi.tip_now() < tip or taxi.patience < taxi._patience_all - 8.0, "they didn't mind a crash")
+	# A wreck costs time but not the job.
+	taxi.patience = taxi._patience_all
+	_park(taxi.at(f.to), Vector3(taxi.spots[f.to]["dir"][0], 0, taxi.spots[f.to]["dir"][1]))
+	_check(await _until(func() -> bool: return taxi.fares == 1, 2.0), "they didn't get out")
+	_check(is_equal_approx(taxi.earned, f.price * 2.0), "a perfect ride of %.2f paid %.2f" % [f.price, taxi.earned])
+	_check(await _until(func() -> bool: return taxi.phase == Taxi.LOOKING, 3.0) and taxi.waiting.all(func(w: Taxi.Fare) -> bool: return w.mark.visible), "no more fares")
+	# Out of time with someone aboard: you can finish the ride.
+	f = taxi.waiting[0]
+	_park(taxi.at(f.from), Vector3(taxi.spots[f.from]["dir"][0], 0, taxi.spots[f.from]["dir"][1]))
+	await _until(func() -> bool: return taxi.phase == Taxi.CARRYING, 8.0)
+	taxi.time_left = 0.0
+	await get_tree().create_timer(0.3).timeout
+	_check(taxi.running, "the shift ended with someone still in the back")
+	taxi.earned = 500.0
+	taxi.result["score"] = 500.0
+	taxi.patience = 0.0
+	_check(await _until(func() -> bool: return not taxi.running, 1.0), "the shift never ended")
+	_check(await _until(func() -> bool: return menu.is_open(), 4.0), "no results after the shift")
+	_check(is_equal_approx(SaveData.best_score("first_fare"), 500.0) and Medals.won("first_fare") == Medals.GOLD, "the money wasn't saved")
+	_check(SaveData.unlocked("taxi") == 2, "a medal didn't open the next shift")
+	_restart_race()
+	_check(await _until(func() -> bool: return taxi.running, 5.0) and taxi.earned == 0.0 and car.stats.display_name == "City Taxi", "the shift didn't start again")
+	_check(people.riders.size() <= taxi.hopefuls + 1, "%d people left over from the last shift" % people.riders.size())
+	taxi.stop()
+	await get_tree().physics_frame
+	await get_tree().process_frame
+	_check(car.stats.display_name == "Velox" and car.controls_enabled and not race_mode().in_race(), "you didn't get your own car back")
+	_check(taxi.get_child_count() == 0 and people.riders.is_empty(), "markers or passengers left in the street")
+	_log("taxi: %d places checked" % taxi.spots.size())
+	SaveData.reset()
+	SaveData.path = "user://progress.cfg"
+
+
+## Bus routes: the whole line is open road with headroom for a bus, every bay is clear, and a run
+## works: doors, passengers, marks for lateness, comfort and parking, missed stops, the end.
+func _bus_route_test() -> void:
+	SaveData.path = "user://autotest_bus.cfg"
+	SaveData.reset()
+	select_car(_car_named("Velox"))
+	traffic.density = 0.0
+	people.density = 0.0
+	var space := get_world_3d().direct_space_state
+	_check(bus_run.races.size() == 8, "expected 8 bus routes")
+	for r: Dictionary in bus_run.races:
+		var what: String = r["name"]
+		var line: Array = r["line"]
+		for i in range(1, line.size()):
+			for up: float in [1.0, 3.3]:
+				var a := Vector3(line[i - 1][0], line[i - 1][1] + up, line[i - 1][2])
+				var b := Vector3(line[i][0], line[i][1] + up, line[i][2])
+				var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, 1))
+				_check(hit.is_empty(), "%s: something in the way at %s" % [what, b])
+		var at := -1
+		var due := -1
+		for st: Dictionary in r["stops"]:
+			_check(int(st["at"]) > at and int(st["due"]) > due, "%s: %s is out of order" % [what, st["label"]])
+			at = int(st["at"])
+			due = int(st["due"])
+			var p := Vector3(st["pos"][0], 0.0, st["pos"][1])
+			var d := Vector3(st["dir"][0], 0.0, st["dir"][1])
+			_check(p.distance_to(Vector3(line[at][0], 0, line[at][2])) < 6.0, "%s: %s isn't on the line" % [what, st["label"]])
+			for back: float in [0.0, 3.0, 6.0, 9.0]:
+				_check(_clear_box(p - d * back + Vector3.UP * 1.9, Vector3(2.0, 2.4, 2.0)), "%s: something solid in the bay at %s" % [what, st["label"]])
+			_check(_clear_box(Vector3(st["kerb"][0], 1.2, st["kerb"][1]), Vector3(0.4, 1.4, 0.4)), "%s: the queue at %s is inside something" % [what, st["label"]])
+	bus_run.start(0)
+	_check(car.stats.display_name == "Metro Bus" and car.ease_pedals > 0.0, "you're not in the bus")
+	_check(await _until(func() -> bool: return bus_run.running, 6.0), "the route didn't start")
+	var pull_in := func(i: int, off: float, out_by: float) -> void:
+		var d := bus_run.stop_dir(i)
+		_park(bus_run.stop_at(i) - d * (BusRun.FRONT_DOOR + off) + Vector3(d.z, 0, -d.x) * out_by, d)
+	await pull_in.call(0, 0.0, 4.5)
+	await get_tree().create_timer(0.5).timeout
+	_check(not bus_run.calling, "the doors opened out in the road")
+	pull_in.call(0, 0.0, 0.0)
+	_check(await _until(func() -> bool: return bus_run.calling, 1.5), "the doors didn't open at the stop")
+	_check(await _until(func() -> bool: return bus_run.next == 1 and not bus_run.calling, 10.0), "the doors never shut")
+	_check(bus_run.riding > 0 and bus_run.marks[0] > 95.0, "stop 1: %d on board, %.0f%%" % [bus_run.riding, bus_run.marks[0]])
+	car.crashed.emit(12.0)
+	_check(bus_run.comfort < 80.0, "nobody minded a crash")
+	bus_run.elapsed = float(bus_run.stops[1]["due"]) + 70.0
+	pull_in.call(1, 0.5, 0.2)
+	_check(await _until(func() -> bool: return bus_run.next == 2, 12.0) and bus_run.marks[1] < 90.0 and bus_run.punctual == 1, "a late, rough stop scored %s" % [bus_run.marks])
+	pull_in.call(2, -52.0, 0.0)
+	_check(await _until(func() -> bool: return bus_run.missed == 1 and bus_run.next == 3, 3.0), "driving past a stop wasn't a miss")
+	bus_run.next = bus_run.stops.size() - 1
+	bus_run._place_bays()
+	pull_in.call(bus_run.next, 0.0, 0.0)
+	_check(await _until(func() -> bool: return bus_run.at_finish(), 14.0) and bus_run.riding == 0, "the last stop didn't finish the route")
+	_check(await _until(func() -> bool: return menu.is_open(), 4.0) and SaveData.best_score("bus_5") > 0.0, "no results, or nothing saved")
+	_resume()
+	bus_run.stop()
+	await get_tree().process_frame
+	_check(car.stats.display_name == "Velox" and car.ease_pedals == 0.0 and bus_run.get_child_count() == 0, "the bus wasn't handed back")
+	_log("buses: 8 routes checked")
+	SaveData.reset()
+	SaveData.path = "user://progress.cfg"
+
+
+## The buses in the traffic pull in at their stops, except during races.
+func _bus_stop_test() -> void:
+	_check(traffic._stops.size() > 200, "only %d streets have bus stops" % traffic._stops.size())
+	car._teleport(car._surface_below(Vector3(620, 40, 250)), 0.0)
+	people.density = 0.0
+	traffic.density = 1.0
+	traffic.reset_around()
+	_check(traffic.stops_on, "the buses aren't serving their stops")
+	traffic.calls = 0
+	await _until(func() -> bool: return traffic.calls >= 3, 90.0)
+	var n := traffic.cars.filter(func(c: Traffic.TrafficCar) -> bool: return c.kind == Traffic.BUS).size()
+	_check(traffic.calls >= 3 and n >= 3, "%d buses, and only %d calls at stops in 90 s" % [n, traffic.calls])
+	print("  buses: %d around, %d calls at stops" % [n, traffic.calls])
+	blitz.start(0)
+	traffic.reset_around()
+	_check(not traffic.stops_on, "buses would stop during a race")
+	blitz.stop()
+	traffic.density = 0.0
+	traffic.reset_around()
+
+
+## Plays a whole shift or route with the robot. Returns [score, seconds, the driver's notes].
+func _play_job(job: Job, i: int, how_well: float, busy := 1.0) -> Array:
+	traffic.density = busy
+	people.density = busy
+	job.start(i)
+	var bot := JobDriver.new()
+	bot.racer_name = job.race["name"]
+	add_child(bot)
+	await get_tree().physics_frame
+	bot.begin(job, versus, how_well)
+	bot.keys = true
+	traffic.reset_around()
+	people.reset_around()
+	var ticks := 0
+	while job.in_race() and not job.at_finish() and ticks < 60 * 60 * 22:
+		await get_tree().physics_frame
+		ticks += 1
+	var out := [job.score(), job.elapsed, job.result.duplicate(), bot.rescues, bot.backups, bot.metres]
+	car.driver = null
+	bot.queue_free()
+	return out
+
+
+## What the robot scores in every shift and route, at three levels of skill: the medals in
+## tools/make_jobs.py are set from this. `--job=taxi|bus`, `--race=N`, `--runs=N`.
+func _job_target_test() -> void:
+	SaveData.path = "user://autotest_jobs.cfg"
+	var only := -1
+	var runs := 1
+	var which := ""
+	var levels: Array = [0.35, 0.65, 0.95]
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--race="):
+			only = int(a.get_slice("=", 1))
+		elif a.begins_with("--runs="):
+			runs = int(a.get_slice("=", 1))
+		elif a.begins_with("--job="):
+			which = a.get_slice("=", 1)
+		elif a.begins_with("--skill="):
+			levels = [float(a.get_slice("=", 1))]
+	for job: Job in [taxi, bus_run]:
+		if which != "" and job.mode_id() != which:
+			continue
+		for i in job.races.size():
+			if only >= 0 and i != only:
+				continue
+			for level: float in levels:
+				for n in runs:
+					var got: Array = await _play_job(job, i, level)
+					print("  JOB %-18s skill %.2f: %s in %s, %.1f km, %d rescues, %d stuck   %s" % [job.races[i]["name"], level, Medals.say(job.races[i]["id"], got[0]),
+							Menu.clock(got[1]), got[5] / 1000.0, got[3], got[4], got[2]])
+					get_tree().paused = false
+					menu.close()
+	taxi.stop()
+	bus_run.stop()
+	SaveData.reset()
+	SaveData.path = "user://progress.cfg"
 
 
 ## Out to UBC: over the join between the two map pieces at speed on every road that crosses it,
@@ -3521,6 +3848,10 @@ func _screenshot(path: String) -> void:
 				get_tree().quit()
 				return
 			drive = 0.0
+		elif a.begins_with("--play="):
+			await _picture_job(a.get_slice("=", 1).split(","), path)
+			get_tree().quit()
+			return
 		elif a.begins_with("--time="):
 			time_of_day.apply(int(a.get_slice("=", 1)))
 			hud.toast("")
@@ -3627,6 +3958,13 @@ func _screenshot(path: String) -> void:
 				if b.begins_with("--open-list="):
 					drop = int(b.get_slice("=", 1))
 			SaveData.set_setting("mode", "circuit" if "--circuit-menu" in OS.get_cmdline_user_args() else ("checkpoint" if "--versus-menu" in OS.get_cmdline_user_args() else "blitz"))
+			for b in OS.get_cmdline_user_args():
+				if b.begins_with("--kind="):  # which races (or jobs) the Races and Records panels show
+					front_end.mode = b.get_slice("=", 1)
+					SaveData.set_setting("race_kind", front_end.mode)
+					SaveData.set_setting("mode", front_end.mode)
+					SaveData.unlock(4, front_end.mode)
+					front_end._record_tab = front_end.mode
 			var which := a.get_slice("=", 1)
 			if which == "pause":
 				get_tree().paused = true
@@ -3993,7 +4331,7 @@ func _prop_test() -> void:
 	_check(moved == 0, "%d lamps are lost after being knocked down and put back" % moved)
 	props.reset()
 	_check(props._down.count(1) == 0, "props still down after a reset")
-	_check(sfx._clanks.size() == 7, "the knock sounds weren't ready")
+	_check(sfx._clanks.size() == StreetProps.KINDS.size(), "the knock sounds weren't ready")
 	var slowest := 0
 	for k in StreetProps.KINDS.size():
 		var run2 := _run_at(k, props._first_lamp if k == StreetProps.LAMP else 0)

@@ -92,6 +92,9 @@ var in_brake := 0.0
 @export var wedged_turn := 1.8
 var _touching := 0.0  # > 0: the nose or tail is against a wall
 var in_steer := 0.0
+## Buses, when you're carrying people: how fast the pedals go down (full travel a second), so a key
+## can be used gently. 0: at once.
+var ease_pedals := 0.0
 
 @export_group("Contact")
 ## Walls. Speed lost along a wall for every m/s that was headed into it, and the steady
@@ -328,8 +331,13 @@ func _physics_process(delta: float) -> void:
 	if driver:
 		driver.drive(delta)
 	else:
-		in_throttle = Input.get_action_strength("accelerate")
-		in_brake = Input.get_action_strength("brake")
+		var gas := Input.get_action_strength("accelerate")
+		var stop := Input.get_action_strength("brake")
+		if ease_pedals > 0.0:
+			gas = minf(gas, in_throttle + ease_pedals * delta)
+			stop = minf(stop, in_brake + ease_pedals * delta)
+		in_throttle = gas
+		in_brake = stop
 		in_steer = Input.get_action_strength("steer_left") - Input.get_action_strength("steer_right")
 		in_handbrake = Input.is_action_pressed("handbrake")
 	var throttle := in_throttle

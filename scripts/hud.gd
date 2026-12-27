@@ -60,6 +60,15 @@ var _map_viewport: SubViewport
 var _map_cam: Camera3D
 var _arrow: Polygon2D
 var _map_timer := 0.0
+var _job := false  # Taxi or Bus: a score and a bar where the place goes
+var _job_bar: Control
+var _job_fill: ColorRect
+var _job_name: Label
+var _job_dots: Array[Polygon2D] = []
+var _job_marks: Array = []
+var _route: Line2D
+var _route_points := PackedVector3Array()
+var _metres := -1.0  # to go, if it isn't as the crow flies
 var _toast: Label
 var _toast_time := 0.0
 var _area: Label
@@ -128,9 +137,92 @@ func set_race(race: Dictionary) -> void:
 	_race_arrow.visible = _in_race
 	_cp_marker.visible = _in_race
 	var kind := String(race.get("mode", "blitz"))
-	_versus = _in_race and kind != "blitz"
-	_place_box.visible = _versus
+	_job = _in_race and kind in ["taxi", "bus"]
+	_versus = _in_race and kind != "blitz" and not _job
+	_place_box.visible = _versus or _job
+	_job_bar.visible = false
+	_job_name.visible = false
+	_metres = -1.0
+	_place_label.add_theme_font_size_override("font_size", 56 if _job else 72)
+	_place_of.add_theme_font_size_override("font_size", 18 if _job else 24)
+	(_place_box as VBoxContainer).add_theme_constant_override("separation", 5 if _job else -10)
+	_race_arrow.color = Color(1.0, 0.85, 0.15)
+	_cp_marker.color = Color(1.0, 0.85, 0.15)
+	if not _job:
+		set_job_marks([])
+		set_job_route(PackedVector3Array())
 	_mode.text = ("%s  ·  %s" % [kind.to_upper(), String(race["name"]).to_upper()]) if _in_race else "CRUISE"
+
+
+## The HUD in Taxi and Bus: {timer, hurry, line, target, big, small, bar (0 to 1, or -1: none),
+## bar_name, marks: [[place, colour]], colour; metres: how far to go, if not in a straight line}.
+func update_job(s: Dictionary) -> void:
+	_race_timer.text = s["timer"]
+	_race_timer.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3) if s["hurry"] else Color(1, 1, 1))
+	_race_info.text = s["line"]
+	_race_target = s["target"]
+	_metres = float(s.get("metres", -1.0))
+	_race_arrow.color = s["colour"]
+	_cp_marker.color = s["colour"]
+	_place_label.text = s["big"]
+	_place_label.add_theme_color_override("font_color", Color(1, 1, 1))
+	_place_of.text = s["small"]
+	var bar := float(s["bar"])
+	_job_bar.visible = bar >= 0.0
+	_job_name.visible = bar >= 0.0
+	if bar >= 0.0:
+		_job_name.text = s["bar_name"]
+		_job_fill.size = Vector2((BAR.x - 4.0) * clampf(bar, 0.0, 1.0), BAR.y - 4.0)
+		_job_fill.color = Color(1.0, 0.3, 0.2).lerp(Color(1.0, 0.8, 0.15), clampf(bar / 0.45, 0.0, 1.0)) if bar < 0.45 \
+				else Color(1.0, 0.8, 0.15).lerp(Color(0.45, 0.85, 0.4), clampf((bar - 0.45) / 0.35, 0.0, 1.0))
+	set_job_marks(s["marks"])
+
+
+## People after a cab, on the minimap: [[place, colour]].
+func set_job_marks(list: Array) -> void:
+	_job_marks = list
+	while _job_dots.size() < list.size():
+		var dot := Polygon2D.new()
+		dot.polygon = PackedVector2Array([Vector2(0, -6), Vector2(4.2, -4.2), Vector2(6, 0), Vector2(4.2, 4.2), Vector2(0, 6), Vector2(-4.2, 4.2), Vector2(-6, 0), Vector2(-4.2, -4.2)])
+		var edge := Line2D.new()
+		edge.points = dot.polygon
+		edge.closed = true
+		edge.width = 1.5
+		edge.default_color = Color(0, 0, 0, 0.85)
+		dot.add_child(edge)
+		_map_overlay.add_child(dot)
+		_job_dots.append(dot)
+	for i in _job_dots.size():
+		_job_dots[i].visible = i < list.size()
+		if i < list.size():
+			_job_dots[i].color = list[i][1]
+
+
+## A bus route to draw on the minimap (none: empty).
+func set_job_route(points: PackedVector3Array) -> void:
+	_route_points = points
+	if points.is_empty():
+		_route.visible = false
+
+
+func _show_job(p: Vector3) -> void:
+	var half := MINIMAP_SIZE * 0.5
+	var scale := MINIMAP_SIZE / _map_cam.size
+	for i in _job_marks.size():
+		var off := Vector2(_job_marks[i][0].x - p.x, _job_marks[i][0].z - p.z) * scale
+		if maxf(absf(off.x), absf(off.y)) > half - 7.0:
+			off *= (half - 7.0) / maxf(absf(off.x), absf(off.y))  # round the edge
+		_job_dots[i].position = Vector2(half, half) + off
+	if _route_points.is_empty():
+		return
+	# Only the part of it that's on the map just now: the longest run of points nearby.
+	var pts := PackedVector2Array()
+	var reach := _map_cam.size * 0.5 + 12.0
+	for q in _route_points:
+		if absf(q.x - p.x) < reach and absf(q.z - p.z) < reach:
+			pts.append(Vector2(half, half) + Vector2(q.x - p.x, q.z - p.z) * scale)
+	_route.points = pts
+	_route.visible = pts.size() > 1
 
 
 ## Opponents (scripts/racer.gd) to show on the minimap.
@@ -260,7 +352,9 @@ func _process(delta: float) -> void:
 		var to := _race_target - p
 		var bearing := atan2(-to.x, -to.z)
 		_race_arrow.rotation = -angle_difference(car.heading, bearing)
-		_race_dist.text = "%d m" % roundi(Vector2(to.x, to.z).length())
+		_race_dist.text = "%d m" % roundi(_metres if _metres >= 0.0 else Vector2(to.x, to.z).length())
+		if _job:
+			_show_job(p)
 		# Checkpoint on the minimap (north-up), pinned to the edge when off the map.
 		var half := MINIMAP_SIZE * 0.5
 		var off := Vector2(to.x, to.z) / _map_cam.size * MINIMAP_SIZE
@@ -397,7 +491,7 @@ func _build_chase_banner(root: Control) -> void:
 	var box := VBoxContainer.new()
 	box.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	box.position = Vector2(-40, 132)
+	box.position = Vector2(-40, 150)
 	box.add_theme_constant_override("separation", 0)
 	box.visible = false
 	root.add_child(box)
@@ -504,6 +598,18 @@ func _build_race_hud(root: Control) -> void:
 	pb.add_child(_place_label)
 	_place_of = _label("", 24, HORIZONTAL_ALIGNMENT_RIGHT)
 	pb.add_child(_place_of)
+	_job_name = _label("", 14, HORIZONTAL_ALIGNMENT_RIGHT)
+	pb.add_child(_job_name)
+	_job_bar = ColorRect.new()
+	(_job_bar as ColorRect).color = Color(0, 0, 0, 0.55)
+	_job_bar.custom_minimum_size = BAR
+	_job_bar.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_job_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pb.add_child(_job_bar)
+	_job_fill = ColorRect.new()
+	_job_fill.position = Vector2(2, 2)
+	_job_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_job_bar.add_child(_job_fill)
 	# Direction arrow under the timer.
 	var holder := Control.new()
 	holder.custom_minimum_size = Vector2(0, 70)
@@ -568,6 +674,13 @@ func _build_minimap(root: Control) -> void:
 	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	container.add_child(overlay)
 	_map_overlay = overlay
+	overlay.clip_contents = true
+	_route = Line2D.new()
+	_route.width = 5.0
+	_route.default_color = Color(0.35, 0.72, 1.0, 0.75)
+	_route.joint_mode = Line2D.LINE_JOINT_ROUND
+	_route.visible = false
+	overlay.add_child(_route)
 	_arrow = Polygon2D.new()
 	_arrow.polygon = PackedVector2Array([Vector2(0, -10), Vector2(7, 8), Vector2(0, 4), Vector2(-7, 8)])
 	_arrow.color = Color(1.0, 0.2, 0.15)

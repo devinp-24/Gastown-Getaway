@@ -29,6 +29,20 @@ static func record_time(race_id: String, seconds: float) -> bool:
 	return true
 
 
+## Best score in a job (Taxi: dollars, Bus: per cent), or 0.0 if never done.
+static func best_score(id: String) -> float:
+	return float(_load().get_value("score", id, 0.0))
+
+
+static func record_score(id: String, score: float) -> bool:
+	var cfg := _load()
+	if score <= float(cfg.get_value("score", id, 0.0)):
+		return false
+	cfg.set_value("score", id, score)
+	cfg.save(path)
+	return true
+
+
 ## Best finishing place in a race against opponents, or 0 if never finished.
 static func best_place(race_id: String) -> int:
 	return int(_load().get_value("place", race_id, 0))

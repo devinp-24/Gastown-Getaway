@@ -89,6 +89,9 @@ func open_results(info: Dictionary) -> void:
 		_new_car(won[0], open_results.bind(info))
 		return
 	var r: Dictionary = info["race"]
+	if info.has("job"):
+		_job_results(info)
+		return
 	if info.has("standings"):
 		_versus_results(info)
 		return
@@ -112,6 +115,37 @@ func open_results(info: Dictionary) -> void:
 	var next := int(r["index"]) + 1
 	if info["success"] and next < races.size():
 		_button("Next race: %s" % races[next]["name"], func(): race_chosen.emit(next))
+	_ways_on()
+	_show()
+
+
+## After a shift in the taxi, or a bus route. info also has: job (Job.result), score.
+func _job_results(info: Dictionary) -> void:
+	var r: Dictionary = info["race"]
+	var j: Dictionary = info["job"]
+	var bus: bool = r["mode"] == "bus"
+	_clear("END OF THE LINE" if bus else "SHIFT OVER")
+	_note(r["name"])
+	_note(Medals.say(r["id"], info["score"]) if bus else "You made  %s" % Taxi.money(info["score"]), 34)
+	if bus:
+		_note("%d of %d stops on time   ·   comfort %d%%   ·   %d passengers%s" % [j["on_time"], j["stops"], roundi(j["comfort"]), j["carried"],
+				"   ·   %d missed" % j["missed"] if int(j["missed"]) > 0 else ""])
+	else:
+		_note("%d fare%s   ·   %s in tips%s" % [j["fares"], "" if int(j["fares"]) == 1 else "s", Taxi.money(j["tips"]),
+				"   ·   best: %s to %s" % [Taxi.money(j["best"]), j["best_to"]] if float(j["best"]) > 0.0 else ""])
+	if info["record"]:
+		_note("NEW RECORD!", 24, Color(1.0, 0.85, 0.2))
+	elif float(info["best"]) > 0.0:
+		_note("Best  %s" % Medals.say(r["id"], info["best"]))
+	info["medal_time"] = info["score"]
+	_medals(info)
+	var next := int(r["index"]) + 1
+	if info.get("unlocked_next", false):
+		_note("New %s unlocked: %s" % ["route" if bus else "shift", info["races"][next]["name"]], 18, Color(0.5, 1.0, 0.6))
+	elif not info["success"] and next < info["races"].size():
+		_note("Win a medal to open the next %s." % ("route" if bus else "shift"), 16)
+	if next < info["races"].size() and SaveData.unlocked(r["mode"]) > next:
+		_button("Next %s: %s" % ["route" if bus else "shift", info["races"][next]["name"]], func(): race_chosen.emit(next))
 	_ways_on()
 	_show()
 
@@ -198,7 +232,7 @@ func _medals(info: Dictionary) -> void:
 				28, Medals.COLOURS[got], UiKit.BOLD))
 	if got != Medals.GOLD:
 		row.add_child(MedalIcon.new(got + 1, 26.0, true))
-		row.add_child(UiKit.label("%s:  %s" % [Medals.NAMES[got + 1], Medals.clock(times[got])], 22, UiKit.DIM, UiKit.SEMI))
+		row.add_child(UiKit.label("%s:  %s" % [Medals.NAMES[got + 1], Medals.say(id, times[got])], 22, UiKit.DIM, UiKit.SEMI))
 	_panel.add_child(row)
 
 

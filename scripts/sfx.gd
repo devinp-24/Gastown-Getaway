@@ -43,7 +43,7 @@ func _ready() -> void:
 
 func _make_clanks() -> void:
 	var made: Array[AudioStreamWAV] = []
-	for k in 7:
+	for k in 8:
 		made.append(_make_clank(k))
 	_clanks = made
 
@@ -83,6 +83,21 @@ func checkpoint() -> void:
 
 func finish() -> void:
 	_play("finish", [[523.0, 0.0, 0.18], [659.0, 0.15, 0.18], [784.0, 0.3, 0.18], [1047.0, 0.45, 0.5]])
+
+
+## A bus's doors: open, or shut.
+func doors(open: bool) -> void:
+	_play("doors_open" if open else "doors_shut", [[988.0, 0.0, 0.16], [1319.0, 0.12, 0.3]] if open else [[1319.0, 0.0, 0.12], [988.0, 0.1, 0.2]], -10.0)
+
+
+## A fare paid.
+func cash() -> void:
+	_play("cash", [[1568.0, 0.0, 0.07], [2093.0, 0.06, 0.09], [2637.0, 0.13, 0.32]], -8.0)
+
+
+## Someone's got in.
+func aboard() -> void:
+	_play("aboard", [[587.0, 0.0, 0.1], [880.0, 0.08, 0.18]], -7.0)
 
 
 func fail() -> void:
@@ -137,7 +152,7 @@ func _make_clank(kind: int) -> AudioStreamWAV:
 	# [length, thud pitch, thud, ring pitch, ring, how fast the ring dies]
 	var how: Array = [
 		[0.7, 170.0, 0.9, 640.0, 0.25, 13.0], [0.7, 110.0, 1.0, 420.0, 0.3, 11.0], [0.8, 210.0, 0.7, 890.0, 0.35, 10.0],
-		[0.8, 90.0, 0.9, 1250.0, 0.35, 8.0], [0.7, 260.0, 0.3, 1900.0, 0.5, 9.0], [0.9, 230.0, 0.3, 1500.0, 0.5, 7.0],
+		[0.8, 90.0, 0.9, 1250.0, 0.35, 8.0], [0.7, 260.0, 0.3, 1900.0, 0.5, 9.0], [0.9, 230.0, 0.3, 1500.0, 0.5, 7.0], [0.9, 230.0, 0.3, 1400.0, 0.5, 6.0],
 		[1.5, 80.0, 0.9, 520.0, 0.6, 3.6]][kind]
 	var count := int(how[0] * RATE)
 	var data := PackedByteArray()

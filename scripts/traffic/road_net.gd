@@ -264,6 +264,7 @@ func edges_near(pos: Vector3, radius: float) -> Array:
 # --- Finding a way through the streets (police) -------------------------------------------
 
 var _star: AStar3D
+var _legal: AStar3D  # the same, but only the way the traffic goes
 var _between := {}  # Vector2i(node, node) -> shortest edge joining them
 
 
@@ -276,14 +277,21 @@ func get_ready() -> void:
 func _build_star() -> void:
 	_star = AStar3D.new()
 	_star.reserve_space(maxi(node_pos.size(), 1))
+	_legal = AStar3D.new()
+	_legal.reserve_space(maxi(node_pos.size(), 1))
 	for n in node_pos.size():
 		_star.add_point(n, node_pos[n])
+		_legal.add_point(n, node_pos[n])
 	for e in e_len.size():
 		var a := e_from[e]
 		var b := e_to[e]
 		if a == b:
 			continue
 		_star.connect_points(a, b)
+		if lanes(e, 1) > 0 and e_oneway[e] != -1:
+			_legal.connect_points(a, b, false)
+		if lanes(e, -1) > 0 and e_oneway[e] != 1:
+			_legal.connect_points(b, a, false)
 		for key: Vector2i in [Vector2i(a, b), Vector2i(b, a)]:
 			if not _between.has(key) or e_len[e] < e_len[_between[key]]:
 				_between[key] = e
@@ -317,8 +325,9 @@ func locate(pos: Vector3, reach := 40.0) -> Array:
 ## points down the middle of the road every `step` metres, with the road's width at each,
 ## as [PackedVector3Array, PackedFloat32Array]. It runs on for `beyond` metres past the end
 ## in the direction `heading_for`, and is cut off after `most` metres. [] if there's no way.
+## `legal`: only the way the traffic goes, after all.
 func route(from: Vector3, facing: Vector3, to: Vector3, heading_for: Vector3, step := 4.0,
-		beyond := 40.0, most := 420.0) -> Array:
+		beyond := 40.0, most := 420.0, legal := false) -> Array:
 	if _star == null:
 		_build_star()
 	var s := locate(from)
@@ -332,7 +341,8 @@ func route(from: Vector3, facing: Vector3, to: Vector3, heading_for: Vector3, st
 	var raw := PackedVector3Array()
 	var wide := PackedFloat32Array()
 	var into := 1  # which way we drive along the last road
-	if se == te:
+	var star := _legal if legal else _star
+	if se == te and (not legal or _may(se, 1 if td >= sd else -1)):
 		into = 1 if td >= sd else -1
 		_stretch(raw, wide, se, sd, td)
 	else:
@@ -340,17 +350,21 @@ func route(from: Vector3, facing: Vector3, to: Vector3, heading_for: Vector3, st
 		var way := PackedInt64Array()
 		var out_dir := 1
 		for sdir: int in [1, -1]:
+			if legal and not _may(se, sdir):
+				continue
 			var a := end_node(se, sdir)
 			var first := e_len[se] - sd if sdir > 0 else sd
 			# Turning round costs time.
 			if tangent_at(se, sd, sdir).dot(facing) < 0.0:
 				first += 45.0
 			for tdir: int in [1, -1]:
+				if legal and not _may(te, tdir):
+					continue
 				var b := start_node(te, tdir)
 				var last := td if tdir > 0 else e_len[te] - td
 				if first + last + node_pos[a].distance_to(node_pos[b]) >= best:
 					continue
-				var ids := _star.get_id_path(a, b)
+				var ids := star.get_id_path(a, b)
 				if ids.is_empty():
 					continue
 				var cost := first + last
@@ -375,6 +389,10 @@ func route(from: Vector3, facing: Vector3, to: Vector3, heading_for: Vector3, st
 			into = 1 if tangent_at(te, td, 1).dot(heading_for) >= 0.0 else -1
 		_stretch(raw, wide, te, td, clampf(td + beyond * into, 0.0, e_len[te]))
 	return _even_out(raw, wide, step, most)
+
+
+func _may(e: int, dir: int) -> bool:
+	return lanes(e, dir) > 0 and e_oneway[e] != -dir
 
 
 ## Adds a road's centreline between two distances along it.

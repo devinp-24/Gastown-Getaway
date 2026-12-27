@@ -12,10 +12,12 @@ extends Node3D
 
 const DATA := ["res://map/props.json", "res://map/west_props.json"]
 const CELL := 8.0
-const LAMP := 6
+const STOPS := "res://races/bus_stops.json"
+const STOP := 6
+const LAMP := 7
 ## Nothing stands closer than this to a circuit's barriers.
 const WALL_ROOM := 1.0
-## In the order of props.json, then lamps. r: half its width. mass: of the flying body.
+## In the order of props.json, then bus stops and lamps. r: half its width. mass: of the flying body.
 ## loss: share of its speed a car loses. low: slower than this (m/s) it just stops you.
 ## size, mid: the body's box and the height of its middle.
 const KINDS := [
@@ -25,6 +27,7 @@ const KINDS := [
 	{"name": "hydrant", "r": 0.2, "loss": 0.035, "low": 3.0, "size": Vector3(0.36, 0.75, 0.36), "mid": 0.38},
 	{"name": "meter", "r": 0.1, "loss": 0.01, "low": 1.5, "size": Vector3(0.2, 1.4, 0.16), "mid": 0.75},
 	{"name": "sign", "r": 0.1, "loss": 0.012, "low": 1.5, "size": Vector3(0.45, 2.4, 0.1), "mid": 1.3},
+	{"name": "bus stop", "r": 0.1, "loss": 0.0, "low": 1.5, "size": Vector3(0.5, 2.9, 0.1), "mid": 1.5},
 	{"name": "lamp", "r": 0.16, "loss": 0.05, "low": 4.0, "size": Vector3(0.24, 7.0, 0.24), "mid": 3.5},
 ]
 const BOXES := [Color(0.95, 0.78, 0.1), Color(0.1, 0.32, 0.75), Color(0.8, 0.12, 0.12), Color(0.12, 0.5, 0.25), Color(0.95, 0.45, 0.1)]
@@ -76,6 +79,9 @@ func _ready() -> void:
 		var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
 		for p: Array in d["props"]:
 			_add(int(p[0]), Vector3(p[1], 0.0, p[2]), p[3], int(p[4]))
+	for s: Array in (JSON.parse_string(FileAccess.get_file_as_string(STOPS)) as Dictionary)["stops"]:
+		if s.size() > 3:
+			_add(STOP, Vector3(s[3], 0.0, s[4]), s[5], 0)
 	_first_lamp = _kind.size()
 	for l: Array in city._data.get("lamps", []):
 		_add(LAMP, Vector3(l[0], float(l[3]) if l.size() > 3 else 0.0, l[1]), l[2], 0)
@@ -436,6 +442,13 @@ func _mesh(kind: int) -> ArrayMesh:
 			_tube(st, 0.035, 2.45, Transform3D(Basis(), Vector3(0, 1.22, 0)), steel, 6)
 			_box(st, Vector3(0.44, 0.6, 0.03), Vector3(0, 2.1, -0.04), Color(0.95, 0.95, 0.95))
 			_box(st, Vector3(0.3, 0.3, 0.02), Vector3(0, 2.18, -0.06), Color(0.1, 0.45, 0.25))
+		STOP:
+			_tube(st, 0.04, 2.9, Transform3D(Basis(), Vector3(0, 1.45, 0)), steel, 6)
+			_box(st, Vector3(0.5, 0.7, 0.04), Vector3(0, 2.5, 0), Color(0.05, 0.2, 0.5))
+			for z: float in [-0.025, 0.025]:  # a little white bus on both faces
+				_box(st, Vector3(0.34, 0.2, 0.012), Vector3(0, 2.62, z), Color(0.95, 0.95, 0.95))
+				_box(st, Vector3(0.28, 0.07, 0.022), Vector3(0, 2.65, z), Color(0.05, 0.2, 0.5))
+				_box(st, Vector3(0.4, 0.09, 0.012), Vector3(0, 2.28, z), Color(1.0, 0.8, 0.12))
 	var m := ArrayMesh.new()
 	st.commit(m)
 	return m

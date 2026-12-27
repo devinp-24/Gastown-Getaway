@@ -50,6 +50,9 @@ the content rule.
 - `races/medals.json` comes from `tools/make_medals.py`; redo it after changing the races, the cars or the
   driving, then run `--only=medal`. After touching race modes or ghosts, run `--only=ghost`. See "Ghosts and
   medals" in `docs/DESIGN.md`.
+- Taxi and Bus (`races/taxi.json`, `races/bus.json`, `races/bus_stops.json`) come from `tools/make_jobs.py`:
+  never hand-edit them, rebuild them after the map, then run `--only=taxi,bus_route,bus_stop`. Traffic buses must not
+  pull in at stops during races. See "Jobs" in `docs/DESIGN.md`.
 - Which cars start locked is in `scripts/garage.gd`; check with `--only=garage`.
 - After changing damage or police numbers, run `--only=damage`, `--only=police` and a few
   `--only=chase` runs (see "Police" in `docs/DESIGN.md`), plus `--only=checkpoint --all-races`:

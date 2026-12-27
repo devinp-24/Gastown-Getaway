@@ -141,9 +141,10 @@ Agreed after that, in this order (not started):
     a few at a time. Two or three secret cars can't be won by racing, only found: parked under a cover
     somewhere, with a clue instead of a map marker. They should be odd and special, not the
     fastest, and stay out of the opponents' pool. Dev makes the models and picks the hiding places.
-12. **Taxi mode.** Pick people up and drop them at real landmarks; each fare adds time to the clock.
-13. **Bus driver mode.** Drive a real route, stop on time, go easy on the passengers. Traffic buses
-    start pulling in at the real stops too, and are more common on the main bus streets.
+12. **Taxi mode** ✅ Pick people up and drop them at real landmarks; each fare adds time to the clock.
+    See "Jobs" below. (Done before 11, while Dev makes the secret cars.)
+13. **Bus driver mode** ✅ Drive a real route, stop on time, go easy on the passengers. Traffic buses
+    pull in at the real stops too, and are more common on the main bus streets.
 14. **World leaderboard.** Best times online, with a board per car. Each time is sent with its ghost,
     so anyone can race the record and a faked time shows. Needs a small online service, not multiplayer.
 15. **Cops & Robbers online.** Godot's high-level multiplayer API; host on one PC, friends join.
@@ -231,6 +232,35 @@ new piece uses the same code as downtown (`build_city.py`), with its own lists.
 - **Tests**: `--only=ubc` drives the four roads over the join both ways at speed, then all the way from
   Senakw to the Clock Tower (8.9 km), and checks for traffic and people on campus. `--only=ubc_buildings`
   checks the ones in `campus.gd` are solid, and open where you can go in (through Rec North, onto the court).
+
+## Jobs: Taxi and Bus
+
+`scripts/job.gd` (extends `blitz.gd`) is what they share: it puts you in the job's vehicle and gives your
+own car back after, listens for crashes, and ends with a score instead of a time. Medals for them are
+scores where more is better (`Medals.scored()`), and a medal opens the next one.
+
+- **Taxi** (`scripts/taxi.gd`, six shifts). Six people near you are hailing a cab, marked by how far they're
+  going (green, amber, red). Stop beside one (within 9 m) and they get in. Each pickup adds time for the
+  distance, plus the drive to them, at a pace that gets 12% quicker every fare, so every shift ends in the
+  end. The tip starts at 100% of the fare and drains; crashes take chunks out of it. When the clock runs out
+  you may finish the ride you're on while there's still a tip. The minimap shows the legal way there
+  (`RoadNet.route(..., legal)`), worked out again if you go your own way.
+- **Bus** (`scripts/bus_run.gd`, eight real routes). Stop with the front door in the bay (within 5 m along it and
+  1.9 m of the kerb lane mark) and the doors open by themselves. Each stop is marked on the timetable (40%), comfort since
+  the last one (45%) and parking (15%). Being early costs nothing. Comfort drops for braking over 5.6 m/s²,
+  cornering over 5.2 m/s² and crashes. The pedals ease in (`car.ease_pedals`), so a key can be used gently.
+  A stop you drive past scores nothing.
+- **People** getting on and off are `Pedestrians.riders`: they still leap out of the way.
+- **Data** comes from `tools/make_jobs.py`: places snapped to a kerb with the road distance between each
+  pair, and the routes, matched from OpenStreetMap's own route lines onto our streets. Rebuild it after
+  the map. Some real routes use streets we don't have, so the 68 stays on Marine Drive past Lower Mall,
+  and the 42 ends at Tolmie, before its turning loop.
+- **Traffic buses** call at all 460 real stops for 4 to 8 seconds, and there are more of them on bus streets.
+  Not during races (`traffic.stops_wanted`), so the races stay as they were tuned. The bus stop signs are
+  street props that cost you no speed.
+- **Targets and timetables** come from a robot (`scripts/job_driver.gd`) that plays every job as if on a
+  keyboard: `--only=job_target [--job=taxi|bus] [--race=N] [--skill=0.65]`. Then set `secs` and `targets` in
+  `make_jobs.py`. Other tests: `--only=taxi,bus_route,bus_stop`. Pictures: `--screenshot=... --play=taxi,0,hail+ride+drop`.
 
 ## Checkpoint races (Milestone 5)
 

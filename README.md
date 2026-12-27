@@ -3,7 +3,8 @@
 A free-roam arcade city racer set in Vancouver, inspired by **Midtown Madness** (1999).
 Built with Godot 4.8, runs on macOS (Intel and Apple Silicon) and Windows.
 
-**Status:** UBC's best-loved places, modelled from photos: Chaucer Hall, Marine Drive, Computer Science,
+**Status:** go to work: drive a taxi around town against the clock, or a city bus on eight real
+Vancouver routes. Before that: UBC's best-loved places, modelled from photos: Chaucer Hall, Marine Drive, Computer Science,
 Rec North, the outdoor court and the Rose Garden. Before that: race the ghost of your own best run, or a friend's, and go for bronze, silver and gold in
 every race. Before that: UBC, the whole campus, from the Clock Tower to the Museum of
 Anthropology, and the real roads there from Kits. Before that: the main menu became a place: a rooftop car meet at night that you drive around,
@@ -24,6 +25,7 @@ sedans that only appear in traffic, so racers stand out. Next up: hidden collect
 ![Gastown Getaway: the rooftop menu](docs/menu.png)
 ![Gastown Getaway: racing a ghost](docs/ghost.png)
 ![Gastown Getaway: the UBC campus](docs/ubc.png)
+![Gastown Getaway: Taxi and Bus](docs/jobs.png)
 ![Gastown Getaway: Chaucer Hall, Computer Science, Marine Drive, the court, Rec North and the Rose Garden](docs/campus.png)
 ![Gastown Getaway: Science World](docs/screenshot.png)
 ![Gastown Getaway: downtown from above](docs/aerial.png)

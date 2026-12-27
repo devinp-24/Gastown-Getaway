@@ -20,6 +20,10 @@ python3 tools/make_props.py
 python3 tools/osm_extract.py Vancouver.osm.pbf build/west_raw.pkl 49.2425 49.288 -123.264 -123.1655
 python3 tools/build_west.py build/west_raw.pkl map/
 python3 tools/make_props.py west
+
+# Taxi and Bus: places, routes and stops on the new streets
+python3 tools/osm_buses.py Vancouver.osm.pbf build/buses.pkl
+python3 tools/make_jobs.py build/osm_raw.pkl build/west_raw.pkl build/buses.pkl
 ```
 
 Then open the project in Godot so it re-imports `vancouver.glb` and `west.glb`.

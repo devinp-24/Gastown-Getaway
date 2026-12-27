@@ -52,12 +52,16 @@ const MODES := [
 	["blitz", "Blitz", "Swing through the checkpoints, in order, and make the finish before the clock runs out. Any route you like."],
 	["checkpoint", "Checkpoint", "Race other drivers through the checkpoints, in order. First to the finish wins. Any route you like."],
 	["circuit", "Circuit", "Laps of a closed course against other drivers. Barriers up, traffic out: nothing but racing."],
+	["taxi", "Taxi", "Pick people up, get them there fast, and mind how you drive: they tip."],
+	["bus", "Bus", "Drive a real city bus route. Stop on time, stop neatly, and go easy on the passengers."],
 ]
 
 var cars: Array = []  # CarStats
 var races: Array = []
 var versus_races: Array = []  # Checkpoint races
 var circuit_races: Array = []
+var taxi_shifts: Array = []
+var bus_routes: Array = []
 var places: Array = []  # city.map_points(): [name, pos, view]
 var sfx: Node
 
@@ -65,6 +69,8 @@ var mode := "cruise"
 var race := 0
 var versus_race := 0
 var circuit_race := 0
+var taxi_shift := 0
+var bus_route := 0
 var laps := 3
 var opponents := 1  # index into OPPONENTS
 var level := 0  # index into Versus.SKILLS
@@ -498,14 +504,15 @@ func _fill_race_side(right: VBoxContainer) -> void:
 		lap_sel = MenuSelector.new(range(1, MAX_LAPS + 1).map(func(n): return {"text": str(n)}), laps - 1)
 		lap_sel.changed.connect(func(i: int): laps = i + 1)
 	if mode != "cruise":
-		var versus := mode != "blitz"
+		var job := mode in ["taxi", "bus"]
+		var versus := mode in ["checkpoint", "circuit"]
 		var circuit := mode == "circuit"
 		var list := _race_list(mode)
-		right.add_child(UiKit.heading("Race Name"))
+		right.add_child(UiKit.heading({"taxi": "Shift", "bus": "Route"}.get(mode, "Race Name")))
 		var open := SaveData.unlocked(mode)
 		var items: Array = []
 		for i in list.size():
-			items.append({"text": ("%d.  %s" % [i + 1, list[i]["name"]]) + ("   LOCKED" if i >= open else ""),
+			items.append({"text": (String(list[i]["name"]) if mode == "bus" else "%d.  %s" % [i + 1, list[i]["name"]]) + ("   LOCKED" if i >= open else ""),
 					"locked": i >= open})
 		var sel := MenuSelector.new(items, _race_index())
 		right.add_child(sel)
@@ -517,17 +524,27 @@ func _fill_race_side(right: VBoxContainer) -> void:
 		var medals := HBoxContainer.new()
 		medals.add_theme_constant_override("separation", 6)
 		line.add_child(medals)
-		_ghost_sel = MenuSelector.new([], 0)
-		_ghost_sel.changed.connect(func(i: int): ghost = _ghost_sel.items[i]["who"])
+		if not job:
+			_ghost_sel = MenuSelector.new([], 0)
+			_ghost_sel.changed.connect(func(i: int): ghost = _ghost_sel.items[i]["who"])
 		var update := func(i: int) -> void:
 			match mode:
 				"checkpoint": versus_race = i
 				"circuit": circuit_race = i
+				"taxi": taxi_shift = i
+				"bus": bus_route = i
 				_: race = i
 			var r: Dictionary = list[i]
 			var best := SaveData.best_time(r["id"])
 			desc.text = String(r.get("blurb", MODES[1][2]))
-			if i >= open:
+			if i >= open and job:
+				info.text = "Locked: win a medal in \"%s\" to open it." % list[i - 1]["name"]
+			elif job:
+				var top := SaveData.best_score(r["id"])
+				var said := "   ·   best %s" % (Medals.say(r["id"], top) if top > 0.0 else "—")
+				info.text = ("%d stops   ·   %.1f km   ·   about %d min" % [r["stops"].size(), r["route_m"] / 1000.0, ceili(float(r["stops"][-1]["due"]) / 60.0)]
+						if mode == "bus" else "You drive the cab   ·   %d s on the clock" % int(r["clock"])) + said
+			elif i >= open:
 				info.text = ("Locked: finish top three in \"%s\" to open it." if versus else "Locked: win \"%s\" to open it.") % list[i - 1]["name"]
 			elif circuit:
 				var place := SaveData.best_place(r["id"])
@@ -543,7 +560,8 @@ func _fill_race_side(right: VBoxContainer) -> void:
 					r["checkpoints"].size(), r["route_m"] / 1000.0, Menu.clock(float(r["time_limit"])),
 					Menu.clock(best) if best > 0.0 else "—"]
 			_show_medals(medals, r["id"])
-			_fill_ghosts(r)
+			if not job:
+				_fill_ghosts(r)
 			_set_next_enabled(i < open)
 		sel.changed.connect(func(i: int):
 			update.call(i)
@@ -624,7 +642,7 @@ func _show_medals(row: HBoxContainer, id: String) -> void:
 	var won := Medals.won(id)
 	for m in [Medals.GOLD, Medals.SILVER, Medals.BRONZE]:
 		row.add_child(MedalIcon.new(m, 30.0, won < m))
-		var l := UiKit.label(Medals.clock(times[m - 1]), 22, Medals.COLOURS[m] if won >= m else UiKit.DIM, UiKit.SEMI)
+		var l := UiKit.label(Medals.say(id, times[m - 1]), 22, Medals.COLOURS[m] if won >= m else UiKit.DIM, UiKit.SEMI)
 		l.custom_minimum_size.x = 48
 		row.add_child(l)
 
@@ -645,12 +663,12 @@ func _fill_ghosts(r: Dictionary) -> void:
 
 
 func _race_list(which: String) -> Array:
-	return {"checkpoint": versus_races, "circuit": circuit_races}.get(which, races)
+	return {"checkpoint": versus_races, "circuit": circuit_races, "taxi": taxi_shifts, "bus": bus_routes}.get(which, races)
 
 
 ## The race picked in the current mode.
 func _race_index() -> int:
-	return {"checkpoint": versus_race, "circuit": circuit_race}.get(mode, race)
+	return {"checkpoint": versus_race, "circuit": circuit_race, "taxi": taxi_shift, "bus": bus_route}.get(mode, race)
 
 
 ## Your cars and their colours. The car itself is out there in the bay.
@@ -890,13 +908,14 @@ func _fill_records(into: VBoxContainer) -> void:
 	if which == "ghosts":
 		_fill_sharing(into)
 		return
-	var versus: bool = which != "blitz"
+	var job: bool = which in ["taxi", "bus"]
+	var versus: bool = which in ["checkpoint", "circuit"]
 	var list := _race_list(which)
 	var ids: Array = list.map(func(r): return r["id"])
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 10)
 	into.add_child(top)
-	var won := UiKit.label("%d of %d won" % [SaveData.firsts(ids) if versus else SaveData.wins(ids), list.size()], 24,
+	var won := UiKit.label("%d of %d won" % [SaveData.firsts(ids) if versus else (ids.filter(func(id): return Medals.won(id) > 0).size() if job else SaveData.wins(ids)), list.size()], 24,
 			UiKit.YELLOW, UiKit.BOLD)
 	won.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(won)
@@ -909,17 +928,18 @@ func _fill_records(into: VBoxContainer) -> void:
 	grid.add_theme_constant_override("h_separation", 26)
 	grid.add_theme_constant_override("v_separation", 3)
 	into.add_child(grid)
-	for h in ["RACE", "BEST LAP" if which == "circuit" else "BEST TIME", "MEDAL", "NEXT MEDAL", "PLACE" if versus else "LIMIT"]:
+	for h in [{"taxi": "SHIFT", "bus": "ROUTE"}.get(which, "RACE"), "BEST" if job else ("BEST LAP" if which == "circuit" else "BEST TIME"), "MEDAL", "NEXT MEDAL",
+			{"taxi": "CLOCK", "bus": "STOPS"}.get(which, "PLACE" if versus else "LIMIT")]:
 		grid.add_child(UiKit.label(h, 19, UiKit.YELLOW, UiKit.BOLD))
 	var open := SaveData.unlocked(which)
 	for i in list.size():
 		var r: Dictionary = list[i]
-		var best := SaveData.best_time(r["id"])
+		var best := SaveData.best_score(r["id"]) if job else SaveData.best_time(r["id"])
 		var place := SaveData.best_place(r["id"])
-		var n := UiKit.label("%d. %s" % [i + 1, r["name"]], 25, UiKit.WHITE if i < open else UiKit.DIM, UiKit.SEMI)
+		var n := UiKit.label(("%s" % r["name"]) if which == "bus" else "%d. %s" % [i + 1, r["name"]], 25, UiKit.WHITE if i < open else UiKit.DIM, UiKit.SEMI)
 		n.custom_minimum_size.x = 250
 		grid.add_child(n)
-		grid.add_child(UiKit.label(Menu.clock(best) if best > 0.0 else ("—" if i < open else "Locked"), 25,
+		grid.add_child(UiKit.label((Medals.say(r["id"], best) if job else Menu.clock(best)) if best > 0.0 else ("—" if i < open else "Locked"), 25,
 				UiKit.YELLOW if best > 0.0 else UiKit.DIM))
 		var got := Medals.won(r["id"])
 		var icon := MedalIcon.new(got, 27.0)
@@ -931,9 +951,11 @@ func _fill_records(into: VBoxContainer) -> void:
 			var next := HBoxContainer.new()
 			next.add_theme_constant_override("separation", 6)
 			next.add_child(MedalIcon.new(got + 1, 22.0, true))
-			next.add_child(UiKit.label(Medals.clock(Medals.times(r["id"])[got]), 25, UiKit.WHITE if i < open else UiKit.DIM))
+			next.add_child(UiKit.label(Medals.say(r["id"], Medals.times(r["id"])[got]), 25, UiKit.WHITE if i < open else UiKit.DIM))
 			grid.add_child(next)
-		if versus:
+		if job:
+			grid.add_child(UiKit.label(str(r["stops"].size()) if which == "bus" else "%d s" % int(r["clock"]), 25))
+		elif versus:
 			grid.add_child(UiKit.label(Versus.ordinal(place) if place > 0 else "—", 25, UiKit.YELLOW if place == 1 else UiKit.WHITE))
 		else:
 			grid.add_child(UiKit.label(Menu.clock(float(r["time_limit"])), 25))
@@ -1232,7 +1254,7 @@ func _go() -> void:
 
 ## A friend's ghost only on the courses they have one for; otherwise your own.
 func _ghost_choice() -> String:
-	if ghost in ["off", "mine"] or mode == "cruise":
+	if ghost in ["off", "mine"] or mode in ["cruise", "taxi", "bus"]:
 		return ghost
 	return ghost if not Ghosts.friend(ghost, _race_list(mode)[_race_index()]).is_empty() else "mine"
 
@@ -1258,11 +1280,13 @@ func paint_for(stats: CarStats) -> Color:
 
 func _load_choices() -> void:
 	mode = String(SaveData.setting("mode", "cruise"))
-	if mode not in ["cruise", "blitz", "checkpoint", "circuit"]:
+	if mode not in ["cruise", "blitz", "checkpoint", "circuit", "taxi", "bus"]:
 		mode = "cruise"
 	race = clampi(int(SaveData.setting("race", 0)), 0, maxi(races.size() - 1, 0))
 	versus_race = clampi(int(SaveData.setting("versus_race", 0)), 0, maxi(versus_races.size() - 1, 0))
 	circuit_race = clampi(int(SaveData.setting("circuit_race", 0)), 0, maxi(circuit_races.size() - 1, 0))
+	taxi_shift = clampi(int(SaveData.setting("taxi_shift", 0)), 0, maxi(taxi_shifts.size() - 1, 0))
+	bus_route = clampi(int(SaveData.setting("bus_route", 0)), 0, maxi(bus_routes.size() - 1, 0))
 	laps = clampi(int(SaveData.setting("laps", 3)), 1, MAX_LAPS)
 	opponents = clampi(int(SaveData.setting("opponents", 1)), 0, OPPONENTS.size() - 1)
 	level = clampi(int(SaveData.setting("level", 0)), 0, Versus.SKILLS.size() - 1)
@@ -1283,6 +1307,8 @@ func _save_choices() -> void:
 	SaveData.set_setting("race", race)
 	SaveData.set_setting("versus_race", versus_race)
 	SaveData.set_setting("circuit_race", circuit_race)
+	SaveData.set_setting("taxi_shift", taxi_shift)
+	SaveData.set_setting("bus_route", bus_route)
 	SaveData.set_setting("laps", laps)
 	SaveData.set_setting("opponents", opponents)
 	SaveData.set_setting("level", level)

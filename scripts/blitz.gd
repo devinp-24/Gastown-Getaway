@@ -47,7 +47,7 @@ var _mat_finish: StandardMaterial3D
 
 
 func _ready() -> void:
-	races = JSON.parse_string(FileAccess.get_file_as_string(races_file()))
+	races = _load_races()
 	_mat_next = _glow(Color(1.0, 0.85, 0.15), 2.0)
 	_mat_later = _glow(Color(0.3, 0.8, 1.0), 0.6)
 	_mat_finish = _glow(Color(1.0, 1.0, 1.0), 1.5)
@@ -61,6 +61,10 @@ func _ready() -> void:
 
 func races_file() -> String:
 	return "res://races/blitz.json"
+
+
+func _load_races() -> Array:
+	return JSON.parse_string(FileAccess.get_file_as_string(races_file()))
 
 
 func mode_id() -> String:

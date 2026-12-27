@@ -24,6 +24,9 @@ const KINDS := [
 ]
 ## The police car's place in that list: `patrols` says how many, not chance.
 const POLICE := 6
+const BUS := 5
+## How often a bus is what comes along on a street with bus stops, when they're serving them.
+const BUS_STREET := 0.28
 ## Everyday car colours: mostly white, black, silver and grey.
 const PAINTS := [
 	[Color(0.92, 0.92, 0.9), 22], [Color(0.05, 0.05, 0.06), 20], [Color(0.62, 0.64, 0.67), 17],
@@ -73,6 +76,11 @@ var racers: Array = []
 var cops: Array = []
 ## Police cars on patrol to keep around the player.
 var patrols := 0
+## Says whether the buses pull in at their stops. (Not in races: they stay as they were tuned.)
+var stops_wanted: Callable
+var stops_on := false
+## For tests: times a bus has pulled in.
+var calls := 0
 ## Called with (TrafficCar, car that hit it) when a patrol is hit; true if it's dealt with.
 var on_patrol_hit: Callable
 ## Called with the car that knocked one of ours flying.
@@ -91,6 +99,7 @@ var _groups := {}  # approach (edge * 2 + dir side) -> light group 0/1
 var _axis := {}  # junction -> main axis angle
 var _near_edges: Array = []
 var _near_len := 0.0
+var _stops := {}  # edge * 2 + (1 for dir 1) -> metres along of each bus stop, in order
 var _area_centre := Vector3(1e9, 0, 1e9)
 var _tick := 0.0
 var _scan := 0.0
@@ -143,6 +152,8 @@ class TrafficCar:
 	var route_key := -1
 	var phase := 0  # which frame a far car thinks on
 	var skipped := 0.0  # time since it last thought
+	var called := -1.0  # metres along of the bus stop it's just been to on this street
+	var dwell := 0.0
 
 
 func _ready() -> void:
@@ -150,6 +161,17 @@ func _ready() -> void:
 	if not net.load_file("res://map/roads.json", "res://map/west_roads.json"):
 		push_error("traffic: map/roads.json missing (run tools/build_city.py)")
 		return
+	var stops: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://races/bus_stops.json"))
+	if int(stops["edges"]) == net.e_from.size():
+		for s: Array in stops["stops"]:
+			var key := int(s[0]) * 2 + (1 if int(s[1]) > 0 else 0)
+			if not _stops.has(key):
+				_stops[key] = []
+			(_stops[key] as Array).append(float(s[2]))
+		for key in _stops:
+			(_stops[key] as Array).sort()
+	else:
+		push_error("races/bus_stops.json was made for another map: run tools/make_jobs.py")
 	for p in PAINTS:
 		_paint_total += int(p[1])
 	for k in KINDS:
@@ -168,6 +190,7 @@ func _ready() -> void:
 
 ## Clears all traffic and fills the area around the player again (after a teleport).
 func reset_around() -> void:
+	stops_on = stops_wanted.is_valid() and stops_wanted.call()
 	for c in cars.duplicate():
 		_remove(c)
 	_refresh_area()
@@ -447,6 +470,12 @@ func _try_spawn(anywhere: bool, which := -1) -> bool:
 	var kind := which if which >= 0 else _pick_kind(e)
 	if kind < 0:
 		return false
+	if stops_on and kind == BUS and lane != net.lanes(e, dir) - 1:
+		lane = net.lanes(e, dir) - 1  # by the kerb
+		p = net.lane_point(e, dir, lane, s)
+		for o in cars:
+			if (o as TrafficCar).pos.distance_to(p) < 18.0:
+				return false
 	var c := TrafficCar.new()
 	c.kind = kind
 	c.edge = e
@@ -470,6 +499,8 @@ func _try_spawn(anywhere: bool, which := -1) -> bool:
 
 func _pick_kind(edge: int) -> int:
 	var major := net.e_type[edge] in ["trunk", "primary", "secondary"]
+	if stops_on and (_stops.has(edge * 2) or _stops.has(edge * 2 + 1)) and _fits(BUS, edge) and _rng.randf() < BUS_STREET:
+		return BUS
 	var r := _rng.randf()
 	for i in KINDS.size():
 		r -= float(KINDS[i][1])
@@ -544,6 +575,7 @@ func _physics_process(delta: float) -> void:
 	_scan -= delta
 	if _scan <= 0.0:
 		_scan = 2.0
+		stops_on = stops_wanted.is_valid() and stops_wanted.call()
 		_refresh_area()
 	if _tick <= 0.0:
 		_tick = 0.5
@@ -635,6 +667,8 @@ func _drive(c: TrafficCar, delta: float, ppos: Vector3, pvel: Vector3) -> void:
 				c.stop_time = 0.0
 		elif to_end < 25.0:
 			want = minf(want, sqrt(2.0 * BRAKE * maxf(to_end - 1.0, 0.0)))  # dead end
+		if stops_on and c.kind == BUS:
+			want = minf(want, _call_at_stops(c, delta))
 	# Keep a gap to whatever is ahead: cars, wrecks, the player.
 	var gap := _gap_ahead(c, ppos)
 	if gap < INF:
@@ -683,6 +717,7 @@ func _drive(c: TrafficCar, delta: float, ppos: Vector3, pvel: Vector3) -> void:
 			c.next_edge = -1
 			c.span = net.lane_span(c.edge, c.dir)
 			c.s = c.span.x + over
+			c.called = -1.0
 			c.stop_time = 0.0
 	else:
 		c.s += step
@@ -693,6 +728,30 @@ func _drive(c: TrafficCar, delta: float, ppos: Vector3, pvel: Vector3) -> void:
 				c.s = span.y  # dead end: wait to be cleared away
 			else:
 				c.s = span.y
+
+
+## A bus slowing for its next stop, or standing at it: the fastest it may go.
+func _call_at_stops(c: TrafficCar, delta: float) -> float:
+	var list: Array = _stops.get(c.edge * 2 + (1 if c.dir > 0 else 0), [])
+	if list.is_empty() or c.lane != net.lanes(c.edge, c.dir) - 1:
+		return INF
+	for s: float in list:
+		if s <= c.called + 1.0 or s < c.s - 1.5:
+			continue
+		var to := s - c.s
+		if to > 60.0:
+			return INF
+		if to < 1.2 and c.speed < 0.6:
+			if c.dwell <= 0.0:
+				c.dwell = _rng.randf_range(4.0, 8.0)
+				calls += 1
+			c.dwell -= delta
+			c.wait = 0.0  # it isn't stuck
+			if c.dwell <= 0.0:
+				c.called = s
+			return 0.0
+		return sqrt(2.0 * 2.2 * maxf(to - 0.4, 0.0)) + 0.25
+	return INF
 
 
 ## Angle between the road here and where we're turning to.
@@ -748,6 +807,8 @@ func _choose_next(c: TrafficCar) -> void:
 	c.next_edge = pick[0]
 	c.next_dir = pick[1]
 	c.next_lane = mini(c.lane, net.lanes(c.next_edge, c.next_dir) - 1)
+	if stops_on and c.kind == BUS:
+		c.next_lane = net.lanes(c.next_edge, c.next_dir) - 1
 
 
 ## Whether a car may drive into the junction at the end of its lane.

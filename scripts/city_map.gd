@@ -9,6 +9,8 @@ const MAP_PIXELS := 1024
 const PAGES := ["Downtown", "UBC", "Kits to Point Grey"]
 const CAMPUS := Rect2(-10000, 1350, 2700, 2700)
 
+## Where the job in hand wants you, if there is one: -> [[name, place, colour]].
+var marks: Callable
 var city: Node
 var car: Node3D
 var _root: Control
@@ -92,6 +94,10 @@ func _refresh() -> void:
 	if mine != _turn or not is_open():
 		return  # the page has been turned again since
 	_taken.clear()
+	for m: Array in (marks.call() if marks.is_valid() else []):
+		if b.has_point(Vector2(m[1].x, m[1].z)):
+			var l := _label("◆ " + String(m[0]), 17, m[2])
+			_place(l, m[1])
 	for pt in city.map_points():
 		var spot := Vector2(pt[1].x, pt[1].z)
 		if not b.has_point(spot) or _page == 2 and CAMPUS.has_point(spot):
