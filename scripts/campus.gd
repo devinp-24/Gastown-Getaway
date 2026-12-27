@@ -2,7 +2,7 @@ class_name Campus
 extends RefCounted
 ## UBC's buildings that are modelled properly rather than extruded from the map: Chaucer Hall,
 ## the Marine Drive residences, ICICS (Computer Science) with Dempster next door, Rec North,
-## the outdoor basketball court and the Rose Garden. Worked out from photos and from their
+## the outdoor basketball court, the Rose Garden and the Exchange residence. Worked out from photos and from their
 ## real outlines in OpenStreetMap; scripts/landmarks.gd calls them.
 ##
 ## Each one is written in campus coordinates: metres from the middle of its outline, x across
@@ -282,19 +282,32 @@ static func make_materials(land: Node) -> void:
 			m.albedo_texture = k[3]
 			m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		_mats[k[0]] = m
-	for k in ["glass", "lit"]:
+	# Charcoal brick has paler joints than bricks; painted doors shine a little.
+	var dark := (_mats["brick"] as StandardMaterial3D).duplicate() as StandardMaterial3D
+	dark.albedo_texture = _brick_texture(1.3, 0.6)
+	_mats["cbrick"] = dark
+	var door := (_mats["plain"] as StandardMaterial3D).duplicate() as StandardMaterial3D
+	door.roughness = 0.35
+	_mats["door"] = door
+	# glass: dark at night. lit: a room with the lights on. glow: stairs and common rooms, brighter.
+	# red: the painted stairwells of the Exchange residence. bulb: lamps.
+	for k in ["glass", "lit", "glow", "red", "bulb"]:
 		var g := StandardMaterial3D.new()
 		g.vertex_color_use_as_albedo = true
 		g.vertex_color_is_srgb = true
 		g.metallic = 0.35
 		g.metallic_specular = 0.7
 		g.roughness = 0.16
-		if k == "lit":
+		if k != "glass":
 			g.emission_enabled = true
-			g.emission = Color(1.0, 0.78, 0.48)
+			g.emission = {"lit": Color(1.0, 0.78, 0.48), "glow": Color(1.0, 0.84, 0.58), "red": Color(1.0, 0.24, 0.12), "bulb": Color(2.2, 1.9, 1.4)}[k]
 			g.emission_energy_multiplier = 0.0
 			land._window_mats.append(g)
 		_mats[k] = g
+	var tube_light := StandardMaterial3D.new()  # on day and night: it's dark under the deck
+	tube_light.albedo_color = Color(1.0, 0.96, 0.88)
+	tube_light.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mats["on"] = tube_light
 	var f := StandardMaterial3D.new()
 	f.albedo_texture = _fence_texture()
 	f.albedo_color = Color(0.05, 0.05, 0.055)
@@ -316,13 +329,13 @@ static func _texture(size: Vector2i, shade: Callable) -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
-static func _brick_texture() -> ImageTexture:
+static func _brick_texture(joint := 0.8, face := 0.88) -> ImageTexture:
 	return _texture(Vector2i(160, 128), func(x: int, y: int) -> float:
 		var row := y / 16
 		var along := (x + (16 if row % 2 else 0)) % 160
 		if y % 16 < 2 or along % 32 < 2:
-			return 0.8
-		return 0.88 + 0.12 * fposmod(sin(row * 12.9 + (along / 32) * 78.2) * 437.5, 1.0))
+			return minf(joint, 1.0)
+		return face + 0.12 * fposmod(sin(row * 12.9 + (along / 32) * 78.2) * 437.5, 1.0))
 
 
 ## Folded metal: ribs of different widths, as on Rec North.
@@ -1361,3 +1374,700 @@ static func _plant(n: Node3D, bushes: Array, rng: RandomNumberGenerator) -> void
 		mi.visibility_range_end = 260.0 if kind == 0 else 150.0
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		n.add_child(mi)
+
+
+# --- The Exchange residence ------------------------------------------------------------------------
+
+## Exchange residence, over the bus loop at Wesbrook Mall and Student Union Boulevard: white
+## glazed brick wings of twelve, eight, eight and six storeys, a charcoal brick tower on the
+## corner, townhouses along the pavement behind a tall concrete frame, and a garden on the roof
+## of the bus loop. You can drive in under it with the buses, and up the big staircases.
+const EX_POD := 6.9    # top of the concrete frame the townhouses stand behind
+const EX_FH := 2.9     # a floor of the residence
+const EX_DECK := 5.6   # the garden over the buses
+const EX_SOFFIT := 4.9
+const EX_WHITE := Color(0.93, 0.93, 0.91)
+const EX_BROWN := Color(0.31, 0.245, 0.215)
+const EX_BRICK := Color(0.5, 0.5, 0.54)
+const EX_FRAME := Color(0.69, 0.69, 0.655)
+const EX_DOORS: Array[Color] = [Color(0.68, 0.05, 0.1), Color(0.33, 0.62, 0.76)]
+const EX_ROW := ["W", "W", "G", "W", "N", "N", "W"]
+const EX_CELL := {"W": 3.05, "G": 3.6, "N": 1.8}
+
+
+## A block lined up with a wall: `u` along it, `v` out from it.
+static func _block(k: Kit, mat: String, o: Vector2, al: Vector2, out: Vector2, u: Vector2, v: Vector2, y: Vector2, colour: Color, bottom := true) -> void:
+	var p := [o + al * u.x + out * v.x, o + al * u.y + out * v.x, o + al * u.y + out * v.y, o + al * u.x + out * v.y]
+	k.wall(mat, p[3], p[2], y.x, y.y, out, colour)
+	k.wall(mat, p[0], p[1], y.x, y.y, -out, colour)
+	k.wall(mat, p[0], p[3], y.x, y.y, -al, colour)
+	k.wall(mat, p[1], p[2], y.x, y.y, al, colour)
+	k.quad(mat, Kit._v(p[0], y.y), Kit._v(p[1], y.y), Kit._v(p[2], y.y), Kit._v(p[3], y.y), Vector3.UP, colour)
+	if bottom and y.x > 0.01:
+		k.quad(mat, Kit._v(p[0], y.x), Kit._v(p[1], y.x), Kit._v(p[2], y.x), Kit._v(p[3], y.x), Vector3.DOWN, colour.darkened(0.2))
+
+
+static func _stop_block(k: Kit, o: Vector2, al: Vector2, out: Vector2, u: Vector2, v: Vector2, y: Vector2) -> void:
+	k.stop(PackedVector2Array([o + al * u.x + out * v.x, o + al * u.y + out * v.x, o + al * u.y + out * v.y, o + al * u.x + out * v.y]), y.y, y.x)
+
+
+## A column of windows in a brick wall, y0 to y1: `spans` are the rows of glass and panel in the
+## hole from the bottom up, [height, material, colour]. Nothing overlaps, so nothing flickers.
+static func _slot(k: Kit, near: Kit, mat: String, a: Vector2, b: Vector2, y0: float, y1: float, out: Vector2, colour: Color, wide: float, sill: float, spans: Array, u: float) -> void:
+	var way := (b - a).normalized()
+	var l := a.distance_to(b)
+	var x0 := (l - wide) * 0.5
+	var g0 := y0 + sill
+	var tall := 0.0
+	for s: Array in spans:
+		tall += s[0]
+	var g1 := g0 + tall
+	k.wall(mat, a, b, y0, g0, out, colour, u)
+	k.wall(mat, a, b, g1, y1, out, colour, u)
+	k.wall(mat, a, a + way * x0, g0, g1, out, colour, u)
+	k.wall(mat, a + way * (x0 + wide), b, g0, g1, out, colour, u + x0 + wide)
+	var p := a + way * x0
+	var q := p + way * wide
+	var back := out * -0.16
+	var edge := EX_BROWN
+	k.quad("plain", Kit._v(p, g0), Kit._v(q, g0), Kit._v(q + back, g0), Kit._v(p + back, g0), Vector3.UP, edge)
+	k.quad("plain", Kit._v(p, g1), Kit._v(q, g1), Kit._v(q + back, g1), Kit._v(p + back, g1), Vector3.DOWN, edge)
+	k.quad("plain", Kit._v(p, g0), Kit._v(p + back, g0), Kit._v(p + back, g1), Kit._v(p, g1), Vector3(way.x, 0, way.y), edge)
+	k.quad("plain", Kit._v(q, g0), Kit._v(q + back, g0), Kit._v(q + back, g1), Kit._v(q, g1), Vector3(-way.x, 0, -way.y), edge)
+	var y := g0
+	for s: Array in spans:
+		var h: float = s[0]
+		var pp := p + back
+		var qq := q + back
+		if s[1] == "glass":
+			# One side has its blind down more often than not.
+			var cut := pp.lerp(qq, 0.45 if k.rng.randf() < 0.5 else 0.55)
+			var blind := Color(0.63, 0.71, 0.68)
+			var clear := Color(0.3, 0.39, 0.43)
+			for side: Array in [[pp, cut], [cut, qq]]:
+				k.wall("lit" if k.rng.randf() < 0.42 else "glass", side[0], side[1], y, y + h, out, (blind if k.rng.randf() < 0.55 else clear) * k.rng.randf_range(0.88, 1.1))
+			var f := back * 0.6
+			for line: Vector2 in [pp + way * 0.05 - back, cut - back, qq - way * 0.05 - back]:
+				near.wall("plain", line + f - way * 0.045, line + f + way * 0.045, y, y + h, out, edge)
+			if wide > 1.0:
+				near.wall("plain", pp - back + f, qq - back + f, y + h * 0.27, y + h * 0.27 + 0.07, out, edge)
+			for e: float in [y, y + h - 0.07]:
+				near.wall("plain", pp - back + f, qq - back + f, e, e + 0.07, out, edge)
+		else:
+			k.wall(s[1], pp, qq, y, y + h, out, s[2])
+		y += h
+
+
+## One side of a wing above the frame: windows in twos with a brown panel between them, one tall
+## bay of glass in every seven, and a top floor of glass set back under the roof. `groups`:
+## storeys in each row of openings, from the bottom.
+static func _ex_side(k: Kit, near: Kit, a: Vector2, b: Vector2, out: Vector2, groups: Array, mat := "brick", colour := EX_WHITE, row: Array = EX_ROW, start := 0, top := true) -> void:
+	var l := a.distance_to(b)
+	var way := (b - a).normalized()
+	var cells: Array[String] = []
+	var sum := 0.0
+	var i := start
+	while true:
+		var c: String = row[i % row.size()]
+		if sum + EX_CELL[c] > l + 1.2 and not cells.is_empty():
+			break
+		cells.append(c)
+		sum += EX_CELL[c]
+		i += 1
+	var scale := l / sum
+	var floors := 0
+	for g: int in groups:
+		floors += g
+	var y1 := EX_POD + floors * EX_FH
+	var x := 0.0
+	for c in cells:
+		var wide: float = EX_CELL[c] * scale
+		var from := a + way * x
+		var to := a + way * (x + wide)
+		if c == "G":
+			var spans: Array = []
+			for f in floors:
+				spans.append([EX_FH - 0.8, "glass"])
+				if f < floors - 1:
+					spans.append([0.8, "plain", Color(0.87, 0.89, 0.87)])
+			_slot(k, near, mat, from, to, EX_POD, y1, out, colour, 2.4, 0.3, spans, x)
+		else:
+			var y := EX_POD
+			for g: int in groups:
+				var spans: Array = [[1.9, "glass"]]
+				for more in g - 1:
+					spans.append_array([[1.0, "plain", EX_BROWN], [1.9, "glass"]])
+				_slot(k, near, mat, from, to, y, y + g * EX_FH, out, colour, 1.45 if c == "W" else 0.68, 0.5, spans, x)
+				y += g * EX_FH
+		x += wide
+	if top:
+		# The top floor: a run of glass between brown posts, some of it white panels.
+		var back := out * -0.3
+		k.quad("plain", Kit._v(a, y1), Kit._v(b, y1), Kit._v(b + back, y1), Kit._v(a + back, y1), Vector3.UP, colour.darkened(0.1))
+		var n := maxi(roundi(l / 1.3), 1)
+		var p := a + back
+		var d := (b - a) / n
+		var y2 := y1 + EX_FH
+		k.wall("plain", p, b + back, y1, y1 + 0.35, out, EX_BROWN)
+		k.wall("plain", p, b + back, y2 - 0.2, y2, out, EX_BROWN)
+		for c in n:
+			var from := p + d * c
+			var post := from + way * 0.12
+			k.wall("plain", from, post, y1 + 0.35, y2 - 0.2, out, EX_BROWN)
+			if c % 5 == 3:
+				k.wall("plain", post, from + d, y1 + 0.35, y2 - 0.2, out, Color(0.84, 0.85, 0.83))
+			else:
+				k.wall("lit" if k.rng.randf() < 0.45 else "glass", post, from + d, y1 + 0.35, y2 - 0.2, out, Color(0.36, 0.45, 0.48) * k.rng.randf_range(0.85, 1.15))
+
+
+## The flat roof that flies out past the walls, its railing and the machinery on it.
+## `o`: a corner on the street side, `al` along the street, `out` towards it.
+static func _ex_roof(k: Kit, near: Kit, o: Vector2, al: Vector2, out: Vector2, l: float, deep: float, y: float) -> void:
+	var pale := Color(0.77, 0.77, 0.74)
+	_block(k, "plain", o, al, out, Vector2(-0.4, l + 0.4), Vector2(-deep - 1.0, 1.7), Vector2(y, y + 0.38), pale)
+	for v: float in [1.0, -deep - 0.4]:
+		var p := o + out * v
+		for r: float in [0.55, 1.05]:
+			near.bar("plain", Kit._v(p, y + 0.38 + r), Kit._v(p + al * l, y + 0.38 + r), 0.05, Color(0.35, 0.37, 0.4))
+		for i in int(l / 2.4) + 1:
+			near.bar("plain", Kit._v(p + al * i * 2.4, y + 0.38), Kit._v(p + al * i * 2.4, y + 1.45), 0.05, Color(0.35, 0.37, 0.4))
+	for box: Array in [[0.12, 0.3, 1.7], [0.42, 0.62, 1.2], [0.72, 0.8, 2.1]]:
+		_block(k, "ribs", o, al, out, Vector2(l * float(box[0]), l * float(box[1])), Vector2(-deep * 0.68, -deep * 0.34), Vector2(y + 0.38, y + 0.38 + float(box[2])), Color(0.68, 0.7, 0.71))
+
+
+## A concrete stair tower on the end of a wing, higher than its roof, with a ladder of glass up it.
+static func _ex_core(k: Kit, near: Kit, o: Vector2, al: Vector2, out: Vector2, u: Vector2, v: Vector2, y1: float, glass_at: float) -> void:
+	var grey := Color(0.7, 0.695, 0.665)
+	_block(k, "plain", o, al, out, u, v, Vector2(0.0, y1), grey)
+	_stop_block(k, o, al, out, u, v, Vector2(0.0, 9.0))
+	# The joints in the concrete.
+	for j in int(y1 / 5.8):
+		near.wall("plain", o + al * (u.y + 0.02) + out * v.x, o + al * (u.y + 0.02) + out * v.y, 5.8 * (j + 1), 5.8 * (j + 1) + 0.05, al, grey.darkened(0.35))
+	# Glass, in a box of its own standing out from the corner.
+	var g := Vector2(glass_at - 0.95, glass_at + 0.95)
+	var end := u.y + 0.35
+	var top := y1 - 2.6
+	var c := o + al * end
+	var n := int((top - EX_POD) / 1.45)
+	for i in n:
+		var y := EX_POD + (top - EX_POD) * i / n
+		var y2 := EX_POD + (top - EX_POD) * (i + 1.0) / n
+		k.wall("glow", c + out * g.x, c + out * g.y, y + 0.1, y2, al, Color(0.32, 0.45, 0.52))
+		k.wall("plain", c + out * g.x, c + out * g.y, y, y + 0.1, al, DARK)
+		for s: Array in [[g.x, -1.0], [g.y, 1.0]]:
+			k.wall("glow", o + al * u.y + out * s[0], c + out * s[0], y + 0.1, y2, out * s[1], Color(0.32, 0.45, 0.52))
+			k.wall("plain", o + al * u.y + out * s[0], c + out * s[0], y, y + 0.1, out * s[1], DARK)
+	_block(k, "plain", o, al, out, Vector2(u.y, end + 0.9), g + Vector2(-0.4, 0.4), Vector2(top, top + 0.35), grey)
+
+
+## Glass stairs between two wings, white at every landing, red inside after dark.
+static func _ex_stairs(k: Kit, a: Vector2, b: Vector2, out: Vector2, y0: float, y1: float) -> void:
+	var n := roundi((y1 - y0) / (EX_FH * 0.5))
+	var mid := a.lerp(b, 0.5)
+	var way := (b - a).normalized()
+	for i in n:
+		var y := lerpf(y0, y1, float(i) / n)
+		var y2 := lerpf(y0, y1, (i + 1.0) / n)
+		k.wall("plain", a, b, y, y + 0.16, out, Color(0.88, 0.89, 0.88))
+		k.wall("red" if i % 2 else "glow", a, mid - way * 0.04, y + 0.16, y2, out, Color(0.34, 0.42, 0.49))
+		k.wall("plain", mid - way * 0.04, mid + way * 0.04, y + 0.16, y2, out, DARK)
+		k.wall("red" if i % 2 == 0 else "glow", mid + way * 0.04, b, y + 0.16, y2, out, Color(0.28, 0.36, 0.43))
+
+
+## One townhouse, `u` metres along the frame: seven metres from column to column. The front door
+## is set back under a thin concrete canopy, beside a two-storey bay of brown panels and windows
+## between piers of charcoal brick, with a planter along the pavement.
+static func _townhouse(k: Kit, near: Kit, o: Vector2, al: Vector2, out: Vector2, u: float, door: Color) -> void:
+	var at := func(x: float, v: float) -> Vector2: return o + al * (u + x) + out * v
+	var top := EX_POD - 1.15
+	var face := -0.9   # the brick
+	var inner := -1.9  # the wall the door is in
+	# The porch: the wall with the door, the little window over it, and its sides.
+	k.wall("cbrick", at.call(0.5, inner), at.call(1.12, inner), 0.0, 2.45, out, EX_BRICK, 0.0)
+	k.wall("cbrick", at.call(2.02, inner), at.call(2.45, inner), 0.0, 2.45, out, EX_BRICK, 1.52)
+	k.window("cbrick", at.call(0.5, inner), at.call(2.45, inner), 2.45, top, out, EX_BRICK, Rect2(0.62, 1.35, 0.68, 1.85), Color(0.36, 0.44, 0.46), 0.12, 0.0, 0.5)
+	k.wall("cbrick", at.call(0.5, inner), at.call(0.5, face), 0.0, top, al, EX_BRICK)
+	k.wall("cbrick", at.call(2.45, inner), at.call(2.45, face), 0.0, top, -al, EX_BRICK)
+	# The door itself: a painted slab with a frame, a handle, a spyhole and a number plate.
+	k.wall("plain", at.call(1.12, inner), at.call(1.18, inner), 0.3, 2.45, out, DARK)
+	k.wall("plain", at.call(1.96, inner), at.call(2.02, inner), 0.3, 2.45, out, DARK)
+	k.wall("plain", at.call(1.12, inner), at.call(2.02, inner), 0.0, 0.3, out, EX_FRAME.darkened(0.2))
+	k.wall("door", at.call(1.18, inner), at.call(1.96, inner), 0.3, 2.45, out, door)
+	near.box("plain", _at3(at.call(1.86, inner + 0.05), 1.3), Vector3(0.09, 0.2, 0.09), Color(0.75, 0.76, 0.78))
+	near.box("plain", _at3(at.call(1.57, inner + 0.02), 1.98), Vector3(0.2, 0.12, 0.2) * 0.8, Color(0.85, 0.86, 0.86))
+	near.box("plain", _at3(at.call(1.57, inner + 0.02), 1.75), Vector3(0.05, 0.05, 0.05), DARK)
+	# Two steps up to it, and a mat.
+	_block(k, "plain", o, al, out, Vector2(u + 0.5, u + 2.45), Vector2(inner, -0.35), Vector2(0.0, 0.3), EX_FRAME.lightened(0.05))
+	_block(k, "plain", o, al, out, Vector2(u + 0.5, u + 2.45), Vector2(-0.35, 0.0), Vector2(0.0, 0.15), EX_FRAME.lightened(0.05))
+	near.box("plain", _at3(at.call(1.57, inner + 0.5), 0.31), Vector3(0.75, 0.03, 0.6), Color(0.2, 0.17, 0.15), Basis(Vector3.UP, -al.angle()))
+	# The canopy, which carries on through the column.
+	_block(k, "plain", o, al, out, Vector2(u - 0.15, u + 2.5), Vector2(inner, 1.05), Vector2(2.95, 3.17), EX_FRAME.lightened(0.12))
+	near.box("bulb", _at3(at.call(1.5, inner + 0.7), 2.93), Vector3(0.22, 0.05, 0.22), Color(1, 0.93, 0.8))
+	# The bay: brown panels, a wide window below and a square one above.
+	k.wall("cbrick", at.call(2.45, face), at.call(3.2, face), 0.0, top, out, EX_BRICK, 2.45)
+	k.wall("cbrick", at.call(5.5, face), at.call(6.5, face), 0.0, top, out, EX_BRICK, 5.5)
+	var p0: Vector2 = at.call(3.2, face)
+	var p1: Vector2 = at.call(5.5, face)
+	k.window("plain", p0, p1, 0.0, 2.95, out, EX_BROWN, Rect2(0.08, 1.0, 2.14, 1.6), Color(0.6, 0.68, 0.64), 0.1, 0.0, 0.7)
+	k.window("plain", p0, p1, 2.95, top, out, EX_BROWN, Rect2(0.8, 0.8, 1.42, 1.85), Color(0.6, 0.68, 0.64), 0.1, 0.0, 0.6)
+	for bar: Array in [[0.08, 1.0, 1.6], [0.62, 1.0, 1.6], [1.35, 1.0, 1.6], [2.16, 1.0, 1.6], [0.8, 3.75, 1.85], [1.5, 3.75, 1.85], [2.16, 3.75, 1.85]]:
+		near.wall("plain", at.call(3.2 + float(bar[0]), face - 0.05), at.call(3.26 + float(bar[0]), face - 0.05), bar[1], float(bar[1]) + float(bar[2]), out, EX_BROWN.darkened(0.25))
+	near.wall("plain", at.call(4.7, face - 0.05), at.call(5.42, face - 0.05), 4.25, 4.31, out, EX_BROWN.darkened(0.25))
+	for y: float in [0.95, 2.72, 2.95, 3.65]:  # the joints between the panels
+		near.wall("plain", at.call(3.2, face + 0.012), at.call(5.5, face + 0.012), y, y + 0.03, out, EX_BROWN.darkened(0.45))
+	# A lamp on the brick, and the red bell of the fire alarm.
+	near.box("plain", _at3(at.call(5.95, face + 0.09), 2.75), Vector3(0.26, 0.3, 0.26), Color(0.72, 0.72, 0.7))
+	near.box("bulb", _at3(at.call(5.95, face + 0.09), 2.57), Vector3(0.18, 0.06, 0.18), Color(1, 0.93, 0.8))
+	near.box("plain", _at3(at.call(2.85, face + 0.05), 2.7), Vector3(0.16, 0.12, 0.16), Color(0.75, 0.1, 0.1))
+	# The planter, with a shrub under each window and grasses between.
+	_block(k, "plain", o, al, out, Vector2(u + 2.6, u + 6.5), Vector2(-0.12, 0.1), Vector2(0.0, 0.42), EX_FRAME.lightened(0.08))
+	_block(k, "plain", o, al, out, Vector2(u + 2.6, u + 6.5), Vector2(face, -0.12), Vector2(0.0, 0.34), Color(0.23, 0.18, 0.14))
+	for i in 7:
+		var w: Vector2 = at.call(2.95 + i * 0.53, -0.5 + 0.1 * sin(i * 2.3 + u))
+		var tall := 0.34 + 0.16 * absf(sin(i * 1.7 + u))
+		near.tube("plain", _at3(w, 0.34), 0.13, tall * 0.55, HEDGE.lightened(0.05 + 0.05 * (i % 3)), 6, 0.24, false)
+		near.tube("plain", _at3(w, 0.34 + tall * 0.55), 0.24, tall * 0.45, HEDGE.lightened(0.09 + 0.05 * (i % 3)), 6, 0.05)
+
+
+static func _at3(p: Vector2, y: float) -> Vector3:
+	return Vector3(p.x, y, p.y)
+
+
+## A row of townhouses behind the concrete frame. `o` is the left end of the wall above, seen from
+## the street, `al` runs to the right. `lead` metres before the first column.
+static func _ex_row(k: Kit, near: Kit, o: Vector2, al: Vector2, out: Vector2, l: float, count: int, depth: float, first := 0) -> void:
+	var lead := (l - count * 7.0) * 0.5
+	var top := EX_POD - 1.15
+	var frame := 0.7
+	for i in count:
+		_townhouse(k, near, o, al, out, lead + i * 7.0, EX_DOORS[(i + first) % EX_DOORS.size()])
+	for i in count + 1:
+		var u := lead + i * 7.0
+		var w := Vector2(u - 0.5, u + 0.5)
+		if i == 0:
+			w.x = 0.0
+		if i == count:
+			w.y = l
+		_block(k, "plain", o, al, out, w, Vector2(-2.0, frame), Vector2(0.0, top), EX_FRAME)
+		_stop_block(k, o, al, out, w, Vector2(-1.0, frame), Vector2(0.0, EX_POD))
+	_ex_beam(k, o, al, out, Vector2(0.0, l), 0.0)
+	_stop_block(k, o, al, out, Vector2(0.0, l), Vector2(-depth, 0.1), Vector2(0.0, EX_POD))
+	# The back of the row, inside the bus loop.
+	k.wall("plain", o - out * depth, o + al * l - out * depth, 0.0, EX_SOFFIT, -out, Color(0.6, 0.6, 0.58))
+	for e: Array in [[0.0, -1.0], [l, 1.0]]:
+		k.wall("plain", o + al * e[0] - out * depth, o + al * e[0] - out * 2.0, 0.0, EX_POD, al * e[1], EX_FRAME)
+
+
+## The beam along the top of the frame, and what's under and over it.
+static func _ex_beam(k: Kit, o: Vector2, al: Vector2, out: Vector2, u: Vector2, inside: float) -> void:
+	var top := EX_POD - 1.15
+	var f0 := o + al * u.x + out * 0.7
+	var f1 := o + al * u.y + out * 0.7
+	var b0 := o + al * u.x - out * (2.0 + inside)
+	var b1 := o + al * u.y - out * (2.0 + inside)
+	k.wall("plain", f0, f1, top, EX_POD - 0.12, out, EX_FRAME)
+	k.wall("plain", f0 + out * 0.08, f1 + out * 0.08, EX_POD - 0.12, EX_POD, out, EX_BROWN)
+	k.quad("plain", Kit._v(f0 + out * 0.08, EX_POD), Kit._v(f1 + out * 0.08, EX_POD), Kit._v(o + al * u.y, EX_POD), Kit._v(o + al * u.x, EX_POD), Vector3.UP, EX_FRAME)
+	k.quad("plain", Kit._v(f0, top), Kit._v(f1, top), Kit._v(b1, top), Kit._v(b0, top), Vector3.DOWN, EX_FRAME.darkened(0.12))
+	for e: Array in [[f0, b0, -1.0], [f1, b1, 1.0]]:
+		k.wall("plain", e[0], e[1], top, EX_POD, al * e[2], EX_FRAME)
+
+
+## A young tree, slim and upright: aspens in the garden, saplings along the pavement.
+static func _aspen(k: Kit, at: Vector3, tall: float, leaf: Color) -> void:
+	var r := tall * 0.135
+	k.tube("plain", at, 0.07, tall * 0.42, Color(0.58, 0.54, 0.47), 6, 0.05, false)
+	var y := 0.3
+	for ring: Array in [[0.35, 0.85, 0.14, 0.86], [0.85, 1.0, 0.2, 0.96], [1.0, 0.72, 0.2, 1.06], [0.72, 0.1, 0.16, 1.16]]:
+		k.tube("plain", at + Vector3(0, tall * y, 0), r * ring[0], tall * ring[2], leaf * Color(ring[3], ring[3], ring[3]), 9, r * ring[1], false)
+		y += ring[2]
+
+
+## A staircase you can (just about) drive up: from `a` at the bottom to `b` at the top.
+static func _ex_steps(k: Kit, near: Kit, a: Vector2, b: Vector2, wide: float, y1: float) -> void:
+	var way := (b - a).normalized()
+	var side := Vector2(-way.y, way.x)
+	var l := a.distance_to(b)
+	var n := 30
+	var pale := Color(0.6, 0.595, 0.575)
+	for i in n:
+		var p := a + way * l * i / n
+		var q := a + way * l * (i + 1.0) / n
+		var y := y1 * i / n
+		var y2 := y1 * (i + 1.0) / n
+		k.wall("plain", p - side * wide * 0.5, p + side * wide * 0.5, y, y2, -way, pale.darkened(0.16))
+		k.quad("plain", Kit._v(p - side * wide * 0.5, y2), Kit._v(p + side * wide * 0.5, y2), Kit._v(q + side * wide * 0.5, y2), Kit._v(q - side * wide * 0.5, y2), Vector3.UP, pale)
+	# The ramp the wheels feel.
+	var r := [Kit._v(a - side * wide * 0.5, 0.0), Kit._v(a + side * wide * 0.5, 0.0), Kit._v(b + side * wide * 0.5, y1 + 0.02), Kit._v(b - side * wide * 0.5, y1 + 0.02)]
+	k.solid.append_array(PackedVector3Array([r[0], r[1], r[2], r[0], r[2], r[3]]))
+	# Its cheeks: solid concrete with a top that slopes, lamps along the inside, and a handrail.
+	for s: float in [-1.0, 1.0]:
+		var c := side * s
+		for face: Array in [[wide * 0.5, -1.0], [wide * 0.5 + 0.45, 1.0]]:
+			var p: Vector2 = a + c * face[0]
+			var q: Vector2 = b + c * face[0]
+			k.quad("plain", Kit._v(p, 0.0), Kit._v(q, 0.0), Kit._v(q, y1 + 1.0), Kit._v(p, 1.0), _at3(c * float(face[1]), 0.0), EX_FRAME)
+			k.solid.append_array(PackedVector3Array([Kit._v(p, 0.0), Kit._v(q, 0.0), Kit._v(q, y1 + 1.0), Kit._v(p, 0.0), Kit._v(q, y1 + 1.0), Kit._v(p, 1.0)]))
+		var i0 := a + c * wide * 0.5
+		var o0 := a + c * (wide * 0.5 + 0.45)
+		k.quad("plain", Kit._v(i0, 1.0), Kit._v(o0, 1.0), Kit._v(o0 + way * l, y1 + 1.0), Kit._v(i0 + way * l, y1 + 1.0), Vector3.UP, EX_FRAME.lightened(0.1))
+		k.wall("plain", i0, o0, 0.0, 1.0, -way, EX_FRAME)
+		k.wall("plain", i0 + way * l, o0 + way * l, 0.0, y1 + 1.0, way, EX_FRAME)
+		k.solid.append_array(PackedVector3Array([Kit._v(i0, 0.0), Kit._v(o0, 0.0), Kit._v(o0, 1.0), Kit._v(i0, 0.0), Kit._v(o0, 1.0), Kit._v(i0, 1.0)]))
+		near.bar("plain", Kit._v(i0 - c * 0.08, 1.35), Kit._v(i0 - c * 0.08 + way * l, y1 + 1.35), 0.05, Color(0.55, 0.57, 0.6))
+		for j in 8:
+			var p := i0 - c * 0.03 + way * l * (j + 0.5) / 8.0
+			near.box("bulb", Kit._v(p, y1 * (j + 0.5) / 8.0 + 0.55), Vector3(0.1, 0.1, 0.1) * 1.6, Color(1, 0.9, 0.72))
+
+
+static func exchange(n: Node3D, lm: Dictionary, land: Node) -> void:
+	make_materials(land)
+	frame(n, lm)
+	var k := Kit.new()
+	k.rng.seed = 5955
+	var near := Kit.new()
+	near.rng.seed = 3
+	var above := func(floors: int) -> float: return EX_POD + floors * EX_FH
+
+	# The corner of the street, and which way each wing runs: `al` to the right as you face it.
+	var ne := Vector2(36.4, -68.2)
+	var east_t := (ne - Vector2(28.0, -22.7)).normalized()
+	var out_t := Vector2(-east_t.y, east_t.x)
+	var east_m := (Vector2(25.4, -17.3) - Vector2(21.8, 21.3)).normalized()
+	var out_m := Vector2(-east_m.y, east_m.x)
+	var east_s := (Vector2(18.4, 29.0) - Vector2(18.9, 71.0)).normalized()
+	var out_s := Vector2(-east_s.y, east_s.x)
+	var west := Vector2(-1.0, 0.0)
+	var north := Vector2(0.0, -1.0)
+
+	# -- The tall wing, twelve storeys, over the way in for the buses.
+	var t0 := Vector2(28.0, -22.7)
+	var t_len := t0.distance_to(ne) - 13.0
+	var t_deep := 15.6
+	var t_top: float = above.call(9)
+	_ex_side(k, near, t0, t0 + east_t * t_len, out_t, [1, 2, 2, 2, 2])
+	_ex_side(k, near, t0 - out_t * t_deep, t0 + east_t * t_len - out_t * t_deep, -out_t, [1, 2, 2, 2, 2], "brick", EX_WHITE, EX_ROW, 3)
+	_ex_side(k, near, t0 - out_t * 6.4, t0 - out_t * t_deep, -east_t, [1, 2, 2, 2, 2], "brick", EX_WHITE, ["N", "W"])
+	_ex_roof(k, near, t0, east_t, out_t, t_len, t_deep, t_top + EX_FH)
+	_ex_core(k, near, t0, -east_t, out_t, Vector2(0.0, 2.6), Vector2(-6.4, -0.35), t_top + EX_FH + 3.0, -1.6)
+
+	# -- The tower on the corner: charcoal brick, with every floor's window wrapped round the edge.
+	var b0 := ne - east_t * 13.0
+	var c_top: float = above.call(11)
+	var wood := Color(0.36, 0.29, 0.25)
+	for side: Array in [[ne, -east_t, out_t, 13.0], [ne, -out_t, east_t, 15.6]]:
+		var o: Vector2 = side[0]
+		var way: Vector2 = side[1]
+		var out: Vector2 = side[2]
+		var l: float = side[3]
+		var bay := 4.6
+		for f in 11:
+			var y: float = above.call(f)
+			k.wall("plain", o, o + way * bay, y, y + 0.95, out, wood)
+			k.wall("lit" if k.rng.randf() < 0.5 else "glass", o, o + way * bay * 0.5, y + 0.95, y + EX_FH, out, Color(0.46, 0.56, 0.55))
+			k.wall("lit" if k.rng.randf() < 0.5 else "glass", o + way * bay * 0.5, o + way * bay, y + 0.95, y + EX_FH, out, Color(0.38, 0.48, 0.5))
+			for m: float in [0.04, bay * 0.25, bay * 0.5, bay * 0.75, bay - 0.05]:
+				near.wall("plain", o + way * (m - 0.04) + out * 0.03, o + way * (m + 0.04) + out * 0.03, y + 0.95, y + EX_FH, out, EX_BROWN.darkened(0.3))
+			near.wall("plain", o + out * 0.03, o + way * bay + out * 0.03, y + 1.45, y + 1.52, out, EX_BROWN.darkened(0.3))
+		var rest := l - bay
+		# Slim windows in two groups, in rows of two storeys with one at the top.
+		var cells := 5 if rest > 10.0 else 3
+		for c in cells:
+			var from := o + way * (bay + rest * c / cells)
+			var to := o + way * (bay + rest * (c + 1.0) / cells)
+			var y := EX_POD
+			for g: int in [1, 2, 2, 2, 2, 2]:
+				var spans: Array = [[1.9, "glass"]]
+				for more in g - 1:
+					spans.append_array([[1.0, "plain", EX_BROWN], [1.9, "glass"]])
+				_slot(k, near, "cbrick", from, to, y, y + g * EX_FH, out, EX_BRICK, 0.7, 0.5, spans, bay + rest * c / cells)
+				y += g * EX_FH
+		k.wall("cbrick", o + way * bay, o + way * l, c_top, c_top + 2.6, out, EX_BRICK, bay)
+		k.wall("cbrick", o, o + way * bay, c_top + 0.4, c_top + 2.6, out, EX_BRICK)
+	# The slab over the corner glass, and the tower's back, plain brick.
+	for side: Array in [[ne, -east_t, out_t], [ne, -out_t, east_t]]:
+		_block(k, "plain", side[0], side[1], side[2], Vector2(-1.2 if side[1] == -east_t else 0.0, 5.0), Vector2(-0.2, 1.2), Vector2(c_top, c_top + 0.4), Color(0.6, 0.59, 0.57))
+	var back := ne - out_t * 15.6
+	k.wall("cbrick", b0, b0 - out_t * 15.6, EX_POD, c_top + 2.6, -east_t, EX_BRICK)
+	for c in 3:
+		var from := back - east_t * 13.0 * c / 3.0
+		var y := EX_POD
+		for g: int in [1, 2, 2, 2, 2, 2]:
+			var spans: Array = [[1.9, "glass"]]
+			for more in g - 1:
+				spans.append_array([[1.0, "plain", EX_BROWN], [1.9, "glass"]])
+			_slot(k, near, "cbrick", from, back - east_t * 13.0 * (c + 1.0) / 3.0, y, y + g * EX_FH, -out_t, EX_BRICK, 0.7, 0.5, spans, 0.0)
+			y += g * EX_FH
+	k.wall("cbrick", back, back - east_t * 13.0, c_top, c_top + 2.6, -out_t, EX_BRICK)
+	k.slab("plain", PackedVector2Array([ne, b0, b0 - out_t * 15.6, back]), c_top + 2.6, Color(0.42, 0.42, 0.42))
+
+	# -- Along Student Union Boulevard: eight storeys.
+	var n0 := Vector2(12.4, -69.0)
+	var n_len := 45.4
+	var n_deep := 18.0
+	_ex_side(k, near, n0, n0 + west * n_len, north, [1, 2, 2], "brick", EX_WHITE, EX_ROW, 1)
+	_ex_side(k, near, n0 - north * n_deep, n0 + west * n_len - north * n_deep, -north, [1, 2, 2])
+	_ex_side(k, near, n0 + west * n_len - north * 6.4, n0 + west * n_len - north * n_deep, west, [1, 2, 2], "brick", EX_WHITE, ["N", "N", "W"])
+	_ex_roof(k, near, n0, west, north, n_len, n_deep, above.call(5) + EX_FH)
+	_ex_core(k, near, n0 + west * n_len, west, north, Vector2(0.0, 3.4), Vector2(-6.4, -0.35), float(above.call(6)) + 3.0, -1.6)
+	# Brown boards where it meets the tower.
+	var link := PackedVector2Array([Vector2(12.4, -66.6), Vector2(21.0, -66.6), Vector2(18.6, -54.0), Vector2(13.6, -51.6), Vector2(12.4, -52.0)])
+	for s: Array in sides(link):
+		if absf((s[2] as Vector2).x) > 0.9:
+			continue
+		var c := maxi(roundi(float(s[3]) / 2.6), 1)
+		for f in 6:
+			for w in c:
+				var from: Vector2 = (s[0] as Vector2).lerp(s[1], float(w) / c)
+				var to: Vector2 = (s[0] as Vector2).lerp(s[1], (w + 1.0) / c)
+				k.window("lap", from, to, above.call(f), above.call(f + 1), s[2], EX_BROWN, Rect2(from.distance_to(to) * 0.5 - 0.45, 0.8, 0.9, 1.5), Color(0.4, 0.48, 0.5), 0.1)
+	k.slab("plain", link, above.call(6), Color(0.42, 0.42, 0.42))
+
+	# -- The middle wing, eight storeys, and the last one, six.
+	var m0 := Vector2(21.8, 21.3)
+	var m_len := m0.distance_to(Vector2(25.4, -17.3))
+	_ex_side(k, near, m0, m0 + east_m * m_len, out_m, [1, 2, 2], "brick", EX_WHITE, EX_ROW, 2)
+	_ex_side(k, near, m0 - out_m * 18.8, m0 + east_m * m_len - out_m * 18.8, -out_m, [1, 2, 2])
+	_ex_side(k, near, m0 + east_m * m_len, m0 + east_m * m_len - out_m * 18.8, east_m, [1, 2, 2], "brick", EX_WHITE, ["N", "W"])
+	_ex_side(k, near, m0 - out_m * 6.4, m0 - out_m * 18.8, -east_m, [1, 2, 2], "brick", EX_WHITE, ["N", "W"])
+	_ex_roof(k, near, m0, east_m, out_m, m_len, 18.8, above.call(5) + EX_FH)
+	_ex_core(k, near, m0, -east_m, out_m, Vector2(0.0, 3.4), Vector2(-6.4, -0.35), float(above.call(6)) + 3.0, -1.6)
+	var s0 := Vector2(18.9, 71.0)
+	var s_len := 42.0
+	_ex_side(k, near, s0, s0 + east_s * s_len, out_s, [1, 2], "brick", EX_WHITE, EX_ROW, 4)
+	_ex_side(k, near, s0 - out_s * 15.8, s0 + east_s * s_len - out_s * 15.8, -out_s, [1, 2])
+	_ex_side(k, near, s0 + east_s * s_len, s0 + east_s * s_len - out_s * 15.8, east_s, [1, 2], "brick", EX_WHITE, ["N", "W"])
+	k.wall("brick", s0 - out_s * 6.4, s0 - out_s * 15.8, EX_DECK, above.call(3), -east_s, EX_WHITE)  # a blank end
+	_ex_side(k, near, s0 - out_s * 6.4, s0 - out_s * 15.8, -east_s, [], "brick", EX_WHITE, ["N"])
+	_ex_roof(k, near, s0, east_s, out_s, s_len, 15.8, above.call(3) + EX_FH)
+	_ex_core(k, near, s0, -east_s, out_s, Vector2(0.0, 2.4), Vector2(-6.4, -0.35), float(above.call(4)) + 3.0, -1.6)
+
+	# The stairs in the gaps between the wings.
+	_ex_stairs(k, Vector2(23.0, -16.0), Vector2(24.6, -26.0), Vector2(0.987, 0.158), EX_POD, above.call(6))
+	_ex_stairs(k, Vector2(8.6, -19.0), Vector2(12.6, -27.0), Vector2(-0.894, -0.447), EX_DECK, above.call(6))
+	_ex_stairs(k, Vector2(17.4, 30.0), Vector2(17.8, 20.5), Vector2(0.999, 0.042), EX_POD, above.call(4))
+	_ex_stairs(k, Vector2(6.6, 30.0), Vector2(6.9, 18.5), Vector2(-1.0, -0.02), EX_DECK, above.call(4))
+	k.slab("plain", PackedVector2Array([Vector2(23.0, -16.0), Vector2(24.6, -26.0), Vector2(12.6, -27.0), Vector2(8.6, -19.0), Vector2(8.6, -16.0)]), above.call(6), Color(0.45, 0.45, 0.45))
+	k.slab("plain", PackedVector2Array([Vector2(17.4, 30.0), Vector2(17.8, 20.5), Vector2(6.9, 18.5), Vector2(6.6, 30.0)]), above.call(4), Color(0.45, 0.45, 0.45))
+	# Their doors at the pavement: glass, dark frames, a white panel over.
+	for d: Array in [[Vector2(23.0, -16.0), Vector2(24.6, -26.0), Vector2(0.987, 0.158)], [Vector2(17.4, 30.0), Vector2(17.8, 20.5), Vector2(0.999, 0.042)]]:
+		var a: Vector2 = d[0]
+		var b: Vector2 = d[1]
+		k.wall("glass", a, b, 0.0, 5.4, d[2], Color(0.3, 0.36, 0.38))
+		k.wall("plain", a, b, 5.4, EX_POD, d[2], Color(0.86, 0.87, 0.86))
+		var way := (b - a).normalized()
+		for i in 9:
+			var p := a + way * (0.4 + i * 1.12) + (d[2] as Vector2) * 0.04
+			near.wall("plain", p, p + way * 0.08, 0.0, 5.4, d[2], DARK)
+		for y: float in [2.5, 3.9]:
+			near.wall("plain", a + (d[2] as Vector2) * 0.04, b + (d[2] as Vector2) * 0.04, y, y + 0.09, d[2], DARK)
+		k.stop(PackedVector2Array([a, b, b - (d[2] as Vector2) * 8.0, a - (d[2] as Vector2) * 8.0]), EX_POD)
+
+	# -- At the pavement. Two townhouses, then the way in for the buses, then the corner.
+	_ex_row(k, near, t0, east_t, out_t, 14.8, 2, 11.0)
+	_ex_row(k, near, m0, east_m, out_m, m_len, 5, 11.0, 1)
+	_ex_row(k, near, s0, east_s, out_s, s_len, 5, 10.0)
+	_ex_row(k, near, n0, west, north, 37.2, 5, 11.0)
+	var gate := Vector2(14.8, 27.4)  # the buses' way in, along the tall wing
+	_ex_beam(k, t0, east_t, out_t, gate, 0.0)
+	k.wall("plain", t0 + east_t * gate.x - out_t * 2.0, t0 + east_t * gate.y - out_t * 2.0, EX_SOFFIT, EX_POD - 1.15, out_t, EX_FRAME.darkened(0.25))
+	letters(n, "BUS EXCHANGE", _at3(t0 + east_t * 21.1 + out_t * 0.74, EX_POD - 0.64), atan2(out_t.x, out_t.y), 0.55, Color(0.2, 0.2, 0.21), 220.0)
+	_block(k, "plain", t0, east_t, out_t, Vector2(gate.y, gate.y + 1.2), Vector2(-15.6, 0.7), Vector2(0.0, EX_POD), EX_FRAME)
+	_stop_block(k, t0, east_t, out_t, Vector2(gate.y, gate.y + 1.2), Vector2(-15.6, 0.7), Vector2(0.0, EX_POD))
+	# The corner: a double-height common room, all glass between brick, lit up in the evening.
+	var g0 := gate.y + 1.2
+	var full := t0.distance_to(ne)
+	for side: Array in [[t0 + east_t * g0, east_t, out_t, full - g0 + 1.4, 2.6], [ne + out_t * 1.4, -out_t, east_t, 17.0, 0.0]]:
+		var o: Vector2 = side[0]
+		var way: Vector2 = side[1]
+		var out: Vector2 = side[2]
+		var l: float = side[3]
+		var from: float = side[4]
+		var v := out * 1.4
+		k.wall("cbrick", o + v, o + way * l + v, 5.3, EX_POD + 0.5, out, EX_BRICK)
+		if from > 0.0:
+			k.wall("cbrick", o + v, o + way * from + v, 0.0, 5.3, out, EX_BRICK)
+		var end := l - (0.0 if from > 0.0 else 3.0)
+		if from == 0.0:
+			k.wall("cbrick", o + way * end + v, o + way * l + v, 0.0, 5.3, out, EX_BRICK)
+		var c := roundi((end - from) / 1.35)
+		var set_in := out * 1.0
+		k.quad("plain", Kit._v(o + way * from + v, 5.3), Kit._v(o + way * end + v, 5.3), Kit._v(o + way * end + set_in, 5.3), Kit._v(o + way * from + set_in, 5.3), Vector3.DOWN, EX_FRAME)
+		k.wall("cbrick", o + way * from + set_in, o + way * end + set_in, 0.0, 0.35, out, EX_BRICK)
+		for i in c:
+			var p := o + way * lerpf(from, end, float(i) / c) + set_in
+			var q := o + way * lerpf(from, end, (i + 1.0) / c) + set_in
+			for r in 4:
+				k.wall("glow", p, q, 0.35 + r * 1.2375, 0.35 + (r + 1) * 1.2375, out, Color(0.44, 0.5, 0.48) * k.rng.randf_range(0.9, 1.1))
+			near.wall("plain", p + out * 0.04, p + out * 0.04 + way * 0.09, 0.35, 5.3, out, DARK)
+		for r in 5:
+			near.wall("plain", o + way * from + set_in + out * 0.05, o + way * end + set_in + out * 0.05, 0.35 + r * 1.2, 0.42 + r * 1.2, out, DARK)
+		for r in 4:  # cedar louvres near one end
+			near.wall("plain", o + way * (from + 0.2) + set_in + out * 0.1, o + way * (from + 3.6) + set_in + out * 0.1, 1.3 + r * 1.0, 1.72 + r * 1.0, out, WOOD.lightened(0.1))
+	var pad := PackedVector2Array([t0 + east_t * g0 + out_t * 1.4, ne + (out_t + east_t) * 1.4, ne + east_t * 1.4 - out_t * 15.6, t0 + east_t * g0 - out_t * 15.6])
+	k.slab("plain", pad, EX_POD + 0.5, Color(0.5, 0.5, 0.5))
+	k.wall("plain", pad[3], pad[2], 0.0, EX_POD + 0.5, -out_t, Color(0.6, 0.6, 0.58))
+	k.wall("cbrick", pad[2], pad[2] - Vector2(8.2, -1.6), 0.0, EX_POD, Vector2(-0.19, -0.98), EX_BRICK)
+	k.stop(pad, EX_POD)
+	letters(n, "EXCHANGE RESIDENCE", _at3(ne - out_t * 9.4 + east_t * 1.46, 6.35), atan2(east_t.x, east_t.y), 0.62, WHITE, 260.0)
+	# The west end of the boulevard side: a brick box with a glass corner, by the stairs.
+	var w0 := n0 + west * 37.2
+	_block(k, "cbrick", w0, west, north, Vector2(0.0, 8.0), Vector2(-9.0, 1.4), Vector2(5.0, EX_POD + 0.5), EX_BRICK)
+	_block(k, "glow", w0, west, north, Vector2(2.2, 7.7), Vector2(-8.6, 1.0), Vector2(0.3, 5.0), Color(0.42, 0.48, 0.47))
+	_block(k, "cbrick", w0, west, north, Vector2(0.0, 2.2), Vector2(-9.0, 1.4), Vector2(0.0, 5.0), EX_BRICK)
+	_block(k, "plain", w0, west, north, Vector2(2.2, 7.7), Vector2(-8.6, 1.0), Vector2(0.0, 0.3), EX_FRAME)
+	for i in 5:
+		near.bar("plain", _at3(w0 + west * (2.3 + i * 1.33) + north * 1.03, 0.3), _at3(w0 + west * (2.3 + i * 1.33) + north * 1.03, 5.0), 0.08, DARK)
+	for y: float in [2.5, 3.7]:
+		near.bar("plain", _at3(w0 + west * 2.2 + north * 1.03, y), _at3(w0 + west * 7.7 + north * 1.03, y), 0.08, DARK)
+	near.box("plain", _at3(w0 + west * 5.0 + north * 1.6, 2.9), Vector3(4.6, 0.12, 1.4), WHITE)
+	_stop_block(k, w0, west, north, Vector2(0.0, 8.0), Vector2(-9.0, 1.4), Vector2(0.0, EX_POD))
+
+	# -- The bus loop under the garden.
+	var deck := PackedVector2Array([Vector2(-36.3, -50.8), Vector2(-36.3, -42.0), Vector2(-23.6, -39.1), Vector2(-22.6, 60.8), Vector2(-4.9, 77.9), Vector2(14.6, 78.4),
+			Vector2(14.6, 70.5), Vector2(12.0, 0.0), Vector2(16.0, -40.0), Vector2(20.0, -57.0), Vector2(12.0, -58.5), Vector2(-36.3, -58.5)])
+	k.slab("plain", deck, EX_SOFFIT, Color(0.5, 0.5, 0.49), false)
+	var over := PackedVector2Array([Vector2(16.0, -40.0), t0 + east_t * 14.8 - out_t * 2.0, t0 + east_t * 28.6 - out_t * 2.0, Vector2(20.0, -57.0)])
+	k.slab("plain", over, EX_SOFFIT, Color(0.5, 0.5, 0.49), false)
+	k.stop(deck, EX_DECK, EX_SOFFIT)
+	k.stop(over, EX_DECK, EX_SOFFIT)
+	# Its edge: a deep band of concrete.
+	for i in 5:
+		var a := deck[i]
+		var b := deck[i + 1]
+		var d := (b - a).normalized()
+		var out := Vector2(-d.y, d.x)
+		if i == 4:
+			b.x = 6.4  # the big stairs come up here
+		var u := Vector2(0.0, a.distance_to(b))
+		if i == 0:
+			continue  # and the others here
+		_block(k, "plain", a, d, out, u, Vector2(-0.4, 0.5), Vector2(EX_SOFFIT - 0.5, EX_DECK + 0.95), EX_FRAME)
+		_stop_block(k, a, d, out, u, Vector2(-0.4, 0.5), Vector2(EX_SOFFIT - 0.5, EX_DECK + 0.95))
+	# Columns with blue heads, and long lamps between them.
+	var blues: Array[Color] = [Color(0.1, 0.3, 0.66), Color(0.05, 0.5, 0.78), Color(0.3, 0.2, 0.55), Color(0.08, 0.22, 0.5)]
+	for i in 10:
+		var z := -36.0 + i * 10.6
+		for x: float in [-20.6, 6.8]:
+			if x > 0.0 and (z < -30.0 or z > 66.0):
+				continue
+			k.box("plain", Vector3(x, 1.6, z), Vector3(0.8, 3.2, 1.3), EX_FRAME)
+			k.box("plain", Vector3(x, 4.05, z), Vector3(0.84, 1.7, 1.34), blues[i % 4])
+			k.stop(rect(x - 0.42, z - 0.67, x + 0.42, z + 0.67), EX_SOFFIT)
+			near.box("plain", Vector3(x, 3.5, z), Vector3(0.88, 0.34, 0.9), WHITE)
+		k.box("on", Vector3(-9.0, EX_SOFFIT - 0.06, z + 5.0), Vector3(0.3, 0.12, 5.0), Color(1, 0.95, 0.85))
+		k.box("on", Vector3(2.0, EX_SOFFIT - 0.06, z + 5.0), Vector3(0.3, 0.12, 5.0), Color(1, 0.95, 0.85))
+	for i in 6:
+		k.box("on", Vector3(-8.0 + i * 6.0, EX_SOFFIT - 0.06, -42.0), Vector3(3.6, 0.12, 0.3), Color(1, 0.95, 0.85))
+	# Bays painted on the ground for the buses to wait in.
+	for i in 5:
+		var z := -30.0 + i * 21.2
+		k.box("plain", Vector3(-14.0, 0.02, z), Vector3(9.0, 0.04, 0.16), Color(0.85, 0.72, 0.2), Basis(Vector3.UP, 0.45))
+	# Three of the city's buses waiting in them.
+	var bus: PackedScene = load("res://cars/models/bus.glb")
+	for spot: Array in [[Vector3(-13.6, 0.0, -9.0), 0.45], [Vector3(-13.6, 0.0, 12.2), 0.45], [Vector3(-13.6, 0.0, 54.6), 0.45]]:
+		var b: Node3D = bus.instantiate()
+		b.position = spot[0]
+		b.rotation.y = PI * 0.5 + float(spot[1])
+		n.add_child(b)
+		for mi: MeshInstance3D in b.find_children("*", "MeshInstance3D", true, false):
+			mi.visibility_range_end = 260.0
+			for i in mi.mesh.get_surface_count():
+				var m := mi.mesh.surface_get_material(i) as StandardMaterial3D
+				if m and mi.mesh.surface_get_format(i) & Mesh.ARRAY_FORMAT_COLOR and not m.vertex_color_use_as_albedo:
+					m = m.duplicate()
+					m.vertex_color_use_as_albedo = true
+					mi.set_surface_override_material(i, m)
+		var way := Vector2.from_angle(-b.rotation.y - PI * 0.5)
+		var across := Vector2(-way.y, way.x)
+		_stop_block(k, Vector2(b.position.x, b.position.z), way, across, Vector2(-6.05, 6.05), Vector2(-1.28, 1.28), Vector2(0.0, 3.1))
+	# The platform and its long glass shelter, where you get off.
+	k.box("plain", Vector3(-35.6, 4.05, 37.0), Vector3(4.6, 0.16, 80.0), Color(0.3, 0.55, 0.62))
+	for i in 11:
+		var z := -1.0 + i * 7.6
+		k.box("plain", Vector3(-36.9, 2.0, z), Vector3(0.22, 4.0, 0.22), Color(0.85, 0.86, 0.86))
+		k.box("plain", Vector3(-35.6, 3.88, z), Vector3(4.4, 0.18, 0.16), Color(0.85, 0.86, 0.86))
+		k.stop(rect(-37.1, z - 0.2, -36.7, z + 0.2), 4.0)
+		if i % 2 == 0 and i < 10:
+			k.box("glass", Vector3(-36.9, 1.6, z + 3.8), Vector3(0.06, 1.9, 5.6), Color(0.45, 0.62, 0.68))
+			near.box("plain", Vector3(-36.3, 0.48, z + 3.8), Vector3(0.5, 0.1, 3.4), WOOD)
+			for e: float in [-1.4, 1.4]:
+				near.box("plain", Vector3(-36.3, 0.22, z + 3.8 + e), Vector3(0.4, 0.44, 0.1), DARK)
+	# The drivers' room: a wedge of glass and cedar under a tilted white roof.
+	var room := PackedVector2Array([Vector2(-22.6, 66.0), Vector2(-22.8, 83.2), Vector2(-9.8, 80.6), Vector2(-6.5, 79.0)])
+	for s: Array in sides(room):
+		k.wall("glow" if float(s[3]) > 12.0 else "lap", s[0], s[1], 0.0, 3.7, s[2], Color(0.4, 0.5, 0.5) if float(s[3]) > 12.0 else WOOD)
+	k.stop(room, 4.0)
+	var lid := Geometry2D.offset_polygon(room, 1.1, Geometry2D.JOIN_MITER)[0]
+	for s: Array in sides(lid):
+		k.wall("plain", s[0], s[1], 3.7, 4.1, s[2], WHITE)
+	k.slab("plain", lid, 4.1, WHITE)
+	k.slab("plain", lid, 3.7, WHITE.darkened(0.1), false)
+
+	# -- The garden on top.
+	var tile := Color(0.5, 0.5, 0.49)
+	var grass := Color(0.24, 0.38, 0.12)
+	k.slab("plain", rect(-17.5, -8.0, -2.6, 40.0), EX_DECK, grass)
+	k.slab("pavers", rect(-2.6, -8.0, 9.0, 40.0), EX_DECK, tile)
+	k.slab("pavers", rect(-23.0, -8.0, -17.5, 40.0), EX_DECK, tile)
+	k.slab("pavers", PackedVector2Array([Vector2(-36.3, -51.5), Vector2(-36.3, -42.0), Vector2(-23.6, -39.1), Vector2(-23.3, -8.0), Vector2(9.0, -8.0), Vector2(16.0, -52.0)]), EX_DECK, tile)
+	k.slab("pavers", PackedVector2Array([Vector2(-22.8, 40.0), Vector2(-22.6, 60.8), Vector2(-4.9, 77.9), Vector2(14.6, 78.4), Vector2(14.6, 70.0), Vector2(9.0, 40.0)]), EX_DECK, tile)
+	# Dark brick at the foot of the wings on this side, with the common room's windows in it.
+	for foot: Array in [[n0 - north * n_deep, n0 + west * n_len - north * n_deep, -north], [t0 - out_t * t_deep, b0 - out_t * t_deep, -out_t],
+			[m0 - out_m * 18.8, m0 + east_m * m_len - out_m * 18.8, -out_m], [s0 - out_s * 15.8, s0 + east_s * s_len - out_s * 15.8, -out_s],
+			[n0 + west * n_len - north * 6.4, n0 + west * n_len - north * n_deep, west]]:
+		k.wall("cbrick", foot[0], foot[1], EX_DECK, EX_POD, foot[2], EX_BRICK)
+	# Red and copper planting all down the edge over the buses, behind a low wall.
+	for i in 24:
+		var z := -36.0 + i * 4.0
+		k.box("plain", Vector3(-21.3, EX_DECK + 0.3, z), Vector3(2.2, 0.6, 4.0), [Color(0.33, 0.16, 0.11), Color(0.28, 0.24, 0.11), Color(0.38, 0.13, 0.1)][i % 3])
+	k.box("plain", Vector3(-20.0, EX_DECK + 0.25, 10.0), Vector3(0.35, 0.5, 96.0), WHITE.darkened(0.12))
+	k.stop(rect(-22.6, -38.0, -19.8, 58.0), EX_DECK + 0.6, EX_DECK)
+	# The cedar deck with its nine trees, yellow chairs, and benches along the path.
+	var plank := Color(0.66, 0.5, 0.35)
+	k.box("lap", Vector3(-10.5, EX_DECK + 0.12, -19.0), Vector3(14.0, 0.24, 14.0), plank)
+	for i in 9:
+		var p := Vector3(-15.0 + (i % 3) * 4.5, EX_DECK + 0.24, -23.5 + (i / 3) * 4.5)
+		near.tube("plain", p, 0.8, 0.3, Color(0.42, 0.24, 0.17), 10)
+		near.tube("plain", p, 0.06, 1.7, Color(0.4, 0.33, 0.27), 5, 0.05, false)
+		near.tube("plain", p + Vector3(0, 1.5, 0), 0.4, 0.9, Color(0.58, 0.6, 0.18), 7, 1.25, false)
+		near.tube("plain", p + Vector3(0, 2.4, 0), 1.25, 1.3, Color(0.66, 0.65, 0.2), 7, 0.25)
+	for i in 6:
+		var p := Vector3(-13.0 + i * 1.7, EX_DECK, -10.4 + 0.4 * (i % 2))
+		var yellow := Color(0.95, 0.74, 0.1)
+		near.box("plain", p + Vector3(0, 0.34, 0), Vector3(0.62, 0.07, 0.62), yellow)
+		near.box("plain", p + Vector3(0, 0.68, -0.34), Vector3(0.62, 0.8, 0.07), yellow, Basis(Vector3.RIGHT, -0.3))
+		for e: float in [-0.36, 0.36]:
+			near.box("plain", p + Vector3(e, 0.36, 0), Vector3(0.09, 0.5, 0.7), yellow)
+	for i in 7:
+		var z := -6.0 + i * 7.6
+		near.box("plain", Vector3(-1.6, EX_DECK + 0.45, z), Vector3(0.55, 0.12, 3.6), WOOD.lightened(0.1))
+		near.box("plain", Vector3(-1.6, EX_DECK + 0.2, z), Vector3(0.4, 0.4, 2.8), EX_FRAME)
+		near.tube("plain", Vector3(-3.4, EX_DECK, z + 3.0), 0.06, 4.2, Color(0.2, 0.23, 0.22), 6, 0.05)
+		near.tube("plain", Vector3(-3.4, EX_DECK + 4.2, z + 3.0), 0.46, 0.3, Color(0.2, 0.23, 0.22), 10, 0.1)
+		near.box("bulb", Vector3(-3.4, EX_DECK + 4.16, z + 3.0), Vector3(0.34, 0.06, 0.34), Color(1, 0.93, 0.8))
+	for i in 16:
+		var z := -6.0 + i * 4.4
+		var x := 2.4 if z < 18.0 else (3.4 if z < 29.0 else 1.6)
+		k.box("plain", Vector3(x, EX_DECK + 0.25, z), Vector3(1.5, 0.5, 4.0), Color(0.35, 0.42, 0.2))
+		_aspen(k, Vector3(x, EX_DECK + 0.4, z), 6.5 + 1.1 * sin(i * 2.1), Color(0.34, 0.45, 0.17).lerp(Color(0.52, 0.5, 0.18), 0.5 + 0.5 * sin(i * 1.3)))
+
+	# -- The staircases, south and west.
+	_ex_steps(k, near, Vector2(10.4, 95.0), Vector2(10.4, 78.4), 7.0, EX_DECK)
+	_ex_steps(k, near, Vector2(-40.6, -66.5), Vector2(-40.6, -51.0), 6.0, EX_DECK)
+	k.slab("pavers", rect(-44.1, -51.0, -36.3, -42.0), EX_DECK, tile)
+	k.slab("plain", rect(-44.1, -51.0, -36.3, -42.0), EX_SOFFIT, Color(0.5, 0.5, 0.49), false)
+	k.stop(rect(-44.1, -51.0, -36.3, -42.0), EX_DECK, 0.0)
+	for e: Array in [[Vector2(-44.1, -51.0), Vector2(-44.1, -42.0)], [Vector2(-44.1, -42.0), Vector2(-36.3, -42.0)]]:
+		var d: Vector2 = (e[1] - e[0]).normalized()
+		_block(k, "plain", e[0], d, Vector2(-d.y, d.x), Vector2(0.0, (e[0] as Vector2).distance_to(e[1])), Vector2(-0.3, 0.1), Vector2(0.0, EX_DECK + 1.0), EX_FRAME)
+		_stop_block(k, e[0], d, Vector2(-d.y, d.x), Vector2(0.0, (e[0] as Vector2).distance_to(e[1])), Vector2(-0.3, 0.1), Vector2(0.0, EX_DECK + 1.0))
+
+	# Young trees along the pavement.
+	for i in 5:
+		_aspen(k, _at3(m0 + east_m * (3.6 + i * 7.6) + out_m * 3.4, 0.0), 4.6 + 0.4 * sin(i * 2.0), Color(0.3, 0.42, 0.15))
+		_aspen(k, _at3(s0 + east_s * (3.6 + i * 8.2) + out_s * 3.4, 0.0), 4.5 + 0.4 * sin(i * 1.4), Color(0.3, 0.42, 0.15))
+	for i in 6:
+		_aspen(k, _at3(n0 + west * (1.5 + i * 7.4) + north * 4.6, 0.0), 4.6 + 0.4 * sin(i * 1.1), Color(0.33, 0.42, 0.15))
+	k.finish(n, FAR)
+	near.finish(n, NEAR, false)

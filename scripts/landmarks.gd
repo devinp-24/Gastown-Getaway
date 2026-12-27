@@ -1051,6 +1051,10 @@ func _chaucer_hall(n: Node3D, lm: Dictionary) -> void:
 	Campus.chaucer(n, lm, self)
 
 
+func _exchange(n: Node3D, lm: Dictionary) -> void:
+	Campus.exchange(n, lm, self)
+
+
 func _marine_drive(n: Node3D, lm: Dictionary) -> void:
 	Campus.marine(n, lm, self, "4")
 

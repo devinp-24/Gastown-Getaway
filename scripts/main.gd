@@ -2112,13 +2112,16 @@ func _tour_test() -> void:
 ## can go in (between the two halves of Rec North, and onto the basketball court).
 func _ubc_building_test() -> void:
 	var tall := {"chaucer_hall": 12.0, "ubc_cs": 15.0, "dempster": 11.0, "rec_north": 16.0, "marine_drive": 50.0, "marine_1": 0.0,
-			"marine_5": 0.0, "marine_low": 14.0, "marine_commons": 4.0}
+			"marine_5": 0.0, "marine_low": 14.0, "marine_commons": 4.0, "exchange": 8.0}
 	# Places by campus coordinates from the middle of the outline: from, to, and is it open.
 	var ways := {"rec_north": [[Vector2(-21, -30), Vector2(-21, 27), true], [Vector2(-40, -40), Vector2(-40, 40), false], [Vector2(20, -40), Vector2(20, 40), false]],
 			"tbird_court": [[Vector2(6, 30), Vector2(6, -12), true], [Vector2(-3, 30), Vector2(-3, 0), false], [Vector2(20, 0), Vector2(0, 0), false]],
 			"chaucer_hall": [[Vector2(-40, -27.5), Vector2(-20, -27.5), false], [Vector2(-40, 10), Vector2(-5, 10), true]],
 			"rose_garden": [[Vector2(-30, 0), Vector2(-4, 0), true], [Vector2(-8, -8), Vector2(8, 8), false]],
-			"ubc_cs": [[Vector2(-60, -9.4), Vector2(-30, -9.4), false], [Vector2(-60, 10), Vector2(-30, 10), false]]}
+			"ubc_cs": [[Vector2(-60, -9.4), Vector2(-30, -9.4), false], [Vector2(-60, 10), Vector2(-30, 10), false]],
+			# In under the tall wing with the buses, along under the garden and out the far end.
+			"exchange": [[Vector2(40, -40.5), Vector2(-28, -40.5), true], [Vector2(-2, -44), Vector2(-2, 90), true], [Vector2(-29, -30), Vector2(-29, 80), true],
+				[Vector2(40, 0), Vector2(10, 0), false], [Vector2(40, 50), Vector2(5, 50), false], [Vector2(0, -80), Vector2(0, -52), false]]}
 	var found := {}
 	var space := get_world_3d().direct_space_state
 	for lm in city._data["landmarks"]:
@@ -2147,8 +2150,30 @@ func _ubc_building_test() -> void:
 				var clear := hit.is_empty()
 				_check(clear == w[2] or (y > 1.0 and not w[2]), "%s: %s to %s should be %s%s" % [key, w[0], w[1], "open" if w[2] else "solid",
 						"" if clear else ", hit something at %s" % (there.affine_inverse() * (hit["position"] as Vector3))])
-	_check(found.size() == 11, "%d of the 11 campus places are on the map" % found.size())
+	_check(found.size() == 12, "%d of the 12 campus places are on the map" % found.size())
+	await _exchange_stairs()
 	_log("campus buildings checked")
+
+
+## Up both of the Exchange residence's staircases onto the garden, and through the bus loop.
+func _exchange_stairs() -> void:
+	var lm: Dictionary = city._data["landmarks"].filter(func(l: Dictionary) -> bool: return l["key"] == "exchange")[0]
+	var at := Node3D.new()
+	Campus.frame(at, lm)
+	var there := Transform3D(Basis(Vector3.UP, at.rotation.y), at.position)
+	at.free()
+	select_car(_car_named("Cascade"))
+	for run: Array in [["the south stairs", [Vector3(10.4, 0, 112), Vector3(10.4, 0, 95), Vector3(10.4, 5.6, 78.4), Vector3(-8, 5.6, 64), Vector3(-10, 5.6, 30)], 5.0],
+			["the west stairs", [Vector3(-40.6, 0, -78), Vector3(-40.6, 0, -66.5), Vector3(-40.6, 5.6, -51), Vector3(-33, 5.6, -45), Vector3(-14, 5.6, -34)], 5.0],
+			["the bus loop", [Vector3(38, 0, -40.8), Vector3(18, 0, -41.8), Vector3(1, 0, -38), Vector3(1, 0, 40), Vector3(1, 0, 88)], -1.0]]:
+		var pts := PackedVector3Array()
+		for p: Vector3 in run[1]:
+			pts.append(there * p)
+		await _follow(pts, 13.0)
+		var end: Vector3 = there.affine_inverse() * car.ball.global_position
+		var want: Vector3 = run[1][-1]
+		print("    %s: ended at %s, wanted %s" % [run[0], end.snapped(Vector3.ONE * 0.1), want])
+		_check(Vector2(end.x - want.x, end.z - want.z).length() < 9.0 and end.y > run[2], "couldn't drive %s" % run[0])
 
 
 ## Pictures of a job at the moments asked for (--play).

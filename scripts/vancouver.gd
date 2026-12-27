@@ -611,7 +611,7 @@ func map_points() -> Array:
 		"engineering_cairn": "Engineering Cairn", "reconciliation_pole": "Reconciliation Pole",
 		"piper_fountain": "Martha Piper Plaza", "rose_garden": "Rose Garden", "nitobe_garden": "Nitobe Garden",
 		"ubc_gate": "UBC Gates", "chaucer_hall": "Chaucer Hall", "rec_north": "Rec North",
-		"marine_drive": "Marine Drive Residence", "tbird_court": "Basketball Court", "spanish_banks": "Spanish Banks", "locarno_beach": "Locarno Beach",
+		"marine_drive": "Marine Drive Residence", "exchange": "Exchange Residence", "tbird_court": "Basketball Court", "spanish_banks": "Spanish Banks", "locarno_beach": "Locarno Beach",
 	}
 	var out: Array = []
 	var seen := {}

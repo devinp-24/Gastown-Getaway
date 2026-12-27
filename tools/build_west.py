@@ -66,6 +66,7 @@ LANDMARKS = {
     "Marine Drive Residence - 2": {"key": "marine_low", "replace": True},
     "Marine Drive Residence - 6": {"key": "marine_low", "replace": True},
     "Marine Drive Commonsblock": {"key": "marine_commons", "replace": True},
+    "Exchange Residence": {"key": "exchange", "replace": True},
     "War Memorial Gym": {"key": "memorial_gym", "replace": False, "material": "office_white"},
     "Doug Mitchell Thunderbird Winter Sports Centre": {"key": "thunderbird_arena", "replace": False, "material": "metal"},
 }
@@ -76,14 +77,15 @@ VIEWS = {"clock_tower": (38, 6), "engineering_cairn": (3.5, 3), "reconciliation_
 # Where map travel puts you when the best view isn't the obvious one: places seen from their
 # front door. Metres on the campus grid from the middle of the outline (scripts/campus.gd):
 # where you stand, and what you look at.
-ARRIVE = {"chaucer_hall": ((-40, 6), (-22, -24)), "tbird_court": ((9, 40.5), (0, 0))}
+ARRIVE = {"chaucer_hall": ((-40, 6), (-22, -24)), "tbird_court": ((9, 40.5), (0, 0)),
+          "exchange": ((41, 14), (24, -14))}
 ACROSS, DOWN = (0.885, -0.4656), (0.4656, 0.885)
 # Real heights where the map has none (metres).
 HEIGHTS = {"AMS Nest (Student Union Building)": 20, "Walter C. Koerner Library": 25, "Irving K. Barber Learning Centre": 18,
            "Institute For Computing, Information And Cognitive Systems / Computer Science": 28, "Hugh Dempster Pavillion": 12,
            "Recreation Centre North": 17, "Chaucer Hall": 13, "Marine Drive Residence - 4": 52, "Marine Drive Residence - 5": 49,
            "Simon K.Y. Lee Hku-Ubc House": 52, "Marine Drive Residence - 2": 15, "Marine Drive Residence - 6": 15,
-           "Marine Drive Commonsblock": 6, "War Memorial Gym": 15,
+           "Marine Drive Commonsblock": 6, "Exchange Residence": 42, "War Memorial Gym": 15,
            "Doug Mitchell Thunderbird Winter Sports Centre": 15, "Museum of Anthropology": 12,
            "Chan Centre for the Performing Arts": 23, "Ladner Clock Tower": 37}
 # Places on the city map with nothing of their own to build: beaches.
@@ -98,6 +100,18 @@ PLACES = [
     ("Jericho Beach", "park", -5100, 1800, 480), ("Wreck Beach", "park", -9850, 2900, 420),
     ("University Endowment Lands", "park", -7900, 3300, 420),
 ]
+
+
+# The bus loop under the Exchange residence, on the campus grid from the middle of the building:
+# the game builds what stands here (scripts/campus.gd), so the map's own bits and pieces go.
+EXCHANGE = (-8801.1, 2275.3)
+BUS_LOOP = [(-46, -72), (-46, 84), (-4, 84), (4, 97), (16.5, 97), (20, 72), (14, 0), (30, -50), (36, -72)]
+
+
+def on_loop(x, z):
+    """Is this spot (game coordinates) in the bus loop or the garden above it?"""
+    dx, dz = x - EXCHANGE[0], z - EXCHANGE[1]
+    return Polygon(BUS_LOOP).contains(Point(dx * ACROSS[0] + dz * ACROSS[1], dx * DOWN[0] + dz * DOWN[1]))
 
 
 class West:
@@ -189,6 +203,10 @@ class West:
                         o = o.simplify(0.5)
                         self.ponds.append({"key": "pond", "name": "", "pos": [round(o.centroid.x, 1), round(-o.centroid.y, 1)],
                                            "footprint": [[round(x, 1), round(-y, 1)] for x, y in o.exterior.coords][:-1]})
+                    continue
+            if not ar["tags"].get("name") and len(ar["polys"][0][0]) >= 4 and ar["kind"] in ("building", "part", "green"):
+                c = Polygon(P.pts(ar["polys"][0][0])).centroid
+                if on_loop(c.x, -c.y):
                     continue
             if ar["tags"].get("name") in HEIGHTS:
                 ar["tags"]["height"] = str(HEIGHTS[ar["tags"]["name"]])
@@ -392,10 +410,10 @@ class West:
                                   aim=[round(tx, 1), lm["view"]["aim"][1], round(tz, 1)])
         # Nothing grows, and no lamp stands, where the game lays things out itself.
         laid = [Polygon([(q[0], q[1]) for q in lm["footprint"]]).buffer(0).buffer(1.0) for lm in info["landmarks"]
-                if lm["key"] in ("tbird_court", "rose_garden", "chaucer_hall", "rec_north", "ubc_cs", "dempster") or lm["key"].startswith("marine")]
+                if lm["key"] in ("tbird_court", "rose_garden", "chaucer_hall", "rec_north", "ubc_cs", "dempster", "exchange") or lm["key"].startswith("marine")]
         laid = unary_union(laid)
         for what in ("trees", "lamps"):
-            info[what] = [t for t in info[what] if not laid.contains(Point(t[0], t[1]))]
+            info[what] = [t for t in info[what] if not laid.contains(Point(t[0], t[1])) and not on_loop(t[0], t[1])]
         with open(os.path.join(out, "west_roads.json"), "w") as f:
             json.dump({"after": self.first[0], "nodes": roads["nodes"][self.first[0]:], "edges": roads["edges"][self.first[1]:]},
                       f, separators=(",", ":"))
