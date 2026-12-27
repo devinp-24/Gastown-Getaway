@@ -53,6 +53,11 @@ the content rule.
 - Taxi and Bus (`races/taxi.json`, `races/bus.json`, `races/bus_stops.json`) come from `tools/make_jobs.py`:
   never hand-edit them, rebuild them after the map, then run `--only=taxi,bus_route,bus_stop`. Traffic buses must not
   pull in at stops during races. See "Jobs" in `docs/DESIGN.md`.
+- The hidden collection is `scripts/secrets.gd` (what and where), `treasure.gd` and `rims.gd`: check with
+  `--only=treasure`. The secret cars' models (`cars/secret/*.glb`) are gitignored because this repository is public:
+  never commit them, never run `clean_model.gd` on them (every detail stays), and never put them in traffic or the
+  opponents' pool. The game must still run without them. See "The hidden collection" in `docs/DESIGN.md`.
+- The Alberni Street fronts are in `scripts/alberni.gd`, added at load: don't put them in the map files.
 - Which cars start locked is in `scripts/garage.gd`; check with `--only=garage`.
 - After changing damage or police numbers, run `--only=damage`, `--only=police` and a few
   `--only=chase` runs (see "Police" in `docs/DESIGN.md`), plus `--only=checkpoint --all-races`:

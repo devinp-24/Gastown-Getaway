@@ -90,6 +90,11 @@ func doors(open: bool) -> void:
 	_play("doors_open" if open else "doors_shut", [[988.0, 0.0, 0.16], [1319.0, 0.12, 0.3]] if open else [[1319.0, 0.0, 0.12], [988.0, 0.1, 0.2]], -10.0)
 
 
+## Something hidden is near: a little chime, louder as you close in.
+func secret_near(close: float) -> void:
+	_play("secret", [[1760.0, 0.0, 0.5], [2217.0, 0.09, 0.5], [2637.0, 0.18, 0.7]], lerpf(-26.0, -9.0, close))
+
+
 ## A fare paid.
 func cash() -> void:
 	_play("cash", [[1568.0, 0.0, 0.07], [2093.0, 0.06, 0.09], [2637.0, 0.13, 0.32]], -8.0)

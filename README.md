@@ -20,13 +20,14 @@ to their lanes, stop at Vancouver's real traffic lights and stop signs, honk, an
 when you hit them; pedestrians who leap out of your way; Blitz races through real downtown
 Vancouver (built from OpenStreetMap); and
 ten cars, from a hatchback and an electric pickup to a hypercar and a city bus, plus taxis and
-sedans that only appear in traffic, so racers stand out. Next up: hidden collectibles and secret cars. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
+sedans that only appear in traffic, so racers stand out. Newest: a hidden collection (paints, wheels and secret cars, found by clue and by ear), the Exchange residence at UBC with its bus loop and rooftop garden, and two storefronts on Alberni Street. Next up: a world leaderboard. See [docs/DESIGN.md](docs/DESIGN.md) for the roadmap.
 
 ![Gastown Getaway: the rooftop menu](docs/menu.png)
 ![Gastown Getaway: racing a ghost](docs/ghost.png)
 ![Gastown Getaway: the UBC campus](docs/ubc.png)
 ![Gastown Getaway: Taxi and Bus](docs/jobs.png)
 ![Gastown Getaway: Chaucer Hall, Computer Science, Marine Drive, the court, Rec North and the Rose Garden](docs/campus.png)
+![Gastown Getaway: the Exchange residence, Alberni Street and the hidden paints and wheels](docs/hidden.png)
 ![Gastown Getaway: Science World](docs/screenshot.png)
 ![Gastown Getaway: downtown from above](docs/aerial.png)
 

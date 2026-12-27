@@ -29,7 +29,7 @@ extends Node3D
 ##                        options, records (the front end), or pause
 
 ## The roster: five to start with, then five to unlock (see garage.gd). Keys 1-9 and 0 in Cruise.
-const CARS: Array[CarStats] = [
+const LINE_UP: Array[CarStats] = [
 	preload("res://cars/cascade.tres"),
 	preload("res://cars/kits.tres"),
 	preload("res://cars/cruiser.tres"),
@@ -41,6 +41,8 @@ const CARS: Array[CarStats] = [
 	preload("res://cars/fiamma.tres"),
 	preload("res://cars/velox.tres"),
 ]
+## The line-up, then the secret cars (always last, so nothing else changes place).
+var CARS: Array[CarStats] = LINE_UP + Secrets.cars()
 const MPH := 2.23694
 ## Seconds to hold the button that restarts a race.
 const RESTART_HOLD := 0.45
@@ -67,6 +69,7 @@ var music: Music
 var weather: Weather
 var props: StreetProps
 var ghosts: GhostRace
+var treasure: Treasure
 var _restart_held := 0.0
 
 @onready var city: Node3D = $City
@@ -197,7 +200,7 @@ func _ready() -> void:
 		v.sfx = sfx
 		v.time_of_day = time_of_day
 		v.traffic = traffic
-		v.roster = CARS
+		v.roster = LINE_UP
 		v.process_mode = Node.PROCESS_MODE_PAUSABLE
 		add_child(v)
 	taxi = Taxi.new()
@@ -234,6 +237,16 @@ func _ready() -> void:
 		m.finished.connect(_on_race_finished)
 		m.finished.connect(func(_r, _ok, _t): police.stand_down())
 	police.rivals = func() -> Array: return versus.racers
+	treasure = Treasure.new()
+	treasure.name = "Treasure"
+	treasure.car = car
+	treasure.hud = hud
+	treasure.sfx = sfx
+	treasure.camera = cam
+	treasure.process_mode = Node.PROCESS_MODE_PAUSABLE
+	treasure.active = func() -> bool: return not race_mode().in_race() and not front_end.is_open()
+	treasure.take = _drive_secret
+	add_child(treasure)
 	cam.cull_mask &= ~Barriers.MAP_LAYER
 	menu = preload("res://scripts/menu.gd").new()
 	menu.races = blitz.races
@@ -267,7 +280,7 @@ func _ready() -> void:
 	roof = Rooftop.new()
 	roof.name = "Rooftop"
 	roof.car = car
-	roof.cars = Array(CARS)
+	roof.cars = Array(LINE_UP)  # its bays are for the line-up: secret cars live in the Garage
 	roof.paint_for = front_end.paint_for
 	roof.fade = front_end.fade_rect()
 	roof.sfx = sfx
@@ -287,6 +300,7 @@ func _ready() -> void:
 	front_end.take_car.connect(roof.take)
 	front_end.try_car.connect(_on_try_car)
 	front_end.try_paint.connect(func(c: Color): car.set_paint(c))
+	front_end.try_rims.connect(func(style: String): car.set_rims(style))
 
 	var args := OS.get_cmdline_user_args()
 	var testing := false
@@ -303,6 +317,7 @@ func _ready() -> void:
 		# Your last car and colour, then the title screen.
 		var last := FrontEnd.saved_car(CARS)
 		car.paint_override = front_end.paint_for(CARS[last])
+		car.rim_style = front_end.rims_for(CARS[last])
 		car_index = last
 		car.set_stats(CARS[last])
 		open_title.call_deferred()
@@ -504,10 +519,22 @@ func select_car(i: int) -> void:
 		return
 	car_index = i
 	car.paint_override = front_end.paint_for(CARS[i]) if front_end else Color(0, 0, 0, 0)
+	car.rim_style = front_end.rims_for(CARS[i]) if front_end else ""
 	car.swap_stats(CARS[i])
 	police.on_car_changed()
 	car.set_headlights(maxf(time_of_day.PRESETS[time_of_day.index]["night"], Weather.now()["lit"]) > 0.3)
 	hud.toast(CARS[i].display_name)
+
+
+## Straight into the secret car you've just found, where it stands.
+func _drive_secret(id: String) -> void:
+	for i in CARS.size():
+		if CARS[i].secret == id:
+			var it := Secrets.item(id)
+			select_car(i)
+			car._teleport(car._surface_below((it[3] as Vector3) + Vector3.UP * 1.5), it[4])
+			cam.snap()
+			SaveData.set_setting("car_name", CARS[i].display_name)
 
 
 ## Roughly where the pedestrians are (for refilling them after a teleport).
@@ -595,6 +622,7 @@ func _on_roof_swap(i: int) -> void:
 	front_end.car = i
 	roof.current = i
 	car.paint_override = front_end.paint_for(CARS[i])
+	car.rim_style = front_end.rims_for(CARS[i])
 	car.set_stats(CARS[i])
 	car.set_headlights(true)
 	SaveData.set_setting("car_name", CARS[i].display_name)
@@ -604,6 +632,7 @@ func _on_roof_swap(i: int) -> void:
 ## In the garage: this car, here in the bay (only its shape, if you haven't earned it).
 func _on_try_car(i: int) -> void:
 	car.paint_override = front_end.paint_for(CARS[i])
+	car.rim_style = front_end.rims_for(CARS[i])
 	car.swap_stats(CARS[i])
 	car.set_headlights(true)
 	if not Garage.is_open(CARS[i]):
@@ -624,6 +653,7 @@ func _on_go(setup: Dictionary) -> void:
 	race_mode().stop()
 	car_index = int(setup["car"])
 	car.paint_override = setup["paint"]
+	car.rim_style = setup.get("rims", "")
 	car.swap_stats(CARS[car_index])
 	time_of_day.index = int(setup["time"])
 	weather.apply(int(setup.get("weather", 0)))
@@ -838,6 +868,7 @@ func _autotest() -> void:
 	await _circuit_test()
 	await _ghost_test()
 	await _medal_test()
+	await _treasure_test()
 	await _taxi_test()
 	await _bus_route_test()
 	await _bus_stop_test()
@@ -2153,6 +2184,165 @@ func _ubc_building_test() -> void:
 	_check(found.size() == 12, "%d of the 12 campus places are on the map" % found.size())
 	await _exchange_stairs()
 	_log("campus buildings checked")
+
+
+## A row of cars in the hidden paints and wheels, for a picture: --screenshot=X --hidden-row
+func _hidden_row() -> void:
+	var at := Vector3(-6752, 0, 1290)
+	var paints := Secrets.paints()
+	for i in 6:
+		var w := MeshInstance3D.new()
+		w.mesh = Rims.wheel(Rims.STYLES[i], 0.5, 0.36)
+		add_child(w)
+		w.global_position = at + Vector3(i * 1.15, 0.9, 11.0)
+		w.rotation.y = -PI * 0.5 + 0.35
+	for i in 8:
+		var c: Node3D = Treasure.CAR_SCENE.instantiate()
+		c.display_only = true
+		c.paint_override = paints[i][1]
+		c.rim_style = Rims.STYLES[i % 6]
+		add_child(c)
+		c.spawn(Transform3D(Basis(Vector3.UP, 2.2), at + Vector3((i % 4) * 4.6, 0, (i / 4) * 6.5)), CARS[[0, 8, 1, 9, 5, 6, 8, 0][i]])
+
+
+## The hidden collection: every find can be driven to and picked up, turns up in the garage,
+## stays found, and isn't there in a race. Secret cars can be driven off on the spot.
+func _treasure_test() -> void:
+	var keep := SaveData.path
+	SaveData.path = "user://treasure_test.cfg"
+	SaveData.reset()
+	front_end._paint = {}
+	front_end._rims = {}
+	_check(Secrets.of(Secrets.PAINT).size() == 8 and Secrets.of(Secrets.RIMS).size() == 6, "paints or wheels are missing")
+	for path: String in Secrets.CAR_FILES:  # (their models aren't in the public repository)
+		var s := load(path) as CarStats
+		_check(not ResourceLoader.exists(s.model_path) or CARS.any(func(c: CarStats) -> bool: return c.secret == s.secret), "%s has no car" % path)
+		_check(not s.in_opponent_pool, "opponents could turn up in the %s" % s.display_name)
+	_check(LINE_UP.size() == 10 and CARS.slice(0, 10) == LINE_UP, "the secret cars moved the line-up about")
+	treasure.refresh()
+	var ex: Dictionary = city._data["landmarks"].filter(func(l: Dictionary) -> bool: return l["key"] == "exchange")[0]
+	var court: Dictionary = city._data["landmarks"].filter(func(l: Dictionary) -> bool: return l["key"] == "tbird_court")[0]
+	# The ones you can't drive straight to from the road: the way in, in the building's own frame.
+	var ways := {"halo": [ex, [Vector3(10.4, 0, 112), Vector3(10.4, 0, 95), Vector3(10.4, 5.6, 78.4), Vector3(-6, 5.6, 58)]],
+			"showstopper": [ex, [Vector3(38, 0, -40.8), Vector3(18, 0, -41.8), Vector3(1, 0, -36), Vector3(2, 0, -14)]],
+			"candy_apple": [court, [Vector3(6, 0, 44), Vector3(6, 0, 30)]]}
+	# Down through the Third Beach car park and across the seawall.
+	var beach := [Vector3(-2181, 0, -1425), Vector3(-2149, 0, -1458), Vector3(-2134, 0, -1490), Vector3(-2140, 0, -1516), Vector3(-2160, 0, -1532), Vector3(-2182, 0, -1572)]
+	var stood: CarStats = car.stats
+	for it: Array in Secrets.all():
+		var id: String = it[0]
+		select_car(_car_named("Cascade"))
+		var pts := PackedVector3Array()
+		if ways.has(id):
+			var at := Node3D.new()
+			Campus.frame(at, ways[id][0])
+			for q: Vector3 in ways[id][1]:
+				pts.append(at.transform * q)
+			at.free()
+		elif id == "pacific_sunset":
+			pts.append_array(PackedVector3Array(beach))
+		else:
+			pts.append(city.road_point_near(it[3], 0.0)["pos"])
+		pts.append(it[3])
+		pts.append((it[3] as Vector3) + (pts[-1] - pts[-2]).normalized() * 6.0)
+		_check(not Secrets.has(id), "%s was found before anyone went there" % it[2])
+		if it[1] == Secrets.CAR:
+			_check(not Garage.is_open(Secrets.car_stats(id)), "the %s was open before it was found" % it[2])
+		await _follow(pts, 11.0)
+		await get_tree().physics_frame
+		print("    %-18s %s" % [it[2], "found" if Secrets.has(id) else "MISSED: stopped at %s on the way from %s" % [car.ball.global_position, pts[0]]])
+		_check(Secrets.has(id), "couldn't get to the %s" % it[2])
+		if it[1] == Secrets.CAR:
+			_check(Garage.is_open(Secrets.car_stats(id)) and treasure._offer == id, "finding the %s didn't open it" % it[2])
+			await _press_action("take_car")
+			await get_tree().physics_frame
+			await get_tree().physics_frame
+			_check(car.stats.secret == id and car.paint_override.a == 0.0, "couldn't drive off in the %s" % it[2])
+			_check(car._wheels.size() == 4, "the %s has %d wheels" % [it[2], car._wheels.size()])
+			await _hold("accelerate", 1.5)
+			_check(car.speed > 10.0, "the %s won't go (%.1f m/s)" % [it[2], car.speed])
+	# In the garage: hidden paints and wheels can be worn, and only once they're found.
+	_check(front_end.all_paints().size() == FrontEnd.PAINTS.size() + 8, "the garage is short of paints")
+	var cascade: CarStats = CARS[0]
+	front_end._paint = {"Cascade": FrontEnd.PAINTS.size() + 2}
+	front_end._rims = {"Cascade": "halo"}
+	var c: Color = front_end.paint_for(cascade)
+	_check(Secrets.finish(c) != null and front_end.rims_for(cascade) == "halo", "the found paint or wheels can't be worn")
+	select_car(1)
+	select_car(0)
+	_check(car.model.find_children("Rim", "MeshInstance3D", true, false).size() == 4, "the new wheels aren't on the car")
+	for i in FrontEnd.PAINTS.size():
+		_check(Secrets.finish(FrontEnd.PAINTS[i][1]) == null, "%s has a hidden paint's finish" % FrontEnd.PAINTS[i][0])
+	SaveData.reset()
+	_check(front_end.paint_for(cascade).a == 0.0 and front_end.rims_for(cascade) == "", "unfound paint or wheels can be worn")
+	SaveData.set_setting("unlock_all_cars", true)
+	_check(Secrets.cars().all(func(s: CarStats) -> bool: return not Garage.is_open(s)), "Unlock all cars gave the secret ones away")
+	# Not in a race: nothing standing about, nothing to hit.
+	SaveData.reset()
+	treasure.refresh()
+	blitz.start(0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(not treasure.visible, "the hidden collection is out during a race")
+	blitz.stop()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(treasure.visible, "the hidden collection didn't come back after a race")
+	SaveData.reset()
+	SaveData.path = keep
+	front_end._load_choices()
+	treasure.refresh()
+	select_car(CARS.find(stood))
+	car.respawn()
+	_log("hidden collection checked")
+
+
+## Finds a place near each hidden thing that a car can drive straight to from the road
+## (for choosing the positions in scripts/secrets.gd): --only=hiding_place
+func _hiding_place_test() -> void:
+	for it: Array in Secrets.ITEMS:
+		var want: Vector3 = it[3]
+		var best := []
+		for ring in 16:
+			for a in maxi(ring * 6, 1):
+				var p := want + Vector3(ring * 4.0, 0, 0).rotated(Vector3.UP, TAU * a / maxi(ring * 6, 1))
+				var way := _way_in(p)
+				if way.is_empty():
+					continue
+				best = [p.distance_to(want), way]
+				break
+			if not best.is_empty():
+				break
+		if best.is_empty():
+			print("%-16s nothing near %s" % [it[0], want])
+		else:
+			print("%-16s %s  %.0f m off, %.0f m from the road, on %s, %s" % [it[0], (best[1][0] as Vector3).snapped(Vector3.ONE * 0.1), best[0], best[1][1], best[1][2], city.place_at(want)])
+
+
+## [the ground here, metres to the road, what it's made of] if a car could drive straight in, or [].
+func _way_in(p: Vector3) -> Array:
+	var space := get_world_3d().direct_space_state
+	var ground := func(q: Vector3, from: float) -> Dictionary:
+		return space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(q.x, from, q.z), Vector3(q.x, from - 60.0, q.z), 1))
+	var here: Dictionary = ground.call(p, 40.0)
+	if here.is_empty() or here["position"].y < -0.4 or here["position"].y > 1.5:
+		return []
+	var at: Vector3 = here["position"]
+	if not _clear_box(at + Vector3.UP * 1.3, Vector3(4.4, 1.7, 4.4)):
+		return []
+	var road: Dictionary = city.road_point_near(at, 0.0)
+	var from: Vector3 = road["pos"]
+	var d := Vector2(at.x - from.x, at.z - from.z)
+	if d.length() < 9.0:
+		return []  # in the road isn't hidden
+	var last := at.y
+	for i in int(d.length() / 1.5) + 1:
+		var q := at.lerp(from, minf(i * 1.5 / d.length(), 1.0))
+		var g: Dictionary = ground.call(q, last + 2.0)
+		if g.is_empty() or absf(g["position"].y - last) > 0.45 or not _clear_box(g["position"] + Vector3.UP * 1.25, Vector3(2.6, 1.4, 2.6)):
+			return []
+		last = g["position"].y
+	return [at, d.length(), (here["collider"] as Node).name]
 
 
 ## Up both of the Exchange residence's staircases onto the garden, and through the bus loop.
@@ -3978,6 +4168,22 @@ func _screenshot(path: String) -> void:
 					SaveData.set_setting("car_name", CARS[int(b.get_slice("=", 1))].display_name)
 			SaveData.unlock(3, "checkpoint")
 			SaveData.unlock(3, "circuit")
+			for b in OS.get_cmdline_user_args():
+				if b.begins_with("--found="):  # --found=all or --found=halo,sovrana
+					for it: Array in Secrets.all():
+						if b == "--found=all" or it[0] in b.get_slice("=", 1).split(","):
+							Secrets.find(it[0])
+				if b.begins_with("--wear="):  # --wear=PAINT,WHEELS on whichever car it is
+					var worn := b.get_slice("=", 1).split(",")
+					var who := String(SaveData.setting("car_name", "Cascade"))
+					for i in Secrets.paints().size():
+						if Secrets.paints()[i][2] == worn[0]:
+							SaveData.set_setting("paints", {who: FrontEnd.PAINTS.size() + i})
+					SaveData.set_setting("rims", {who: worn[1]})
+					front_end._paint = SaveData.setting("paints", {})
+					front_end._rims = SaveData.setting("rims", {})
+			car.rim_style = front_end.rims_for(CARS[FrontEnd.saved_car(CARS)])
+			car.paint_override = front_end.paint_for(CARS[FrontEnd.saved_car(CARS)])
 			var drop := -1
 			for b in OS.get_cmdline_user_args():
 				if b.begins_with("--open-list="):
@@ -4011,6 +4217,8 @@ func _screenshot(path: String) -> void:
 				if drop >= 0:  # --open-list=N: with the Nth selector's list open
 					(front_end._layer.find_children("*", "MenuSelector", true, false)[drop] as MenuSelector).open_list()
 					await get_tree().create_timer(0.3).timeout
+	if "--hidden-row" in OS.get_cmdline_user_args():
+		_hidden_row()
 	if traffic.density > 0.0:
 		traffic.reset_around()
 		people.reset_around()
@@ -4440,7 +4648,7 @@ func _garage_test() -> void:
 	SaveData.path = "user://garage_test.cfg"
 	SaveData.reset()
 	var shut := func() -> Array:
-		return Array(CARS).filter(func(c: CarStats) -> bool: return not Garage.is_open(c)).map(func(c: CarStats) -> String: return c.display_name)
+		return Array(LINE_UP).filter(func(c: CarStats) -> bool: return not Garage.is_open(c)).map(func(c: CarStats) -> String: return c.display_name)
 	_check(shut.call() == ["Tantalus", "Blackcomb", "Galvani", "Fiamma", "Velox"], "wrong cars locked at the start: %s" % [shut.call()])
 	SaveData.record_place("old_race", 1)
 	SaveData.record_time("old_race", 60.0)

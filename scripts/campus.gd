@@ -1925,9 +1925,9 @@ static func exchange(n: Node3D, lm: Dictionary, land: Node) -> void:
 
 	# -- The bus loop under the garden.
 	var deck := PackedVector2Array([Vector2(-36.3, -50.8), Vector2(-36.3, -42.0), Vector2(-23.6, -39.1), Vector2(-22.6, 60.8), Vector2(-4.9, 77.9), Vector2(14.6, 78.4),
-			Vector2(14.6, 70.5), Vector2(12.0, 0.0), Vector2(16.0, -40.0), Vector2(20.0, -57.0), Vector2(12.0, -58.5), Vector2(-36.3, -58.5)])
+			Vector2(14.6, 70.5), Vector2(13.5, 30.0), Vector2(16.0, 18.0), Vector2(18.5, -17.0), Vector2(18.0, -40.0), Vector2(20.0, -57.0), Vector2(12.0, -58.5), Vector2(-36.3, -58.5)])
 	k.slab("plain", deck, EX_SOFFIT, Color(0.5, 0.5, 0.49), false)
-	var over := PackedVector2Array([Vector2(16.0, -40.0), t0 + east_t * 14.8 - out_t * 2.0, t0 + east_t * 28.6 - out_t * 2.0, Vector2(20.0, -57.0)])
+	var over := PackedVector2Array([Vector2(18.0, -40.0), t0 + east_t * 14.8 - out_t * 2.0, t0 + east_t * 28.6 - out_t * 2.0, Vector2(20.0, -57.0)])
 	k.slab("plain", over, EX_SOFFIT, Color(0.5, 0.5, 0.49), false)
 	k.stop(deck, EX_DECK, EX_SOFFIT)
 	k.stop(over, EX_DECK, EX_SOFFIT)

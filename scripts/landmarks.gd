@@ -1051,6 +1051,14 @@ func _chaucer_hall(n: Node3D, lm: Dictionary) -> void:
 	Campus.chaucer(n, lm, self)
 
 
+func _alberni_shops(n: Node3D, _lm: Dictionary) -> void:
+	Alberni.shops(n, self)
+
+
+func _alberni_table(n: Node3D, _lm: Dictionary) -> void:
+	Alberni.table(n, self)
+
+
 func _exchange(n: Node3D, lm: Dictionary) -> void:
 	Campus.exchange(n, lm, self)
 

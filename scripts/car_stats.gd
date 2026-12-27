@@ -36,6 +36,13 @@ extends Resource
 ## Optional .glb model (see cars/models/README.md). Without one, the car is built
 ## from boxes using the sizes below.
 @export var model: PackedScene
+## A model that may not be there (scripts/secrets.gd loads it): the public repository leaves
+## the secret cars' models out.
+@export var model_path := ""
+## Hidden in the city: its id in scripts/secrets.gd. "" for every other car.
+@export var secret := ""
+## Only ever its own colours: repainting would wipe out what's drawn on it.
+@export var fixed_paint := false
 ## Paint the model's "paint" material in body_color.
 @export var recolor_paint := false
 @export var body_size := Vector3(1.8, 0.7, 4.2)

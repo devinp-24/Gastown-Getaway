@@ -64,6 +64,7 @@ func _ready() -> void:
 	bounds = core.merge(west)
 	for k in ["landmarks", "streets", "places", "trees", "lamps"]:
 		(_data[k] as Array).append_array(more[k])
+	(_data["landmarks"] as Array).append_array(Alberni.places())
 	var sp: Array = _data["spawn"]["pos"]
 	var sd: Array = _data["spawn"]["dir"]
 	var fwd := Vector3(sd[0], 0.0, sd[1]).normalized()
@@ -611,7 +612,8 @@ func map_points() -> Array:
 		"engineering_cairn": "Engineering Cairn", "reconciliation_pole": "Reconciliation Pole",
 		"piper_fountain": "Martha Piper Plaza", "rose_garden": "Rose Garden", "nitobe_garden": "Nitobe Garden",
 		"ubc_gate": "UBC Gates", "chaucer_hall": "Chaucer Hall", "rec_north": "Rec North",
-		"marine_drive": "Marine Drive Residence", "exchange": "Exchange Residence", "tbird_court": "Basketball Court", "spanish_banks": "Spanish Banks", "locarno_beach": "Locarno Beach",
+		"marine_drive": "Marine Drive Residence", "exchange": "Exchange Residence", "tbird_court": "Basketball Court", "alberni_shops": "Alberni Shops", "alberni_table": "Alberni Dumplings",
+		"spanish_banks": "Spanish Banks", "locarno_beach": "Locarno Beach",
 	}
 	var out: Array = []
 	var seen := {}

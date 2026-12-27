@@ -26,6 +26,7 @@ signal take_car
 ## The garage: show this car, or this colour, in the bay.
 signal try_car(index: int)
 signal try_paint(colour: Color)
+signal try_rims(style: String)
 
 const TIMES := ["Afternoon", "Sunset", "Night", "Sunrise"]
 const OPPONENTS := [3, 5, 7]
@@ -99,7 +100,8 @@ var _prompt: Control
 var _prompt_text: Label
 var _going := false
 var _record_tab := "blitz"
-var _paint := {}  # car name -> paint index
+var _paint := {}  # car name -> paint index: PAINTS, then the hidden ones (Secrets.paints())
+var _rims := {}  # car name -> the wheels it wears ("" or missing: its own)
 var _first_focus: Control
 var _confirm_reset := false
 var _mode_button: Button  # the chosen mode on the Races screen
@@ -684,12 +686,23 @@ func _garage() -> void:
 	if not Garage.is_open(cars[car]):
 		car = 0
 	_kept = car
-	var car_sel := MenuSelector.new(cars.map(func(s): return {"locked": not Garage.is_open(s),
-			"text": s.display_name + ("" if Garage.is_open(s) else "   LOCKED")}), car)
+	# (Secret cars stay a secret until you've found them.)
+	var shown: Array = range(cars.size()).filter(func(i: int) -> bool: return cars[i].secret == "" or Garage.is_open(cars[i]))
+	var car_sel := MenuSelector.new(shown.map(func(i): return {"locked": not Garage.is_open(cars[i]),
+			"text": cars[i].display_name + ("" if Garage.is_open(cars[i]) else "   LOCKED")}), shown.find(car))
 	right.add_child(car_sel)
 	right.add_child(UiKit.heading("Colour"))
 	var paint_sel := MenuSelector.new([], 0)
 	right.add_child(paint_sel)
+	# Wheels only come up once you've found some.
+	var rim_ids: Array = [""] + Secrets.of(Secrets.RIMS).map(func(it: Array) -> String: return it[0]).filter(func(id: String) -> bool: return Secrets.has(id))
+	var rim_sel := MenuSelector.new(rim_ids.map(func(id: String) -> Dictionary: return {"text": "Its own" if id == "" else Secrets.item(id)[2]}), 0)
+	if rim_ids.size() > 1:
+		right.add_child(UiKit.heading("Wheels"))
+		right.add_child(rim_sel)
+		right.add_theme_constant_override("separation", 6)
+	else:
+		rim_sel.queue_free()
 	var desc_l := UiKit.label("", 23)
 	desc_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	desc_l.custom_minimum_size = Vector2(400, 92)
@@ -722,13 +735,21 @@ func _garage() -> void:
 		max_mass = maxf(max_mass, s.mass)
 		max_tough = maxf(max_tough, s.toughness)
 
+	var every_paint := all_paints()
+	var paint_ids: Array = []  # what's on offer for this car, as places in all_paints()
 	var paints_for := func(s: CarStats) -> Array:
 		var out: Array = []
-		for p in PAINTS:
+		paint_ids.clear()
+		for pi in every_paint.size():
+			var p: Array = every_paint[pi]
+			if p.size() > 2 and not Secrets.has(p[2]) or s.fixed_paint and pi > 0:
+				continue
+			paint_ids.append(pi)
 			var col: Color = p[1] if p[1].a > 0.0 else s.body_color
-			out.append({"text": p[0] if p[1].a > 0.0 else "Factory (%s)" % _colour_name(s), "swatch": col})
+			out.append({"text": p[0] if p[1].a > 0.0 else ("One of a kind" if s.fixed_paint else "Factory (%s)" % _colour_name(s)), "swatch": col})
 		return out
-	var show_car := func(i: int, first: bool) -> void:
+	var show_car := func(at: int, first: bool) -> void:
+		var i: int = shown[at]
 		car = i
 		var s: CarStats = cars[i]
 		var open := Garage.is_open(s)
@@ -736,7 +757,11 @@ func _garage() -> void:
 			_kept = i
 		desc_l.text = s.description if open else Garage.needs(s)
 		desc_l.add_theme_color_override("font_color", UiKit.WHITE if open else UiKit.YELLOW)
-		paint_sel.set_items(paints_for.call(s), _paint.get(s.display_name, 0))
+		var choices: Array = paints_for.call(s)
+		paint_sel.set_items(choices, maxi(paint_ids.find(int(_paint.get(s.display_name, 0))), 0))
+		if is_instance_valid(rim_sel) and rim_sel.is_inside_tree():
+			rim_sel.set_items(rim_sel.items, maxi(rim_ids.find(_rims.get(s.display_name, "")), 0))
+			rim_sel.modulate.a = 1.0 if open else 0.45
 		paint_sel.modulate.a = 1.0 if open else 0.45
 		if not first:
 			try_car.emit(i)
@@ -748,9 +773,13 @@ func _garage() -> void:
 	car_sel.changed.connect(show_car.bind(false))
 	paint_sel.changed.connect(func(pi: int):
 		if Garage.is_open(cars[car]):
-			_paint[cars[car].display_name] = pi
-			try_paint.emit(PAINTS[pi][1]))
-	(func(): show_car.call(car, true)).call_deferred()
+			_paint[cars[car].display_name] = paint_ids[pi]
+			try_paint.emit(every_paint[paint_ids[pi]][1]))
+	rim_sel.changed.connect(func(ri: int):
+		if Garage.is_open(cars[car]):
+			_rims[cars[car].display_name] = rim_ids[ri]
+			try_rims.emit(rim_ids[ri]))
+	(func(): show_car.call(shown.find(car), true)).call_deferred()
 	var hint := UiKit.label("Drag to look around it", 19, UiKit.DIM)
 	_anchor(hint, Vector2(0, 1), Vector2(28, -30))
 	hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -784,7 +813,7 @@ func _controls() -> void:
 		grid.add_child(UiKit.label(h, 19, UiKit.YELLOW, UiKit.BOLD))
 	for a in [["accelerate", "Accelerate"], ["brake", "Brake / reverse"], ["steer_left", "Steer left"],
 			["steer_right", "Steer right"], ["handbrake", "Handbrake"], ["horn", "Horn / siren"], ["restart_race", "Restart race (hold)"],
-			["reset_car", "Reset car"], ["take_car", "Take a parked car (menu)"], ["camera", "Change camera"], ["next_car", "Next car (Free roam)"],
+			["reset_car", "Reset car"], ["take_car", "Take a parked car"], ["camera", "Change camera"], ["next_car", "Next car (Free roam)"],
 			["time_of_day", "Time of day"], ["weather", "Weather (Free roam)"], ["map", "City map"], ["pause", "Pause"], ["next_track", "Next song"], ["toggle_help", "Help"],
 			["show_fps", "Frame rate"]]:
 		var keys: Array[String] = []
@@ -868,7 +897,7 @@ func _options() -> void:
 
 
 func _records() -> void:
-	var c := _frame(_bay_colour("records"), "Records", 720)
+	var c := _frame(_bay_colour("records"), "Records", 830)
 	screen = "records"
 	_back = _leave_bay
 	var col := VBoxContainer.new()
@@ -879,14 +908,14 @@ func _records() -> void:
 	table.custom_minimum_size.y = 350
 	table.add_theme_constant_override("separation", 8)
 	var reset := UiKit.button("Reset progress", func(): pass, 220)
-	_first_focus = _tabs(col, MODES.slice(1) + [["ghosts", "Ghosts"]], _record_tab, func(which: String):
+	_first_focus = _tabs(col, MODES.slice(1) + [["ghosts", "Ghosts"], ["collection", "Hidden"]], _record_tab, func(which: String):
 		_record_tab = which
 		_fill_records(table)
-		reset.visible = which != "ghosts")
+		reset.visible = which not in ["ghosts", "collection"])
 	col.add_child(table)
 	_fill_records(table)
 	_confirm_reset = false
-	reset.visible = _record_tab != "ghosts"
+	reset.visible = _record_tab not in ["ghosts", "collection"]
 	reset.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	reset.pressed.connect(func():
 		if not _confirm_reset:
@@ -900,6 +929,57 @@ func _records() -> void:
 	_nav(_leave_bay)
 
 
+## What's hidden in the city: what you've found, and a clue to each of the rest.
+func _fill_collection(into: VBoxContainer) -> void:
+	var every := Secrets.all()
+	var got := every.filter(func(it: Array) -> bool: return Secrets.has(it[0])).size()
+	var top := HBoxContainer.new()
+	into.add_child(top)
+	var n := UiKit.label("%d of %d found" % [got, every.size()], 24, UiKit.YELLOW, UiKit.BOLD)
+	n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(n)
+	top.add_child(UiKit.label("Listen for the chime in Free Roam", 20, UiKit.DIM))
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = 372
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	scroll.focus_mode = Control.FOCUS_ALL
+	into.add_child(scroll)
+	# The arrow keys and the stick scroll it too.
+	scroll.gui_input.connect(func(e: InputEvent) -> void:
+		for step: Array in [["ui_down", 60], ["ui_up", -60]]:
+			if e.is_action_pressed(step[0], true):
+				var was := scroll.scroll_vertical
+				scroll.scroll_vertical += step[1]
+				if scroll.scroll_vertical != was:
+					scroll.accept_event())
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 1)
+	scroll.add_child(list)
+	var kind := ""
+	for it: Array in every:
+		if it[1] != kind:
+			kind = it[1]
+			list.add_child(UiKit.label({"car": "CARS", "paint": "PAINTS", "rims": "WHEELS"}[kind], 19, UiKit.YELLOW, UiKit.BOLD))
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		list.add_child(row)
+		var open := Secrets.has(it[0])
+		var chip := ColorRect.new()
+		chip.custom_minimum_size = Vector2(16, 16)
+		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		chip.color = (Secrets.PAINTS[it[0]][0] if kind == "paint" else UiKit.GREEN) if open else Color(1, 1, 1, 0.12)
+		row.add_child(chip)
+		var who := UiKit.label(it[2] if open else "???", 23, UiKit.WHITE if open else UiKit.DIM, UiKit.SEMI)
+		who.custom_minimum_size.x = 168
+		row.add_child(who)
+		var clue := UiKit.label("Found" if open else it[5], 21, UiKit.DIM if open else UiKit.WHITE)
+		clue.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		clue.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(clue)
+
+
 func _fill_records(into: VBoxContainer) -> void:
 	for ch in into.get_children():
 		into.remove_child(ch)
@@ -907,6 +987,9 @@ func _fill_records(into: VBoxContainer) -> void:
 	var which := _record_tab
 	if which == "ghosts":
 		_fill_sharing(into)
+		return
+	if which == "collection":
+		_fill_collection(into)
 		return
 	var job: bool = which in ["taxi", "bus"]
 	var versus: bool = which in ["checkpoint", "circuit"]
@@ -1249,7 +1332,7 @@ func _go() -> void:
 			"traffic": DENSITIES[traffic][1], "pedestrians": DENSITIES[peds][1],
 			"police": DENSITIES[police][1],
 			"ghost": _ghost_choice(),
-			"paint": PAINTS[_paint.get(cars[car].display_name, 0)][1]})
+			"paint": paint_for(cars[car]), "rims": rims_for(cars[car])})
 
 
 ## A friend's ghost only on the courses they have one for; otherwise your own.
@@ -1275,7 +1358,22 @@ static func saved_car(list: Array) -> int:
 func paint_for(stats: CarStats) -> Color:
 	if _paint.is_empty():
 		_paint = SaveData.setting("paints", {})
-	return PAINTS[clampi(_paint.get(stats.display_name, 0), 0, PAINTS.size() - 1)][1]
+	var every := all_paints()
+	var p: Array = every[clampi(_paint.get(stats.display_name, 0), 0, every.size() - 1)]
+	return PAINTS[0][1] if stats.fixed_paint or p.size() > 2 and not Secrets.has(p[2]) else p[1]
+
+
+## Every colour: the ones everybody has, then the hidden ones, [name, colour, id].
+static func all_paints() -> Array:
+	return PAINTS + Secrets.paints()
+
+
+## The wheels chosen for a car ("" = its own).
+func rims_for(stats: CarStats) -> String:
+	if _rims.is_empty():
+		_rims = SaveData.setting("rims", {})
+	var style := String(_rims.get(stats.display_name, ""))
+	return style if style != "" and Secrets.has(style) else ""
 
 
 func _load_choices() -> void:
@@ -1299,6 +1397,7 @@ func _load_choices() -> void:
 	police = clampi(int(SaveData.setting("police_level", 2)), 0, DENSITIES.size() - 1)
 	ghost = String(SaveData.setting("ghost", "mine"))
 	_paint = SaveData.setting("paints", {})
+	_rims = SaveData.setting("rims", {})
 
 
 func _save_choices() -> void:
@@ -1320,3 +1419,4 @@ func _save_choices() -> void:
 	SaveData.set_setting("pedestrian_level", peds)
 	SaveData.set_setting("police_level", police)
 	SaveData.set_setting("paints", _paint)
+	SaveData.set_setting("rims", _rims)

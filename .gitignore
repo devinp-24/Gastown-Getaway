@@ -4,3 +4,7 @@ build/
 .DS_Store
 *.osm.pbf
 __pycache__/
+
+# Models Dev made for himself: in his builds, not in this public repository.
+cars/secret/*.glb
+cars/secret/*.glb.import

@@ -80,6 +80,8 @@ var prev_velocity := Vector3.ZERO
 var _hit_cooldown := {}
 ## Paint colour chosen in the menus (alpha 0 = the car's own colour).
 var paint_override := Color(0, 0, 0, 0)
+## The wheels it wears instead of its own (scripts/rims.gd), or "".
+var rim_style := ""
 ## For the showroom: a frozen car that only shows its model.
 var display_only := false
 
@@ -192,6 +194,12 @@ func set_paint(c: Color) -> void:
 	_build_model()
 	model.global_transform = t
 	set_headlights(_headlights_on)
+
+
+## Other wheels ("" = its own): see scripts/rims.gd.
+func set_rims(style: String) -> void:
+	rim_style = style
+	set_paint(paint_override)
 
 
 ## Swap to a different car in place (keeps position and heading).
@@ -759,7 +767,7 @@ func _build_custom_model() -> void:
 				# Glossy, not metallic: with no reflections to show, metallic paint only
 				# mirrors the sky and turns a white car blue-grey in the shade.
 				var p := (mat.duplicate() as StandardMaterial3D)
-				var want := paint_override if paint_override.a > 0.0 else (s.body_color if s.recolor_paint else Color(0, 0, 0, 0))
+				var want := paint_override if paint_override.a > 0.0 and not s.fixed_paint else (s.body_color if s.recolor_paint else Color(0, 0, 0, 0))
 				if want.a > 0.0:
 					if vertex_coloured:
 						# Repaint by shade: the main colour becomes the new paint, darker
@@ -775,7 +783,8 @@ func _build_custom_model() -> void:
 				p.metallic = 0.0
 				p.roughness = clampf(p.roughness, 0.3, 0.5)
 				p.metallic_specular = 0.6
-				m.set_surface_override_material(i, p)
+				var special := Secrets.finish(want) if vertex_coloured else null
+				m.set_surface_override_material(i, special if special else p)
 			elif nm.begins_with("lights_front") or nm.begins_with("lights_rear"):
 				var l := (mat.duplicate() as StandardMaterial3D)
 				if vertex_coloured and l.albedo_color.v > 0.95 and l.albedo_color.s < 0.05:
@@ -819,6 +828,8 @@ func _build_custom_model() -> void:
 		w.get_parent().remove_child(w)
 		spinner.add_child(w)
 		w.global_transform = xf
+		if rim_style != "":
+			Rims.fit(w, rim_style, key.ends_with("l"))
 		_wheels.append([steer_pivot, spinner, key.ends_with("fl") or key.ends_with("fr")])
 	# Headlights at the front of the model. (Opponents' only glow: real spotlights are
 	# costly, and the renderer allows just a few on any one thing.)

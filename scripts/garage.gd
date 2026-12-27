@@ -33,6 +33,8 @@ static func tally(what: String) -> int:
 
 
 static func is_open(stats: CarStats) -> bool:
+	if stats.secret != "":
+		return Secrets.has(stats.secret)  # "Unlock all cars" doesn't find them for you
 	if not RULES.has(stats.display_name) or unlock_all():
 		return true
 	var rule: Array = RULES[stats.display_name]

@@ -137,10 +137,8 @@ This keeps the game free to share with friends and safe to put on GitHub and in 
 
 Agreed after that, in this order (not started):
 
-11. **Hidden collectibles and secret cars.** Small finds all over the city unlock paint jobs and wheels
-    a few at a time. Two or three secret cars can't be won by racing, only found: parked under a cover
-    somewhere, with a clue instead of a map marker. They should be odd and special, not the
-    fastest, and stay out of the opponents' pool. Dev makes the models and picks the hiding places.
+11. **Hidden collectibles and secret cars** ✅ Eight paints, six sets of wheels and three cars, found and
+    never won: a clue and a chime instead of a map marker. See "The hidden collection" below.
 12. **Taxi mode** ✅ Pick people up and drop them at real landmarks; each fare adds time to the clock.
     See "Jobs" below. (Done before 11, while Dev makes the secret cars.)
 13. **Bus driver mode** ✅ Drive a real route, stop on time, go easy on the passengers. Traffic buses
@@ -217,7 +215,10 @@ new piece uses the same code as downtown (`build_city.py`), with its own lists.
   `scripts/landmarks.gd`, placed from OpenStreetMap.
 - **Modelled from photos** (`scripts/campus.gd`): Chaucer Hall, the Marine Drive residences (three towers,
   the low blocks and the Commonsblock), ICICS with the X-Wing, Dempster next door, Rec North, the outdoor
-  basketball court at Thunderbird and Health Sciences Mall, and the Rose Garden. `Kit` collects each one into
+  basketball court at Thunderbird and Health Sciences Mall, the Rose Garden, and the Exchange residence at Wesbrook
+  Mall and Student Union Boulevard: four brick wings and a corner tower, the townhouses along the pavement, the
+  garden on the podium, and the bus loop under it (`EX_*`). You can drive through the loop, and up both big
+  staircases to the garden. `Kit` collects each one into
   a mesh with a surface per material, a separate mesh for railings and mullions that's only drawn nearby, and
   one plain shape for its shadow. Windows are holes with glass set back in them; never lay a pane on a wall, it
   flickers. Coordinates are metres on the campus grid from the middle of the building's outline. A new one
@@ -380,6 +381,34 @@ Galvani (win 3), Velox (win 6). What counts is the best result in each *differen
 this was added, kept in the save's `garage` section: a finished Blitz counts as a top three, a
 win means beating opponents. Older best times and places are kept but don't open cars. Options
 has "Unlock all cars". Opponents may drive cars you haven't earned.
+
+## The hidden collection (Milestone 11)
+
+Seventeen things to find in Free Roam: `scripts/secrets.gd` lists them (what, where, clue), `scripts/treasure.gd`
+puts them in the world, `scripts/rims.gd` builds the wheels. What you've found is in the save's `found` section.
+
+- **Finding**: nothing on the map marks them. Records > Hidden has a clue for each, and from 75 m you hear a
+  chime that quickens as you close in. Drive through a paint or a set of wheels; pull up beside a car. A car you've
+  just found can be driven off there and then (E, Enter or Y).
+- **Not in races or jobs**: `treasure.active` hides them and takes their collision away.
+- **Paints** are known by their exact colour (`Secrets.finish()`), so cars, ghosts and saves only carry a colour. The
+  finish is a small shader that shifts towards a second colour at the edges, with glitter up close.
+- **Wheels** are built to the size of the wheel they replace, so any set fits any car.
+- **Secret cars** come after the line-up in `main.gd` `CARS`, are never opponents or traffic, keep their own colours
+  (`fixed_paint`), stay out of the garage list until found, and ignore "Unlock all cars". Their **models aren't in the
+  public repository** (`cars/secret/*.glb` is in `.gitignore`): `model_path` is loaded only if it's there, and without
+  it that car isn't in the game. They came through `tools/pick_car.py`, which takes one car out of a file and
+  changes nothing. **Never run `clean_model.gd` on them**: it strips details they must keep.
+- **Adding one**: a line in `ITEMS`. Find a spot a car can get to with `--only=hiding_place`, then run
+  `--only=treasure`, which drives to every one, picks it up and wears it.
+- To see things for a picture: `--menu=garage --found=all --car=N --wear=PAINT,WHEELS`, or `--hidden-row`.
+
+## Alberni Street
+
+`scripts/alberni.gd` puts two detailed fronts on Alberni: the sandstone shops at 1028 with the long glass canopy, and
+the granite front at 1132 with the stair up to the dumpling restaurant. They stand 0.75 m and 1.5 m out from the
+map's plain walls and are added when the game loads, so **no file in `map/` changes and neither do the races**. The
+architecture follows photos; the business names and window displays are the game's own (`SIGNS`).
 
 ## Sound and music (Milestone 8)
 
